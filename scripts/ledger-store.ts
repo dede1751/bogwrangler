@@ -1,0 +1,130 @@
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { validateLedger } from "../src/core/ledger-state";
+import { emptyLedger, type Ledger } from "../src/core/model";
+import type { BankState } from "./banks";
+
+export type LedgerField = keyof Ledger;
+export const ledgerFields = ["sources", "quotes", "transferDecisions", "transferLinks", "transferRules", "annotations", "connections", "dashboard", "dashboardOptions", "trips", "places"] as const satisfies LedgerField[];
+
+export interface LedgerStore {
+  read(known?: number): { revision: number; ledger: Ledger } | undefined;
+  /** With `history`, "keep" keeps the previous sources blob for undo and "drop" drops the snapshot being restored. */
+  save(expected: number, ledger: Ledger, fields: readonly LedgerField[], history?: "keep" | "drop"): boolean;
+  /** The blob before the latest import, if one is kept. */
+  previousSources(): Ledger["sources"] | undefined;
+  /** The bank connections, with their secrets; the ledger never includes them. */
+  banks(): BankState | undefined;
+  saveBanks(state: BankState): void;
+  /** The original statement files, by the ID of their document in the ledger. */
+  fileIds(): string[];
+  file(id: string): Uint8Array | undefined;
+  saveFile(id: string, bytes: Uint8Array): void;
+  /** Copies the database, bank connections included, into `backups` beside it and returns the copy's name. */
+  backup(): string;
+  close(): void;
+}
+
+export function openSqlite(path: string): LedgerStore {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  closeSync(openSync(path, "a", 0o600));
+  const db = new DatabaseSync(path, { timeout: 5000 });
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
+      INSERT OR IGNORE INTO revision VALUES (1, 0);
+      CREATE TABLE IF NOT EXISTS ledger_sections (name TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+      CREATE TABLE IF NOT EXISTS sources_history (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+      CREATE TABLE IF NOT EXISTS banks (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, gzip BLOB NOT NULL) STRICT;
+    `);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const revision = db.prepare("SELECT value FROM revision WHERE id = 1");
+  const bump = db.prepare("UPDATE revision SET value = value + 1 WHERE id = 1 AND value = ?");
+  const sections = db.prepare("SELECT name, data FROM ledger_sections");
+  const upsertSection = db.prepare("INSERT INTO ledger_sections VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data");
+  const deleteSection = db.prepare("DELETE FROM ledger_sections WHERE name = ?");
+  const latestSources = db.prepare("SELECT data FROM sources_history ORDER BY id DESC LIMIT 1");
+  // The last five imports can be undone, back to the first saved sources but not to an empty ledger.
+  const keepSources = db.prepare("INSERT INTO sources_history (data) SELECT data FROM ledger_sections WHERE name = 'sources'");
+  const pruneSources = db.prepare("DELETE FROM sources_history WHERE id NOT IN (SELECT id FROM sources_history ORDER BY id DESC LIMIT 5)");
+  const dropSources = db.prepare("DELETE FROM sources_history WHERE id = (SELECT MAX(id) FROM sources_history)");
+  const banks = db.prepare("SELECT data FROM banks");
+  const saveBanks = db.prepare("INSERT INTO banks VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data");
+
+  const fileIds = db.prepare("SELECT id FROM files");
+  const file = db.prepare("SELECT gzip FROM files WHERE id = ?");
+  const saveFile = db.prepare("INSERT OR IGNORE INTO files VALUES (?, ?)");
+  const dropFile = db.prepare("DELETE FROM files WHERE id = ?");
+  // An undo can bring back a file that a newer one replaced, so its original stays until no kept import names it.
+  const pruneFiles = db.prepare(`DELETE FROM files WHERE id NOT IN (
+    SELECT key FROM ledger_sections, json_each(data, '$.documents') WHERE name = 'sources'
+    UNION SELECT key FROM sources_history, json_each(data, '$.documents'))`);
+
+  function transaction<T>(begin: string, run: () => T) {
+    db.exec(begin);
+    try {
+      const result = run();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  return {
+    read(known) {
+      return transaction("BEGIN", () => {
+        const current = Number(revision.get()!.value);
+        if (current === known) return;
+        const stored = Object.fromEntries(sections.all().map(({ name, data }) => [name, JSON.parse(String(data))]));
+        return { revision: current, ledger: validateLedger({ ...emptyLedger(), ...stored }) };
+      });
+    },
+    save(expected, ledger, fields, history) {
+      return transaction("BEGIN IMMEDIATE", () => {
+        if (bump.run(expected).changes !== 1) return false;
+        if (history === "drop") dropSources.run();
+        if (history === "keep") { keepSources.run(); pruneSources.run(); }
+        for (const field of fields) {
+          if (ledger[field] === undefined) deleteSection.run(field);
+          else upsertSection.run(field, JSON.stringify(ledger[field]));
+        }
+        // An undone import takes its files with it.
+        if (history === "drop") for (const { id } of fileIds.all()) if (!ledger.sources.documents[String(id)]) dropFile.run(id);
+        if (history === "keep") pruneFiles.run();
+        return true;
+      });
+    },
+    previousSources() {
+      const row = latestSources.get();
+      return row ? JSON.parse(String(row.data)) : undefined;
+    },
+    banks() {
+      const row = banks.get();
+      return row ? JSON.parse(String(row.data)) : undefined;
+    },
+    saveBanks: (state) => void saveBanks.run(JSON.stringify(state)),
+    fileIds: () => fileIds.all().map(({ id }) => String(id)),
+    file(id) {
+      const row = file.get(id);
+      return row ? gunzipSync(row.gzip as Uint8Array) : undefined;
+    },
+    saveFile: (id, bytes) => void saveFile.run(id, gzipSync(bytes)),
+    backup() {
+      const directory = join(dirname(path), "backups"), name = `${basename(path, ".sqlite")}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`;
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      // VACUUM INTO writes to an empty file, which keeps the permissions it was made with.
+      closeSync(openSync(join(directory, name), "wx", 0o600));
+      db.prepare("VACUUM INTO ?").run(join(directory, name));
+      return name;
+    },
+    close() { db.close(); },
+  };
+}

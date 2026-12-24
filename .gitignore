@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.DS_Store
+statements/
+private/
+maps/
+tmp/
+.env*
+!.env.example
+*.tsbuildinfo
+bogwrangler-*.json
+*.pdf
+*.sqlite*
+*.pmtiles
+.claude/settings.local.json
+.claude/worktrees/

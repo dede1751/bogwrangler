@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="wordmark" role="img" aria-label="bogwrangler" viewBox="0 0 140 44">
+  <title>bogwrangler</title>
+  <g fill="none" stroke="var(--logo-green, #416b52)" stroke-width="3.5" stroke-linecap="round">
+    <path d="M36 35C32 40 30 36 25 38C18 40 11 35 14 28C16 23 22 25 21 29C20 32 17 31 17 29"/>
+    <path d="M61 17C67 11 71 16 77 12C82 8 85 7 90 10C94 13 99 6 103 10C108 15 102 18 100 15"/>
+    <path d="M39 21V14M51 20V12"/>
+  </g>
+  <g fill="#e7c447">
+    <ellipse cx="39" cy="12" rx="3.8" ry="4.8"/>
+    <ellipse cx="51" cy="10" rx="3.8" ry="4.8"/>
+  </g>
+  <g fill="#263f32">
+    <ellipse cx="39.5" cy="12.5" rx="1.2" ry="2"/>
+    <ellipse cx="51.5" cy="10.5" rx="1.2" ry="2"/>
+  </g>
+  <text x="23" y="33" fill="var(--text, #202832)" font-family="system-ui, sans-serif" font-size="18" font-weight="700">bogwrangler</text>
+</svg>

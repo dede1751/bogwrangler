@@ -1,0 +1,175 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentToken, hashPassword } from "../scripts/auth";
+import { openSqlite } from "../scripts/ledger-store";
+import { createAppServer } from "../scripts/server";
+import { runSql } from "../scripts/agent-sql";
+import type { Ledger } from "../src/core/model";
+import { fxQuote, ledger, movement, statement } from "./fixtures";
+
+const hashes = Promise.all([hashPassword("correct horse battery"), hashPassword("another long password")]);
+
+/** A card account with purchases and a repayment, and a second bank a transfer goes to. */
+function sample(): Ledger {
+  const on = (day: string, text: string, minor: number, extra = {}) => ({ ...movement(text, "main", minor, "CHF", "payment" as const), bookedOn: day, ...extra });
+  const main = statement("main", [
+    on("2026-01-05", "Corner Market Zurich", -4000), on("2026-01-10", "Dinner Place", -9000), on("2026-01-12", "Ada Lovelace", 3000, { kind: "transfer", counterparty: "Ada Lovelace", counterpartyType: "person" }),
+    on("2026-01-15", "To savings", -50000, { kind: "transfer", counterpartyAccount: "CH001234567890second" }), on("2026-01-25", "Employer AG", 500000),
+  ], { accountId: "main", opening: 100000 });
+  const second = statement("second", [{ ...movement("From UBS", "second", 50000), bookedOn: "2026-01-15" }], { source: "revolut", accountId: "second" });
+  const data = ledger([main, second]);
+  return { ...data, quotes: ["2026-01-05", "2026-01-10", "2026-01-12", "2026-01-15", "2026-01-25", "2026-01-31"].map((day) => fxQuote("CHF", "EUR", "1.1", day)) };
+}
+
+async function fixture(t: TestContext, data = sample()) {
+  const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-")), [alice, bob] = await hashes;
+  const openStore = (user: string) => openSqlite(join(directory, `${user}.sqlite`));
+  const seed = openStore("alice");
+  seed.save(0, data, ["sources", "quotes"]);
+  seed.saveBanks({ app: { id: "app", key: "SECRET-BANK-KEY" }, pending: {}, connections: {} });
+  seed.close();
+  const server = createAppServer({ openStore, staticRoot: directory, hostname: "finance.example.ts.net", auth: { users: { alice, bob } } });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const rpc = (method: string, params: unknown = {}, token = agentToken("alice", alice)) => fetch(`${base}/mcp`, {
+    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...token && { Authorization: `Bearer ${token}` } },
+  });
+  /** The answer's message, from a JSON or an event-stream body. */
+  const message = async (response: Response) => JSON.parse((await response.text()).replace(/^[\s\S]*?^data: /m, ""));
+  async function call(name: string, args: unknown = {}, token?: string): Promise<any> {
+    const { result, error } = await message(await rpc("tools/call", { name, arguments: args }, token));
+    if (error) throw new Error(error.message);
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  const idOf = async (text: string) => (await call("search_payments", { text, transfers: "include" })).payments[0].id as string;
+  return { directory, base, rpc, message, call, idOf, bobToken: agentToken("bob", bob), wrongToken: agentToken("alice", bob) };
+}
+
+test("the MCP endpoint needs an agent token and keeps users apart", async (t) => {
+  const { base, rpc, message, call, bobToken, wrongToken } = await fixture(t);
+  for (const token of ["", "alice.nonsense", wrongToken, "__proto__.x"]) assert.equal((await rpc("tools/list", {}, token)).status, 401);
+  assert.equal((await fetch(`${base}/mcp`)).status, 405);
+  // The token opens the MCP endpoint only.
+  assert.equal((await fetch(`${base}/api/ledger`, { headers: { Authorization: `Bearer ${bobToken}` } })).status, 401);
+  const { result } = await message(await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
+  assert.match(result.instructions, /Start with overview/);
+  const { result: { tools } } = await message(await rpc("tools/list"));
+  assert.ok(tools.length > 25 && tools.every(({ description, inputSchema }: any) => description && inputSchema.type === "object"));
+  assert.equal(tools.find(({ name }: any) => name === "query").annotations.readOnlyHint, true);
+  assert.equal(tools.find(({ name }: any) => name === "delete_item").annotations.destructiveHint, true);
+  assert.equal((await call("overview")).payments, 4);
+  assert.equal((await call("overview", {}, bobToken)).payments, 0);
+});
+
+test("agents read payments, reports and SQL without bank secrets", async (t) => {
+  const { call, idOf } = await fixture(t);
+  const overview = await call("overview", { currency: "EUR" });
+  assert.equal(overview.user, "alice");
+  assert.equal(overview.accounts.find(({ account }: any) => account.startsWith("UBS")).balance, 5400);
+  const found = await call("search_payments", { period: "2026-01", direction: "expense", currency: "EUR" });
+  assert.deepEqual([found.count, found.paid, found.payments.map(({ label }: any) => label)], [2, -143, ["Dinner Place", "Corner Market Zurich"]]);
+  assert.equal((await call("search_payments", { transfers: "only" })).count, 2);
+  const summary = await call("report", { report: "summary", period: "2026-01" });
+  assert.deepEqual([summary.income, summary.expenses, summary.internal_transfers], [5030, 130, 500]);
+  for (const report of ["months", "movers", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"]) assert.equal((await call("report", { report, period: "2026-01" })).report, report);
+  for (const kind of ["categories", "people", "businesses", "trips", "places", "statement_defaults", "transfer_rules"]) assert.ok(Array.isArray(await call("list_items", { kind })));
+  const details = await call("get_payment", { payment: await idOf("To savings") });
+  assert.equal(details.transfers[0].status, "confirmed");
+  assert.equal(details.statements[0].files[0], "synthetic.csv, row 4");
+  const sql = await call("query", { sql: "SELECT label, amount_minor FROM payments WHERE internal = 0 ORDER BY amount_minor" });
+  assert.deepEqual(sql.rows[0], { label: "Dinner Place", amount_minor: -9000 });
+  assert.ok(!JSON.stringify([overview, await call("list_sources")]).includes("SECRET"));
+  await assert.rejects(call("search_payments", { period: "January" }), /Write a period as/);
+  await assert.rejects(call("search_payments", { categry: "Rent" }), /categry/);
+});
+
+test("SQL queries can't reach files, change anything or run on", async (t) => {
+  const { directory, call } = await fixture(t);
+  for (const sql of [`ATTACH '${directory}/alice.sqlite' AS a`, `/**/ ATTACH '${directory}/alice.sqlite' AS a`, "PRAGMA database_list", "VACUUM INTO '/tmp/x'", "DELETE FROM payments"])
+    await assert.rejects(call("query", { sql }), /one SELECT/);
+  // Only the first statement runs.
+  assert.deepEqual((await call("query", { sql: `SELECT 1 AS one; ATTACH '${directory}/alice.sqlite' AS a` })).rows, [{ one: 1 }]);
+  await assert.rejects(call("query", { sql: "SELECT load_extension('x')" }), /not authorized|no such function/);
+  assert.equal((await call("query", { sql: "SELECT id FROM payments", limit: 2 })).more, true);
+  await assert.rejects(runSql({}, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n", 1, 500), /took longer/);
+});
+
+test("agents label payments, link repayments and organize items by the app's rules", async (t) => {
+  const { call, idOf } = await fixture(t);
+  const [dinner, shop, receipt] = [await idOf("Dinner"), await idOf("Corner Market"), await idOf("Ada")];
+  const person = await call("save_person", { name: "Ada Lovelace" });
+  const business = await call("save_business", { name: "Corner Market", expense_default: { category: "Groceries / supermarket" } });
+  assert.equal(business.payments, 1);
+  assert.equal((await call("search_payments", { payee: "corner market" })).payments[0].category_from, "default");
+  await call("save_trip", { name: "Sevilla" });
+  const { payments: [labelled] } = await call("label_payments", { payments: [{ payment: dinner, category: "Eating out", trip: "sevilla", description: "Team dinner" }] });
+  assert.deepEqual([labelled.category, labelled.trip, labelled.label], ["Eating out", "Sevilla", "Team dinner"]);
+  // Fields left out stay as they are.
+  assert.equal((await call("label_payments", { payments: [{ payment: dinner, repeats: "monthly" }] })).payments[0].trip, "Sevilla");
+  // One invalid label saves none.
+  await assert.rejects(call("label_payments", { payments: [{ payment: shop, category: "Transport" }, { payment: dinner, category: "Salary" }] }), /called “Salary”/);
+  assert.equal((await call("get_payment", { payment: shop })).category, "Groceries / supermarket");
+  // The two Others have names of their own.
+  assert.equal((await call("label_payments", { payments: [{ payment: shop, category: "Other essentials" }] })).payments[0].category, "Other essentials");
+  await call("label_payments", { payments: [{ payment: shop, category: "Groceries / supermarket" }] });
+
+  await call("label_payments", { payments: [{ payment: receipt, payee: person.id }] });
+  assert.equal((await call("suggest_links", { payment: receipt })).payments[0].id, dinner);
+  await call("link_payment", { payment: receipt, with: dinner, type: "repayment" });
+  assert.equal((await call("report", { report: "summary", period: "2026-01" })).expenses, 100);
+  const [{ link }] = (await call("get_payment", { payment: dinner })).links;
+  await assert.rejects(call("delete_item", { kind: "people", id: person.id }), /repayments first/);
+  await call("unlink_payment", { receipt, link });
+  assert.equal((await call("get_payment", { payment: dinner })).repaid, undefined);
+
+  const { transfers: [pair] } = await call("list_transfers", { status: "confirmed" });
+  await call("review_transfer", { transfer: pair.transfer, decision: "rejected" });
+  assert.equal((await call("search_payments", { transfers: "only" })).count, 0);
+  const rule = await call("save_transfer_rule", { from: "ubs", to: "revolut", text: "to savings", since: "2026-02-01" });
+  await call("delete_item", { kind: "transfer_rules", id: rule.id });
+  await call("delete_item", { kind: "businesses", id: business.id });
+  assert.deepEqual([await call("list_items", { kind: "transfer_rules" }), await call("list_items", { kind: "businesses" })], [[], []]);
+});
+
+test("agents import a statement through an upload address, undo it, and back up the ledger", async (t) => {
+  const { call, base, directory } = await fixture(t);
+  const { import: key, upload } = await call("start_import");
+  const address = /"(http[^"]+)"$/.exec(upload)![1];
+  assert.ok(address.startsWith(base));
+  const send = (body: string, url = address) => fetch(url + encodeURIComponent("account-statement_2026-02-01_2026-02-28_en-us_x (1).csv"), { method: "PUT", body });
+  const csv = "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\nCard Payment,Current,2026-02-03 10:00:00,2026-02-04 11:00:00,Bakery,-7.50,0.00,CHF,COMPLETED,492.50\n";
+  assert.equal((await send("not a statement")).status, 422);
+  assert.equal((await send(csv, `${base}/mcp/upload/unknown/`)).status, 404);
+  assert.equal((await send(csv)).status, 200);
+  assert.equal((await send(csv)).status, 422);
+  const review = await call("review_import", { import: key });
+  assert.deepEqual(review.files, ["Revolut CHF 2026-02-01 to 2026-02-28.csv"]);
+  assert.deepEqual([review.new_payments, review.payments[0].amount], [1, -7.5]);
+  assert.equal((await call("search_payments", { text: "bakery" })).count, 0);
+  assert.equal((await call("save_import", { import: key })).new_payments, 1);
+  assert.equal((await call("search_payments", { text: "bakery" })).count, 1);
+  await assert.rejects(call("save_import", { import: key }), /already saved/);
+  assert.equal((await send(csv)).status, 404);
+
+  const { backup } = await call("backup_ledger");
+  assert.deepEqual(await readdir(join(directory, "backups")), [backup]);
+  assert.equal((await stat(join(directory, "backups", backup))).mode & 0o777, 0o600);
+  const copy = openSqlite(join(directory, "backups", backup));
+  assert.equal(copy.fileIds().length, 1);
+  copy.close();
+
+  assert.equal((await call("undo_import")).removed.length, 1);
+  assert.equal((await call("search_payments", { text: "bakery" })).count, 0);
+  await assert.rejects(call("refresh_bank", { bank: "revolut" }), /in the app first/);
+});

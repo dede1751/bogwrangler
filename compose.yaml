@@ -1,0 +1,17 @@
+services:
+  bogwrangler:
+    build: .
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      BOGWRANGLER_HOST: ${BOGWRANGLER_HOST:-}
+      BOGWRANGLER_USERS: ${BOGWRANGLER_USERS:?Run npm run add-user and put the result in .env}
+      BOGWRANGLER_INSECURE_COOKIE: ${BOGWRANGLER_INSECURE_COOKIE:-}
+    volumes:
+      - ./private:/app/private
+      # Optional map tiles from npm run fetch-maps, read-only and kept apart from the ledger.
+      - ./maps:/app/maps:ro
+    # Colima's own name server fails for sites without an IPv6 address, which would cut off banks and exchange rates.
+    dns: [8.8.8.8, 8.8.4.4]
+    restart: unless-stopped
+    init: true

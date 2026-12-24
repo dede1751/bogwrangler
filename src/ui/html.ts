@@ -1,0 +1,114 @@
+import type { Money, Transaction } from "../core/model";
+import { transactionDate } from "../core/dates";
+import { format } from "../core/money";
+import { reportingCurrencies } from "../core/fx";
+
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** A bar length from 0 to 1 by square root, so one large amount does not shrink every other bar to nothing. */
+export const rootShare = (minor: number, max: number) => max > 0 ? Math.sqrt(Math.abs(minor) / max) : 0;
+let hidden = false;
+/** Hides amounts in everything rendered after this, for showing the app to others. */
+export const hideAmounts = (hide: boolean) => { hidden = hide; };
+export const amountsHidden = () => hidden;
+/**
+ * Money as plain text, for tooltips that are escaped as a whole. With amounts hidden it is a share of `base`, the
+ * total the widget compares amounts with, or dots without one.
+ */
+export const plain = (minor: number, currency: string, base?: number) =>
+  !hidden ? format({ minor, currency }) : base ? share(minor, base) : "•••";
+/** Money as markup; with amounts hidden and no `base`, a blurred stand-in that does not carry the amount. */
+export const moneyLabel = (minor: number, currency: string, base?: number) => hidden && !base
+  ? `<span class="hidden-amount" role="img" aria-label="Hidden amount">${escape(format({ minor: Math.sign(minor) * 88888 || 88888, currency }))}</span>`
+  : escape(plain(minor, currency, base));
+/** What a statement printed, as markup; with amounts hidden its digits are masked, since it often repeats the amount. */
+export const statementText = (text: string) => escape(hidden ? text.replace(/\d/g, "•") : text);
+/** A payment's own amount, as markup. */
+export const amountLabel = ({ minor, currency }: Money) => moneyLabel(minor, currency);
+/** A panel's title with its actions beside it. */
+export const sectionHeading = (title: string, actions = "") => `<div class="widget-heading"><h2>${title}</h2>${actions}</div>`;
+export const empty = (text: string) => `<p class="widget-empty">${text}</p>`;
+
+/** A widget's caption: what it covers on the left and, as markup, its headline amount on the right. */
+export const caption = (left: string, right = "") =>
+  `<div class="trend-caption"><span>${left}</span>${right && `<span>${right}</span>`}</div>`;
+/** Amounts side by side under their labels; a kind such as "income" colours the amount. */
+export const totals = (items: (readonly [label: string, amount: string, kind?: string])[], className = "") =>
+  `<dl class="totals ${className}">${items.map(([label, amount, kind]) =>
+    `<div><dt>${label}</dt><dd${kind ? ` class="amount-${kind}"` : ""}>${amount}</dd></div>`).join("")}</dl>`;
+
+/** A bar under a list row, filled to a fraction from 0 to 1. */
+export const meter = (fraction: number) => `<span class="payee-meter" aria-hidden="true"><span style="width:${100 * fraction}%"></span></span>`;
+/** A list row that opens its payments. The name and amount are markup; `more` follows them, such as a note and a meter. */
+interface RankingRow { id: string; name: string; amount: string; more?: string; attributes?: string; className?: string }
+/** A list of rows that open their payments; a compact list scrolls inside its card. */
+export const ranking = (label: string, selected: string, rows: RankingRow[], listClass = "compact-ranking") =>
+  `<ol class="payee-ranking ${listClass}" tabindex="0" data-scroll="${label}" aria-label="${label}">${rows.map(({ id, name, amount, more = "", attributes = "", className = "" }) => `<li>
+    <button type="button" class="quiet-button payee-row ${className}" data-flow="${escape(id)}" aria-pressed="${selected === id}" ${attributes}>
+      <span class="payee-name">${name}</span><strong>${amount}</strong>${more}
+    </button></li>`).join("")}</ol>`;
+
+const monthLabel = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
+/** A month's short name, such as "Jan", from a YYYY-MM key or a date. */
+export const monthName = (key: string) => monthLabel.format(new Date(`${key.slice(0, 7)}-01T00:00:00Z`));
+/** A month with its year, such as "Jan 2026". */
+export const monthTitle = (key: string) => `${monthName(key)} ${key.slice(0, 4)}`;
+const scaleLabel = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const roundStep = (max: number) => {
+  const magnitude = 10 ** Math.floor(Math.log10(max / 4));
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(tick => tick * magnitude * 4 >= max)! * magnitude;
+};
+/** A step for a chart axis with four steps up to at least `max`, round in money or, with amounts hidden, as a share of `base`. */
+export const scaleStep = (max: number, base?: number) => hidden && base ? roundStep(100 * max / base) * base / 100 : roundStep(max);
+/** The axis labels for a step, from the top of the chart down; with amounts hidden, shares of `base` or none. */
+export const scaleLabels = (step: number, base?: number) => [4, 3, 2, 1, 0].map((tick) =>
+  !hidden ? scaleLabel.format(tick * step / 100) : base ? `${Math.round(100 * tick * step / base)}%` : "");
+export const grid = (labels: string[]) => `<div class="trend-grid" aria-hidden="true">${labels.map((label) => `<div><span>${label}</span></div>`).join("")}</div>`;
+export const legend = (groups: { name: string; color: string; marker?: "line" | "dashed" }[]) => `<div class="chart-legend">${groups.map(({ name, color, marker }) =>
+  `<span><i aria-hidden="true"${marker ? ` class="legend-${marker}"` : ""} style="--series:${escape(color)}"></i>${escape(name)}</span>`).join("")}</div>`;
+/** Buttons of which one is pressed; each carries `attribute` and its option as its value. */
+export const segmented = (label: string, attribute: string, options: readonly (readonly [value: string, text: string])[], current: string, className = "") =>
+  `<div class="segmented-control ${className}" role="group" aria-label="${escape(label)}">${options.map(([value, text]) =>
+    `<button type="button" ${attribute} value="${escape(value)}" data-focus="${escape(`${label}:${value}`)}" aria-pressed="${value === current}">${text}</button>`).join("")}</div>`;
+
+/** A hover card, which should add what the chart can't show, such as a breakdown, rather than repeat its labels. */
+export interface Tip {
+  title?: string;
+  sub?: string;
+  rows?: (readonly [label: string, value: string, color?: string])[];
+  total?: readonly [label: string, value: string];
+  note?: string;
+}
+const tipText = ({ title, sub, rows = [], total, note }: Tip) =>
+  [title, sub, ...[...rows, ...total ? [total] : []].map(([label, value]) => `${label} ${value}`), note].filter(Boolean).join(" · ");
+/** The attributes that show a card on hover and, unless the element has its own name, read it to screen readers. */
+export const tip = (card: Tip, label = true) =>
+  `data-tooltip="${escape(JSON.stringify(card))}"${label ? ` aria-label="${escape(tipText(card))}"` : ""}`;
+/** A percentage without decimals, with the minus sign that amounts have. */
+export const wholePercent = (value: number) => `${Math.round(value) < 0 ? "−" : ""}${Math.abs(Math.round(value))}%`;
+/** A share of a total as a whole percentage, or "<1%" for a sliver. */
+export const share = (value: number, total: number) => {
+  const percent = total ? 100 * value / total : 0;
+  return Math.abs(percent) > 0 && Math.abs(percent) < 1 ? `${percent < 0 ? "−" : ""}<1%` : wholePercent(percent);
+};
+
+const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => entities[character]);
+
+export const displayedDate = (transaction: Transaction) => escape(transactionDate(transaction));
+
+export function bookingDateNote(transaction: Transaction, label = "Booking date"): string {
+  const { bookedOn } = transaction;
+  return transactionDate(transaction) !== bookedOn ? `<small>${escape(label)} ${escape(bookedOn)}</small>` : "";
+}
+
+export const option = (value: string, label: string, selected = false, attributes = "") =>
+  `<option value="${escape(value)}"${attributes && ` ${attributes}`}${selected ? " selected" : ""}>${escape(label)}</option>`;
+/** A page header's filter, whose ID is its label in lower case. */
+export const filterSelect = (label: string, options: string, attributes = "") =>
+  `<label><span class="visually-hidden">${label}</span><select id="${label.toLowerCase()}" aria-label="${label}"${attributes}>${options}</select></label>`;
+export const currencySelector = (currency: string) =>
+  filterSelect("Currency", reportingCurrencies.map((code) => option(code, code, code === currency)).join(""));
+
+export const icon = (shapes: string, size = 20, stroke = 1.8) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
+export const addIcon = icon('<path d="M12 5v14M5 12h14"/>', 16, 2);

@@ -1,0 +1,36 @@
+{
+  "name": "bogwrangler",
+  "description": "Self-hosted personal finance tracker with statement imports and a customizable dashboard.",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --import tsx scripts/server.ts",
+    "add-user": "node --import tsx scripts/add-user.ts",
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build && esbuild scripts/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=build/server.mjs '--external:*?url'",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "check:statements": "node --import tsx scripts/check-statements.ts",
+    "check:skills": "node .agents/skills/check-skills.ts",
+    "fetch-maps": "sh scripts/fetch-maps.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@protomaps/basemaps": "^5.7.2",
+    "fflate": "^0.8.3",
+    "maplibre-gl": "^6.20.0",
+    "pdfjs-dist": "^6.5.438",
+    "pmtiles": "^4.5.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0"
+  }
+}
