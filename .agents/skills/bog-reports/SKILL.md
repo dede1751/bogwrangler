@@ -128,9 +128,9 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
 
 - Only payments marked monthly, monthly in advance or yearly, by a label or a
   default, are recurring. **Nothing is detected.** Don't add detection without asking.
-- `recurringPayments` (`src/core/insights.ts`) shows a monthly one if it was
-  charged in the last four months, at its latest price, and a yearly one for 380
-  days, at a twelfth. Installments of a yearly bill in one month add up.
+- `recurringPayments` (`src/core/insights.ts`) shows a monthly one at its
+  latest price until its next charge is over a month late, as far as its account's
+  statements reach, and a yearly one for 380 days, at a twelfth. Installments of a yearly bill in one month add up.
 - `month` in an annotation says which month an early or late payment is for. It is
   stored only when it differs from what the date implies (`monthFor`). Reports then
   count the payment in that month; its shown date and the balances don't move.

@@ -63,6 +63,30 @@ export function attachSelectMenus(root: ParentNode) {
   }, true);
 }
 
+/**
+ * Keeps a menu below its field or, short of room, above it, always within the part of the page a keyboard leaves
+ * visible. The returned function places it.
+ */
+export function anchorMenu(field: HTMLElement, menu: HTMLElement, minWidth: number) {
+  const place = () => {
+    const rect = field.getBoundingClientRect();
+    const start = visualViewport?.offsetTop ?? 0, end = start + (visualViewport?.height ?? innerHeight);
+    const below = end - rect.bottom - 8;
+    const above = rect.top - start - 8;
+    const upward = below < 160 && above > below;
+    const width = Math.min(Math.max(minWidth, rect.width), innerWidth - 16);
+    menu.style.width = `${width}px`;
+    menu.style.maxHeight = `${Math.max(Math.min(160, end - start - 16), Math.min(320, upward ? above : below))}px`;
+    // A menu wider than its field ends with it where it would stick out of the dialog or window.
+    const edge = field.closest("dialog")?.getBoundingClientRect().right ?? innerWidth;
+    menu.style.left = `${Math.max(8, Math.min(rect.left + width > edge - 8 ? rect.right - width : rect.left, innerWidth - width - 8))}px`;
+    const top = upward ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4;
+    menu.style.top = `${Math.max(start + 8, Math.min(top, end - menu.offsetHeight - 8))}px`;
+  };
+  placements.set(menu, place);
+  return place;
+}
+
 let menus = 0;
 export function enhanceSelects(root: HTMLElement) {
   root.querySelectorAll("select").forEach((select) => {
@@ -129,24 +153,8 @@ export function enhanceSelects(root: HTMLElement) {
       menu.hidePopover();
       trigger.focus({ preventScroll: true });
     };
-    /** Puts the menu below its field or, short of room, above it, always within the part of the page a keyboard leaves visible. */
-    const place = () => {
-      const rect = trigger.getBoundingClientRect();
-      const start = visualViewport?.offsetTop ?? 0, end = start + (visualViewport?.height ?? innerHeight);
-      const below = end - rect.bottom - 8;
-      const above = rect.top - start - 8;
-      const upward = below < 160 && above > below;
-      // At least wide enough for full option labels under a compact trigger.
-      const width = Math.min(Math.max(184, rect.width), innerWidth - 16);
-      menu.style.width = `${width}px`;
-      menu.style.maxHeight = `${Math.max(Math.min(160, end - start - 16), Math.min(320, upward ? above : below))}px`;
-      // A menu wider than its field ends with it where it would stick out of the dialog or window.
-      const edge = trigger.closest("dialog")?.getBoundingClientRect().right ?? innerWidth;
-      menu.style.left = `${Math.max(8, Math.min(rect.left + width > edge - 8 ? rect.right - width : rect.left, innerWidth - width - 8))}px`;
-      const top = upward ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4;
-      menu.style.top = `${Math.max(start + 8, Math.min(top, end - menu.offsetHeight - 8))}px`;
-    };
-    placements.set(menu, place);
+    // At least wide enough for full option labels under a compact trigger.
+    const place = anchorMenu(trigger, menu, 184);
     const open = () => {
       typed = "";
       if (!list.childElementCount) {

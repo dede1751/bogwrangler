@@ -19,6 +19,7 @@ import { plural } from "./ui/html";
 import { mountSunburst } from "./ui/insights";
 import { attachMap, mountMap } from "./ui/places";
 import { transactionDate } from "./core/dates";
+import { attachPeriodPicker } from "./ui/period";
 import { ensureTrip, labelPayment, moveTrip, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "./core/organize";
 import { isDashboardWidget, type DashboardWidget } from "./core/dashboard";
 import { parseAll } from "./sources";
@@ -265,7 +266,8 @@ function disableControls() {
   for (const control of root.querySelectorAll<HTMLButtonElement>("button, input, select, textarea")) control.disabled = true;
 }
 
-async function act(action: () => Promise<void>, form?: HTMLFormElement): Promise<boolean> {
+/** Runs `action` with the page blocked; it can return the selector of what to focus afterwards. */
+async function act(action: () => Promise<string | void>, form?: HTMLFormElement): Promise<boolean> {
   if (state.busy) return false;
   let focus = focusTarget();
   state.busy = true;
@@ -279,7 +281,7 @@ async function act(action: () => Promise<void>, form?: HTMLFormElement): Promise
   root.querySelector(".notice, .layout-status")?.remove();
   root.querySelector("main")!.insertAdjacentHTML("beforeend", '<p class="toast" role="status">Processing…</p>');
   try {
-    await action();
+    focus = await action() || focus;
     if (form?.hasAttribute("data-close-on-save")) focus = closeEditor() ?? focus;
     resetFields = [...(form?.querySelectorAll<HTMLElement>("[data-focus]") ?? [])].map((field) => field.dataset.focus!);
     done = true;
@@ -293,10 +295,10 @@ async function act(action: () => Promise<void>, form?: HTMLFormElement): Promise
 }
 
 /** Saves a ledger change, then runs `after` with the saved ledger in state, for example to select a new item. */
-async function save(change: Parameters<typeof updateLedger>[0], notice: string, form?: HTMLFormElement, after?: () => void) {
+async function save(change: Parameters<typeof updateLedger>[0], notice: string, form?: HTMLFormElement, after?: () => string | void) {
   const done = await act(async () => {
     state.ledger = await updateLedger(change);
-    after?.();
+    return after?.();
   }, form);
   if (done) showToast(notice);
   return done;
@@ -357,6 +359,12 @@ function reviewTransfer(id: string, decision: "confirmed" | "rejected") {
 
 function organizeItem(item?: string) {
   state.organize = { tab: state.organize?.tab ?? "trips", item };
+}
+
+/** Selects a saved item. On a phone its editor is a dialog, which closes and leaves the focus on the item in the list. */
+function organizeSaved(item?: string) {
+  organizeItem(state.compactChart ? undefined : item);
+  return state.compactChart && item ? `[data-organize-item="${CSS.escape(item)}"]` : undefined;
 }
 
 // A click on a dialog's backdrop closes it as Escape does; a press that starts inside, such as selecting text, does not.
@@ -490,14 +498,13 @@ root.addEventListener("submit", (event) => {
         expense: { category: text("expense"), cadence: cadence(fields) },
         income: { category: text("income"), cadence: "once" },
       }) : next;
-    }, person !== undefined ? "Person saved." : "Business saved.", form, () => {
-      organizeItem(id || (person !== undefined ? ensurePerson : ensureBusiness)(state.ledger, name)[1]);
-    });
+    }, person !== undefined ? "Person saved." : "Business saved.", form,
+      () => organizeSaved(id || (person !== undefined ? ensurePerson : ensureBusiness)(state.ledger, name)[1]));
   }
   const trip = form.dataset.tripEditor;
   if (trip !== undefined)
     return void save((current) => trip ? renameTrip(current, trip, text("name")) : ensureTrip(current, text("name"))[0], "Trip saved.", form,
-      () => organizeItem(trip || ensureTrip(state.ledger, text("name"))[1]));
+      () => organizeSaved(trip || ensureTrip(state.ledger, text("name"))[1]));
   const place = form.dataset.placeEditor;
   if (place !== undefined) {
     const definition = { name: text("name"), country: text("country"), region: text("region"), lat: Number(text("lat")), lon: Number(text("lon")), aliases: text("aliases").split("\n") };
@@ -506,13 +513,15 @@ root.addEventListener("submit", (event) => {
       const [next, saved] = savePlace(current, definition, place || undefined);
       id = saved;
       return next;
-    }, "Place saved.", form, () => organizeItem(id));
+    }, "Place saved.", form, () => organizeSaved(id));
   }
   const rule = form.dataset.ruleEditor;
   if (rule) {
     const category = text("category");
     return void save((current) => saveRule(current, rule, category === "remove" ? undefined : { category, cadence: cadence(fields) }),
-      category === "remove" ? "Statement default removed." : "Statement default saved.", form);
+      category === "remove" ? "Statement default removed." : "Statement default saved.", form,
+      // One listed on its own; those inside a business stay with it.
+      () => state.organize?.item === rule ? organizeSaved(category === "remove" ? undefined : rule) : undefined);
   }
   const removed = form.dataset.organizeDelete;
   if (removed && state.organize) {
@@ -530,7 +539,7 @@ root.addEventListener("submit", (event) => {
       if (tab === "trips" && state.draftAnnotations)
         state.draftAnnotations = { ...state.draftAnnotations, transactions: Object.fromEntries(Object.entries(state.draftAnnotations.transactions)
           .map(([key, annotation]) => [key, moveTrip(annotation, removed, into)])) };
-      organizeItem(into || undefined);
+      return organizeSaved(into || undefined);
     });
   }
   if (form.dataset.transferRule !== undefined)
@@ -547,8 +556,8 @@ root.addEventListener("submit", (event) => {
       }, existingId);
     }, "Category saved.", form, () => {
       const direction = fields.get("direction");
-      if (!existingId && isDirection(direction))
-        organizeItem(categories(state.ledger, direction).find(category => normalizeLabel(category.name) === normalizeLabel(text("name")))?.id);
+      return organizeSaved(existingId ?? (isDirection(direction)
+        ? categories(state.ledger, direction).find(category => normalizeLabel(category.name) === normalizeLabel(text("name")))?.id : undefined));
     });
   }
   const key = form.dataset.annotation;
@@ -674,10 +683,13 @@ root.addEventListener("click", (event) => {
     return render();
   }
   if (copy) return void navigator.clipboard.writeText(copy).then(() => showToast("Copied."), () => showToast("Couldn’t copy. Select the text instead."));
-  const { dashboardMonth, view, confirm, separate, flow, organizeTab, organizeItem: item, organizeShow, join, joinOther, page } = element.dataset;
+  const { dashboardMonth, view, confirm, separate, flow, organizeTab, organizeItem: item, organizeShow, join, joinOther, page, period } = element.dataset;
   if (dashboardMonth) {
     state.period = dashboardMonth;
     resetReporting();
+  } else if (period !== undefined) {
+    state.period = period;
+    resetReporting(element.closest("#period-menu") ? "#period" : undefined);
   } else if (join && joinOther) save((current) => joinMovements(current, join, joinOther), "Joined as one movement.");
   else if (view) {
     state.view = view as AppState["view"];
@@ -762,11 +774,11 @@ root.addEventListener("input", (event) => {
     for (const rows of list.querySelectorAll("ul")) rows.scrollTop = 0;
   }
 });
-function resetReporting() {
+function resetReporting(focus?: string) {
   state.transactionResults = undefined;
   state.page = 0;
   state.flowSelection = "";
-  render();
+  render(focus);
 }
 
 root.addEventListener("change", (event) => {
@@ -793,11 +805,7 @@ root.addEventListener("change", (event) => {
   if (isDashboardWidget(choice)) return chooseVariant(choice, input.value);
   if (input.id === "currency") state.currency = input.value;
   else if (input.id === "source") state.source = isSourceId(input.value) ? input.value : "";
-  else if (input.id === "month" || input.id === "year") {
-    const month = root.querySelector<HTMLSelectElement>("#month")!.value;
-    const year = root.querySelector<HTMLSelectElement>("#year")!.value;
-    state.period = year && month ? `${year}-${month}` : year;
-  } else if (input.id === "category-filter") state.categoryFilter = input.value;
+  else if (input.id === "category-filter") state.categoryFilter = input.value;
   else if (input.id === "person-filter") state.personFilter = input.value;
   else return;
   resetReporting();
@@ -897,3 +905,4 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorke
 attachMap(root);
 attachTooltips(root);
 attachSelectMenus(root);
+attachPeriodPicker(root);

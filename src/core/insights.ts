@@ -180,9 +180,9 @@ const chargedPrice = (ledger: Ledger, { accountId, amount, originalAmount }: Tra
 
 /** Payments marked monthly or yearly, as a monthly cost from each payee's latest charge; a year's installments, set to one month, add up. */
 export function recurringPayments(ledger: Ledger, transactions: Transaction[], internal: Set<string>, currency: string, reference: string) {
-  // Monthly payments count while charged in the last four months, yearly ones until a little after their renewal.
+  // A monthly payment lists its last four months of charges, a yearly one those until a little after its renewal.
   const monthlyFrom = monthPeriod(addMonths(reference.slice(0, 7), -4)).from;
-  const payees = new Map<string, { name: string; cadence: "monthly" | "yearly"; date: string; value: number | undefined; price?: Money; transactionIds: string[] }>();
+  const payees = new Map<string, { name: string; cadence: "monthly" | "yearly"; date: string; accountId: string; value: number | undefined; price?: Money; transactionIds: string[] }>();
   for (const transaction of transactions) {
     const paid = transactionDate(transaction);
     const marked = resolveAnnotation(ledger, transaction).annotation?.cadence;
@@ -192,15 +192,20 @@ export function recurringPayments(ledger: Ledger, transactions: Transaction[], i
       (cadence === "monthly" ? date < monthlyFrom : daysBetween(date, reference) > 380)) continue;
     const name = transactionLabel(ledger, transaction);
     const label = `${cadence}:${normalizeLabel(name)}`;
-    const payee = getOrAdd(payees, label, () => ({ name, cadence, date: "", value: undefined, transactionIds: [] }));
+    const payee = getOrAdd(payees, label, () => ({ name, cadence, date: "", accountId: "", value: undefined, transactionIds: [] }));
     payee.transactionIds.push(transaction.id);
     const value = transactionValueIn(transaction, currency, ledger.quotes, -transaction.amount.minor);
     const installment = cadence === "yearly" && date.slice(0, 7) === payee.date.slice(0, 7);
     let price: Money | undefined = chargedPrice(ledger, transaction);
     if (installment) price = payee.price?.currency === price.currency ? { ...price, minor: payee.price.minor + price.minor } : undefined;
     if (installment || date > payee.date)
-      Object.assign(payee, { name, price, date: date > payee.date ? date : payee.date, value: installment ? sumKnown([payee.value, value]) : value });
+      Object.assign(payee, { name, price, accountId: transaction.accountId, date: date > payee.date ? date : payee.date, value: installment ? sumKnown([payee.value, value]) : value });
   }
+  // A monthly payment ended once its next charge is over a month late, as far as its account's statements reach.
+  const covered = new Map<string, string>();
+  for (const { accountId, to } of coverage(ledger)) if (to > (covered.get(accountId) ?? "")) covered.set(accountId, to);
+  for (const [label, { cadence, date, accountId }] of payees)
+    if (cadence === "monthly" && [covered.get(accountId) ?? reference, reference].sort()[0] > advanceMonths(date, 2)) payees.delete(label);
   const rows = [...payees].flatMap(([label, { name, cadence, date, value, price, transactionIds }]) => value === undefined ? [] : [{
     id: hash(`recurring:${label}`), name, cadence: cadence === "monthly" ? "Monthly" : "Yearly",
     next: cadence === "monthly" ? advanceMonths(date, 1) : subscriptionEnd(date),

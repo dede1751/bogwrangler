@@ -14,7 +14,7 @@ The user has rejected designs that broke these, so they come before your own ide
 | Use the pattern of an existing page. Look at Dashboard, Transactions and Organize in `bog-preview` before you design | a new kind of box, panel or card for one feature | Sources uses Organize's list and detail |
 | Let the layout explain itself | captions, subtitles, or sentences on what a control does | a tag that appears only when something needs doing |
 | Keep fields that are used often in view, two to a row | a "More" fold, or an odd control that saves a few pixels | Category beside Repeats in the payment editor |
-| Use the usual controls: labelled selects and inputs | custom pickers | `field-grid` in `src/ui/organize.ts` |
+| Use the usual controls: labelled selects and inputs | custom pickers; the month picker (`src/ui/period.ts`) is the one the user asked for | `field-grid` in `src/ui/organize.ts` |
 | Fill the width with content | a lone button in an empty box | |
 | Make it work with a thumb and with a mouse | a hover that is the only way to something | a click opens what the hover card sums up |
 

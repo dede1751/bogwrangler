@@ -59,7 +59,7 @@ What each file is for. Find a function with `grep -rn 'function <name>' src scri
 | `src/ui/organize.ts`, `src/ui/people.ts` | Organize page |
 | `src/ui/annotations.ts`, `src/ui/links.ts` | payment editor, link dialog |
 | `src/ui/sources.ts` | Sources page and import review |
-| `src/ui/select.ts`, `src/ui/overlays.ts` | searchable selects, tooltips and dialogs |
+| `src/ui/select.ts`, `src/ui/period.ts`, `src/ui/overlays.ts` | searchable selects, the month picker, tooltips and dialogs |
 | `src/ui/flags.ts`, `src/ui/logo.svg` | country flags, logo |
 | `src/style.css` | all styles; colours are variables with light and dark values |
 | `src/service-worker.js` | offline copy of the interface |

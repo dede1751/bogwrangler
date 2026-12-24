@@ -47,7 +47,7 @@ export function attachTooltips(root: HTMLElement) {
     if (!target) return;
     renderTip(tooltip, JSON.parse(target.dataset.tooltip!));
     const { x, y } = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : target.getBoundingClientRect();
-    tooltip.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - tooltip.offsetWidth - 8))}px`;
+    tooltip.style.left = `${Math.max(8, Math.min(x + 12, document.documentElement.clientWidth - tooltip.offsetWidth - 8))}px`;
     tooltip.style.top = `${Math.max(8, Math.min(y + 18, innerHeight - tooltip.offsetHeight - 8))}px`;
   };
   root.addEventListener("pointermove", show);

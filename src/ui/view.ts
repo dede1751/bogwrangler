@@ -18,6 +18,7 @@ import { monthRange, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
 import { sumKnown } from "../core/money";
 import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, sectionHeading, segmented, statementText, tip, totals } from "./html";
+import { periodPicker } from "./period";
 import { sankey } from "./sankey";
 import { sourcesPage } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
@@ -475,23 +476,15 @@ export function renderApp(state: AppState, logo: string): string {
   const statements = () => sourcesPage(ledger, state.banks, state.files,
     transactions.filter((t) => !internalTransactionIds(ledger).has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart);
 
-  const year = state.period.slice(0, 4);
-  const month = state.period.slice(5);
-  let firstYear = Math.min(2023, Number(year) || new Date().getFullYear(),
-    ...coverage(ledger).map(({ from }) => Number(from.slice(0, 4))));
-  // A bill paid for next January doesn't open a year that has nothing else in it yet.
-  const lastYear = Math.max(new Date().getFullYear(), Number(year),
-    ...coverage(ledger).map(({ to }) => Number(to.slice(0, 4))));
-  for (const transaction of transactions) firstYear = Math.min(firstYear, Number(reportedOn(ledger, transaction).slice(0, 4)));
-  const monthNames = "January February March April May June July August September October November December".split(" ");
+  const today = new Date().toLocaleDateString("sv").slice(0, 7);
+  const covered = coverage(ledger);
+  const months = [today, ...state.period.length === 7 ? [state.period] : []];
+  // A bill paid for next January doesn't open a month that has nothing else in it yet.
+  const lastMonth = [...months, ...covered.map(({ to }) => to.slice(0, 7))].sort().at(-1)!;
+  const firstMonth = [...months, ...covered.map(({ from }) => from.slice(0, 7)), ...transactions.map((transaction) => reportedOn(ledger, transaction).slice(0, 7))].sort()[0];
   const shortSources = { revolut: "Rev.", ubs: "UBS", intesa: "Int.", wise: "Wise", paypal: "PP" };
   const periodControls = `<div class="filters">
-    ${filterSelect("Month", `<option value="" ${month ? "" : "selected"} data-short="Month">All months</option>${monthNames.map((name, index) => {
-      const value = String(index + 1).padStart(2, "0");
-      return option(value, name, month === value, `data-short="${name.slice(0, 3)}."`);
-    }).join("")}`, year ? "" : " disabled")}
-    ${filterSelect("Year", `<option value="" ${year ? "" : "selected"} data-short="Year">All time</option>${Array.from({ length: lastYear - firstYear + 1 }, (_, index) =>
-      String(lastYear - index)).map((value) => option(value, value, value === year)).join("")}`)}
+    ${periodPicker(state.period, firstMonth, lastMonth, today)}
     ${filterSelect("Source", `<option value="" data-short="Source">All sources</option>${sources.map(({ id, label }) =>
       option(id, label, state.source === id, `data-short="${shortSources[id]}"`)).join("")}`)}
     ${currencySelector(currency)}

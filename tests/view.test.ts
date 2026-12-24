@@ -7,6 +7,7 @@ import { allTransactions, transactionById } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
 import { ruleKey, saveCategory } from "../src/core/categories";
 import { saveDashboard, widgetTitles } from "../src/core/dashboard";
+import { periodPicker, yearMenu } from "../src/ui/period";
 import { linkDialog } from "../src/ui/links";
 import { savePerson } from "../src/core/people";
 import { monthPeriod } from "../src/core/period";
@@ -220,8 +221,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   const table = (extra: Partial<AppState> = {}) => page(extra).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
   assert.match(page(), /5 transactions/);
   assert.doesNotMatch(table(), /Internal debit|Internal credit/);
-  assert.match(page(), /<select id="month" aria-label="Month" disabled><option value="" selected data-short="Month">All months/);
-  assert.match(page(), /<select id="year" aria-label="Year"><option value="" selected data-short="Year">All time/);
+  assert.match(page(), /id="period"[^>]*><span class="full-label">All time</);
   assert.match(page({ categoryFilter: "custom:ff" }), /value="custom:ff" selected>🍎 Food budget/);
   assert.doesNotMatch(page(), /<dialog/);
   const editor = page({ editing: "Unlabeled payment" }).match(/<select name="category"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
@@ -568,4 +568,32 @@ test("a payment for next January doesn't add an empty year to the filter", () =>
   const data = makeLedger([statement("rent", [paid], { month: `${next - 1}-12` })]);
   data.annotations = labels({ rent: { category: "expense:rent", cadence: "monthly", month: `${next}-01` } });
   assert.doesNotMatch(renderApp({ ...state, ledger: data, period: "" }), new RegExp(`<option value="${next}"`));
+});
+
+test("the period's arrows lead to the month or year beside it, as far as there are payments", () => {
+  const targets = (period: string) => {
+    const html = periodPicker(period, "2025-03", "2026-06", "2026-06").replace(/<div id="period-menu"[^>]*>/, "");
+    return ["Previous", "Next"].map((direction) => html.match(new RegExp(`data-focus="period:${direction}"[^>]*? data-period="([^"]+)"`))?.[1]);
+  };
+  assert.deepEqual(targets("2026-01"), ["2025-12", "2026-02"]);
+  assert.deepEqual(targets("2026-06"), ["2026-05", undefined]);
+  assert.deepEqual(targets("2025-03"), [undefined, "2025-04"]);
+  assert.deepEqual(targets("2025"), [undefined, "2026"]);
+  assert.deepEqual(targets(""), [undefined, undefined]);
+  assert.match(periodPicker("2026-01", "2025-03", "2026-06", "2026-06"), />January 2026<.*>Jan 2026</);
+});
+
+test("the arrows in the period's menu report the next year while a whole year is reported, and else only show it", () => {
+  const arrows = (year: string, period: string) => [...yearMenu(year, { period, first: "2024-03", last: "2026-06", today: "2026-06" })
+    .matchAll(/class="period-arrow"[^>]*? (data-period(?:-year)?="\d+"|aria-disabled="true")/g)].map(([, target]) => target);
+  assert.deepEqual(arrows("2024", "2024"), ['aria-disabled="true"', 'data-period="2025"']);
+  assert.deepEqual(arrows("2025", "2025"), ['data-period="2024"', 'data-period="2026"']);
+  assert.deepEqual(arrows("2025", "2025-04"), ['data-period-year="2024"', 'data-period-year="2026"']);
+  assert.deepEqual(arrows("2026", ""), ['data-period-year="2025"', 'aria-disabled="true"']);
+});
+
+test("reporting a whole year doesn't offer its months before the first statement", () => {
+  const ledger = makeLedger([statement("spring", [{ ...movement("lunch", "a", -1000), bookedOn: "2025-03-10" }], { period: { from: "2025-03-01", to: "2025-04-30" } })]);
+  for (const period of ["2025", "2025-04", ""])
+    assert.match(renderApp({ ...state, ledger, view: "activity", period }), /data-first="2025-03"/);
 });

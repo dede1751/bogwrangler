@@ -255,6 +255,21 @@ test("a recurring payment shows the price its payee charges, which exchange rate
     [["Chat", 1840, { minor: 2000, currency: "EUR" }], ["Tool", 1380, { minor: 1600, currency: "USD" }]]);
 });
 
+test("a monthly payment ends once its next charge is over a month late, as far as its statements reach", () => {
+  const magazine = { ...movement("charge", "a", -900), bookedOn: "2026-03-02", description: "Magazine" };
+  const refund = { ...movement("refund", "a", 400), bookedOn: "2026-05-04", description: "Magazine" };
+  const listed = (to: string, reference: string) => {
+    const data = ledger([statement("magazine", [magazine, refund].filter(({ bookedOn }) => bookedOn <= to), { period: { from: "2026-03-01", to } })]);
+    data.annotations = labels({ charge: { category: "expense:subscriptions", cadence: "monthly" } });
+    return recurringPayments(data, allTransactions(data), new Set(), "CHF", reference).rows.length;
+  };
+  assert.equal(listed("2026-05-31", "2026-04-30"), 1);
+  assert.equal(listed("2026-05-31", "2026-05-02"), 1);
+  assert.equal(listed("2026-05-31", "2026-05-31"), 0);
+  // The statement that would show the next charge isn't imported yet.
+  assert.equal(listed("2026-04-10", "2026-05-31"), 1);
+});
+
 test("installments of a yearly bill spread and renew together", () => {
   const installments = [["2026-01-10", -60000], ["2026-06-15", -30000]] as const;
   const data = ledger([statement("gym", installments.map(([bookedOn, minor]) => ({ ...movement(bookedOn, "a", minor), bookedOn, description: "Gym" })),
