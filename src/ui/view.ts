@@ -5,14 +5,14 @@ import { accountIndex, allTransactions, recentTransactions, coverage, inSource, 
 import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers, transferDecision } from "../core/transfers";
 import { applyImportDraft, previewImport } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
-import { balanceHistory, categoryMovers, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../core/insights";
+import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../core/insights";
 import {
-  balanceChart, flatten, incomeWedges, moversChart, recurringList, savingsRate, sunburst, sunburstCollector, tripRange, tripsList,
+  balanceChart, flatten, incomeWedges, moversChart, recurringList, savingsRate, sunburst, sunburstCollector, tripRange, tripsList, visitsList,
   type Selectable,
 } from "./insights";
 import { canStretch, dashboardLayout, hasWidgetHeight, widgetTitles, type DashboardWidget, type WidgetPlacement, type WidgetWidth, optionDefaults, type WidgetOptions } from "../core/dashboard";
-import { accountBalances, averageIncome, dashboardEditBar, expenseTreemap, monthlySpending, paceChart, peopleCashFlow, rankedPayees, sharedExpenses, type DashboardEditor, widgetEditControls } from "./dashboard";
-import { spendingPace } from "../core/spending-pace";
+import { accountBalances, averageIncome, dashboardEditBar, expenseTreemap, monthlySpending, paceChart, peopleCashFlow, rankedPayees, sharedExpenses, type DashboardEditor, widgetEditControls, yearPaceChart } from "./dashboard";
+import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
 import { monthRange, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
@@ -244,6 +244,8 @@ export function renderApp(state: AppState, logo: string): string {
         .map((trip) => ({ ...trip, name: trip.name ?? tripRange(trip.from, trip.to) })));
     const recurring = () => cached("recurring", [state.source, currency, reference()], () =>
       recurringPayments(ledger, sourceTransactions(), confirmed, currency, reference()));
+    const visits = () => cached("visits", [state.period, latest(), currency, state.source, state.basis, Boolean(state.netRepayments)], () =>
+      categoryVisits(ledger, state.period, latest(), currency, state.source, state.basis, flowData));
     const wedges = lazy(() => sunburstDirection === "income" ? incomeWedges(flows) : sunburstData?.build() ?? []);
     const placed = () => cached("placed", [], () => paymentPlaces(ledger, transactions, confirmed));
     const places = () => cached("places", filters, () => placeTotals(ledger, transactions, placed(), currency, selected));
@@ -269,13 +271,13 @@ export function renderApp(state: AppState, logo: string): string {
       id: `day:${date}`, name: `${dayLabel(date)} · ${spots.map(({ place }) => place.name).join(", ")}`,
       value: sumKnown(spots.map(({ value }) => value)), transactionIds: spots.flatMap(({ transactionIds }) => transactionIds),
     }));
-    const flowBased = ["sankey", "expenses", "payees", "sunburst"].includes(detailsWidget);
+    const flowBased = ["sankey", "expenses", "payees", "sunburst", "visits"].includes(detailsWidget);
     const detailComplete = detailsWidget === "sankey" ? cashMissing === 0 : detailsWidget === "sunburst" ? sunburstComplete : !flowBased || expenseComplete;
     const payees = expenseComplete && visible.has("payees") ? topPayees(flows) : [];
     // What each widget's selections open; the other widgets select cash-flow links.
     const choices: Partial<Record<DashboardWidget, () => (Selectable | FlowLink)[]>> = {
       sankey: () => drawnFlows().links, payees: () => payees, sunburst: () => flatten(wedges()), trips, recurring: () => reference() ? recurring().rows : [],
-      people: peopleRows, shared, map: () => mapLevels().flatMap(([, totals]) => totals), places: () => totalsAt(placesLevel), calendar: dayChoices,
+      people: peopleRows, shared, visits: () => visits().rows, map: () => mapLevels().flatMap(([, totals]) => totals), places: () => totalsAt(placesLevel), calendar: dayChoices,
     };
     const selection = !editor && state.flowSelection && detailComplete && visible.has(detailsWidget)
       ? (choices[detailsWidget]?.() ?? flows.links).find(link => link.id === state.flowSelection) : undefined;
@@ -313,10 +315,13 @@ export function renderApp(state: AppState, logo: string): string {
           compact ? 360 : { column: 550, wide: 900, row: 1300 }[width])
         : unavailable,
       monthly: () => monthlySpending(months(), state.period, currency),
-      pace: () => monthlyPeriod
-        ? paceChart(spendingPace(state.period, paceCategory, new Date().toLocaleDateString("sv-SE"),
-          ledger, currency, state.source, state.basis, flowData), currency)
-        : empty("Choose a month to compare daily spending."),
+      pace: () => {
+        const today = new Date().toLocaleDateString("sv-SE");
+        const args = [paceCategory, today, ledger, currency, state.source, state.basis, flowData] as const;
+        return monthlyPeriod ? paceChart(spendingPace(state.period, ...args), currency)
+          : year ? yearPaceChart(cached("year pace", [year, paceCategory, today, currency, state.source, state.basis, Boolean(state.netRepayments)], () => yearlyPace(year, ...args)), currency)
+          : empty("Choose a month or a year to compare spending.");
+      },
       comparison: () => monthlySpending(months(), state.period, currency, true),
       payees: () => expenseComplete ? rankedPayees(payees, currency, selectedIn("payees"), flows.expenses) : unavailable,
       people: () => peopleCashFlow(peopleRows(), currency, selectedIn("people")),
@@ -339,6 +344,7 @@ export function renderApp(state: AppState, logo: string): string {
         return month && month >= period.from.slice(0, 7) ? moversChart(categoryMovers(ledger, month, latest(), currency, state.source, state.basis, flowData), month, currency)
           : empty("No expenses in this period.");
       },
+      visits: () => visitsList(visits(), state.period, currency, selectedIn("visits")),
       savings: () => savingsRate(months(), state.period, currency, monthsFrom(2).slice(0, 2)),
       trips: () => tripsList(trips(), currency, selectedIn("trips")),
       recurring: () => reference() ? recurringList(recurring(), reference(), currency, selectedIn("recurring"), averageIncome(months()))
@@ -360,7 +366,7 @@ export function renderApp(state: AppState, logo: string): string {
       places: () => choiceSelect("places", `Group ${widgetTitles.places} by`, placeLevels, placesLevel),
       calendar: () => choiceSelect("calendar", `Group ${widgetTitles.calendar} by`, placeLevels, calendarLevel),
       shared: () => '<small class="shared-cost-heading">Your cost</small>',
-      pace: () => monthlyPeriod ? choiceSelect("pace", "Spending pace category",
+      pace: () => year ? choiceSelect("pace", "Spending pace category",
         [["", "All categories"], ...paceCategories.map(({ id, name }) => [id, name] as const)], paceCategory) : "",
     };
     const renderWidget = ({ id, width, expanded }: WidgetPlacement, index: number) => {

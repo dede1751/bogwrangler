@@ -2,12 +2,12 @@ import type { Ledger, Money, SourceId, Transaction } from "./model";
 import { cashFlows, expenseGroups, orderByAmount } from "./flows";
 import { contributed, investmentHoldings } from "./investments";
 import { allocate, subscriptionEnd } from "./subscriptions";
-import { addMonths, advanceMonths, daysBetween, monthRange, transactionDate } from "./dates";
+import { addMonths, advanceMonths, daysBetween, monthRange, shift, transactionDate } from "./dates";
 import { balanceValueIn, transactionValueIn } from "./fx";
 import { sumKnown } from "./money";
-import { hasHolidayLabel, normalizeLabel, reportedOn, resolveAnnotation } from "./categories";
+import { categoryIndex, hasHolidayLabel, normalizeLabel, reportedOn, resolveAnnotation } from "./categories";
 import { accountIndex, allTransactions, balanceOn, coverage, inSource, transactionById } from "./ledger";
-import { inPeriod, monthPeriod, type Period } from "./period";
+import { inPeriod, monthPeriod, reportingPeriod, type Period } from "./period";
 import { hash } from "./identity";
 import { getOrAdd } from "./memo";
 import { expenseContributions, repaidPurchases, transactionLabel, tripExpenses, type personTotals } from "./people";
@@ -19,6 +19,21 @@ function hasStatements(ledger: Ledger, source: SourceId | "", period: Period) {
   const fromSource = inSource(ledger, source);
   return coverage(ledger, source).some(({ from, to }) => from <= period.to && to >= period.from) ||
     allTransactions(ledger).some((transaction) => fromSource(transaction) && inPeriod(transactionDate(transaction), period));
+}
+
+/** The days a source's statements cover, earliest first, as `coverageThrough` reads them. */
+export const sortedCoverage = (ledger: Ledger, source?: SourceId | "") => coverage(ledger, source).sort((a, b) => a.from.localeCompare(b.from));
+
+/** The last day up to which statements cover a period without a gap, or the day before it when they miss its start. */
+export function coverageThrough(period: Period, ranges: Period[]) {
+  let last = shift(period.from, -1);
+  for (const { from, to } of ranges) {
+    if (to <= last) continue;
+    if (from > shift(last, 1)) break;
+    if (to >= period.to) return period.to;
+    last = to;
+  }
+  return last;
 }
 
 /** Each month of the selected year, or the twelve months up to the latest statement, with its cash-flow totals; `lead` adds earlier months. */
@@ -93,6 +108,55 @@ export function categoryMovers(
     return { id, name, color, value, average, delta: value - average };
   }).filter(({ delta }) => delta).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a.name.localeCompare(b.name));
   return { rows, months: history.length, cutoff: cutoff < 31 ? cutoff : undefined };
+}
+
+/**
+ * How many payments each category took in a period and what one cost on average, beside the same days of the year before
+ * or of up to three earlier months that statements cover. Repeating bills and fees are left out, since how often they
+ * are paid isn't a choice.
+ */
+export function categoryVisits(
+  ledger: Ledger, selection: string, latest: string, currency: string, source: SourceId | "", basis: FlowArgs[4], data: FlowArgs[5],
+) {
+  const totals = (period: Period) => {
+    const result = new Map<string, { count: number; value: number; transactionIds: string[] }>();
+    let missing = false;
+    cashFlows(ledger, period, currency, source, basis, {
+      ...data,
+      onExpense(category, _date, amount, _slice, { id }) {
+        const { cadence = "once" } = resolveAnnotation(ledger, transactionById(ledger, id)!).annotation ?? {};
+        if (category === "expense:fees" || cadence !== "once") return;
+        if (amount === undefined) return void (missing = true);
+        const total = getOrAdd(result, category, () => ({ count: 0, value: 0, transactionIds: [] }));
+        total.count++;
+        total.value += amount;
+        total.transactionIds.push(id);
+      },
+    });
+    return missing ? undefined : result;
+  };
+  const period = reportingPeriod(selection);
+  const current = totals(period);
+  if (!current) return { issue: "Exchange rates needed", rows: [], compared: 0 };
+  const partial = latest < period.to;
+  const ranges = sortedCoverage(ledger, source);
+  const earlier = (!selection ? [] : selection.length === 4 ? [12] : [1, 2, 3]).flatMap((back) => {
+    const from = advanceMonths(period.from, -back);
+    const to = partial ? advanceMonths(latest, -back) : shift(advanceMonths(shift(period.to, 1), -back), -1);
+    return coverageThrough({ from, to }, ranges) === to ? totals({ from, to }) ?? [] : [];
+  });
+  const byId = categoryIndex(ledger);
+  const rows = [...current].map(([category, { count, value, transactionIds }]) => {
+    const { name, color } = byId.get(category)!;
+    const before = earlier.map((months) => months.get(category)).filter((total) => total !== undefined);
+    const payments = before.reduce((sum, { count }) => sum + count, 0);
+    return {
+      id: `visits:${category}`, categoryId: category, name, color, value, transactionIds, count, average: Math.round(value / count),
+      countBefore: earlier.length ? payments / earlier.length : undefined,
+      averageBefore: payments ? Math.round(before.reduce((sum, { value }) => sum + value, 0) / payments) : undefined,
+    };
+  }).sort((a, b) => b.count - a.count || orderByAmount(a, b));
+  return { rows, compared: earlier.length, through: partial && selection ? latest : undefined };
 }
 
 /** Month-end balance of every account, using statement balances and the latest exchange rate of each month. */

@@ -3,7 +3,7 @@ import { format } from "../core/money";
 import { groupStyle, normalizeLabel, type Category } from "../core/categories";
 import { hash } from "../core/identity";
 import { flowColumns, groupOrder, linksInto, orderByAmount, type CashFlows } from "../core/flows";
-import type { balanceHistory, categoryMovers, holidayTrips, Month, recurringPayments } from "../core/insights";
+import type { balanceHistory, categoryMovers, categoryVisits, holidayTrips, Month, recurringPayments } from "../core/insights";
 import type { Direction } from "../core/model";
 import {
   amountLabel, amountsHidden, caption, empty, escape, grid, legend, meter, monthName, monthTitle, moneyLabel, wholePercent, plain, plural, ranking, scaleLabels, scaleStep, share, tip,
@@ -213,6 +213,35 @@ export function moversChart(result: ReturnType<typeof categoryMovers>, month: st
         <strong class="${delta > 0 ? "amount-expense" : "amount-income"}">${delta > 0 ? "+" : "−"}${moneyLabel(Math.abs(delta), currency, average)}</strong></li>`;
     }).join("")}</ul>
     ${legend([{ name: "Spent more", color: "var(--expense)" }, { name: "Spent less", color: "var(--income)" }])}`;
+}
+
+const few = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+
+/** Each category's number of payments and average price, with a bar for how far each moved since the time compared with. */
+export function visitsList({ issue, rows, compared, through }: ReturnType<typeof categoryVisits>, selection: string, currency: string, selected: string) {
+  if (issue) return empty(`${issue}.`);
+  if (!rows.length) return empty("No one-off purchases in this period.");
+  const total = rows.reduce((sum, { value }) => sum + value, 0);
+  const year = selection.length === 4;
+  const before = year ? String(Number(selection) - 1) : `${compared}-month average`;
+  const days = !through ? "" : year ? ` · to ${shortDate.format(utc(through))}` : ` · first ${Number(through.slice(8))} days`;
+  const title = !selection ? "All time" : year ? selection : compared ? monthName(selection) : monthTitle(selection);
+  const count = (value: number) => few.format(value < 10 ? value : Math.round(value));
+  // The currency stands beside the row's total, so the averages leave it out.
+  const price = (minor: number) => minor < 10000 ? (minor / 100).toFixed(2) : few.format(Math.round(minor / 100));
+  const metric = (text: string, now: number, then: number | undefined) => {
+    const change = then ? now / then - 1 : undefined;
+    const percent = change === undefined ? then === 0 ? "new" : "" : `${change > 0 ? "+" : ""}${wholePercent(100 * change)}`;
+    return `<span class="visit-metric"><small><span>${text}</span>${compared ? `<span>${percent}</span>` : ""}</small>
+      ${compared ? `<span class="mover-track" aria-hidden="true">${change ? `<span class="mover-bar ${change > 0 ? "up" : "down"}" style="width:${50 * Math.min(1, Math.abs(change))}%"></span>` : ""}</span>` : ""}</span>`;
+  };
+  return `${caption(`${title}${compared ? ` vs ${before}` : ""}${days}`)}
+    ${ranking("Visits and prices", selected, rows.map(({ id, name, color, value, count: visits, average, countBefore, averageBefore }) => ({
+      id, name: `<i class="swatch" style="--series:${escape(color)}"></i> ${escape(name)}`, amount: moneyLabel(value, currency, total), className: "visit-row",
+      more: `<span class="visit-metrics">${metric(`${countBefore === undefined ? "" : `${count(countBefore)} → `}${plural(visits, "visit")}`, visits, countBefore)}${
+        metric(amountsHidden() ? "Average price" : `${averageBefore === undefined ? "" : `${price(averageBefore)} → `}${price(average)} each`, average, averageBefore)}</span>`,
+    })))}
+    ${compared ? legend([{ name: "Higher", color: "var(--expense)" }, { name: "Lower", color: "var(--income)" }]) : ""}`;
 }
 
 /** The share of income kept each month; `lead` is the two months before, which complete the first 3-month averages. */

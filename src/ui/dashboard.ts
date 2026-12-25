@@ -1,9 +1,10 @@
 import { widgetTitles, type DashboardProfile, type DashboardWidget, type WidgetOptions, type WidgetPlacement } from "../core/dashboard";
 import { byGroup, expenseGroups, orderByAmount, type CashFlows, type Item, type topPayees } from "../core/flows";
-import { transactionDate } from "../core/dates";
+import { daysBetween, monthRange, shift, transactionDate } from "../core/dates";
 import { sumKnown } from "../core/money";
 import { balanceValueIn } from "../core/fx";
-import type { spendingPace } from "../core/spending-pace";
+import { spentBy, type spendingPace, type YearPace, type yearlyPace } from "../core/spending-pace";
+import { monthPeriod } from "../core/period";
 import type { Ledger, SourceId } from "../core/model";
 import type { Month, peopleList, sharedRows } from "../core/insights";
 import { contributed, investmentHoldings } from "../core/investments";
@@ -189,6 +190,79 @@ export function paceChart({ days, selected, previous, average, historyCount }: R
       </div>
     </div>
     ${legend([...series].reverse().map(({ name, style, color }) => ({ name, color, marker: style === "average" ? "dashed" : "line" })))}`;
+}
+
+/** Moves labels apart until each has `gap` between it and the next, below the plot's top; positions are percentages from there, in any order. */
+function spreadLabels(tops: number[], gap: number) {
+  const order = tops.map((_, index) => index).sort((a, b) => tops[a] - tops[b]);
+  const spread = [...tops];
+  for (let pass = 0; pass < 50; pass++) order.forEach((label, i) => {
+    if (!i) return void (spread[label] = Math.max(gap / 2, spread[label]));
+    const overlap = gap - (spread[label] - spread[order[i - 1]]);
+    if (overlap <= 0) return;
+    spread[order[i - 1]] -= overlap / 2;
+    spread[label] += overlap / 2;
+  });
+  return spread;
+}
+
+const dayMonth = (date: string) => `${Number(date.slice(8))} ${monthName(date)}`;
+
+/** A year's spending day by day, with a line named after each earlier year beside it. */
+export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<typeof yearlyPace>, currency: string) {
+  if (!selected) return empty(missing.includes(year) ? "Exchange rates needed for this selection." : "No statement coverage for this selection.");
+  const lines = [selected, ...earlier].map((line, index) => ({
+    line, style: ["current", "previous"][index] ?? "older", color: ["var(--income)", "var(--expense)"][index] ?? "var(--muted)",
+  }));
+  const last = earlier[0];
+  // Hidden amounts are shares of the latest earlier year.
+  const base = last?.values.at(-1) || undefined;
+  const step = scaleStep(Math.max(100, ...lines.map(({ line }) => line.values.at(-1)!)), base);
+  const y = (amount: number) => 100 * (1 - amount / (4 * step));
+  // Months are equally wide, so the same day lines up in leap years and others.
+  const x = (date: string) => 100 * (Number(date.slice(5, 7)) - 1 + Number(date.slice(8)) / Number(monthPeriod(date.slice(0, 7)).to.slice(8))) / 12;
+  const point = (left: number, amount: number) => `${(10 * left).toFixed(1)},${(1.8 * y(amount)).toFixed(1)}`;
+  const points = ({ year, from, values }: YearPace) => {
+    const first = daysBetween(`${year}-01-01`, from);
+    return [point(first ? x(from) : 0, values[first]),
+      ...values.slice(first + 1).map((amount, index) => point(x(shift(from, index)), amount))].join(" ");
+  };
+  // A year in progress is named where its line ends, on the side the other lines leave free; the others beside the chart.
+  const ahead = earlier.every((line) => (spentBy(line, selected.through) ?? 0) <= selected.values.at(-1)!);
+  const ends = lines.map(({ line }) => ({ left: x(line.through), top: y(line.values.at(-1)!), side: "" }));
+  if (ends[0].left <= 88) ends[0].side = ahead && ends[0].left > 12 ? " above" : " below";
+  const beside = ends.flatMap(({ left }, index) => left > 88 ? [index] : []);
+  spreadLabels(beside.map((index) => ends[index].top), 7.5).forEach((top, index) => { ends[beside[index]] = { left: 100, top, side: "" }; });
+  const spent = selected.values.at(-1)!;
+  const baseline = last && spentBy(last, selected.through);
+  const difference = baseline ? Math.round(100 * (spent - baseline) / baseline) : undefined;
+  const comparison = difference === undefined || amountsHidden() ? "" : difference === 0 ? ` · Same as ${last.year}`
+    : ` · ${Math.abs(difference)}% ${difference > 0 ? "above" : "below"} ${last.year}`;
+  const span = [selected.from.endsWith("-01-01") ? "" : `From ${dayMonth(selected.from)}`, selected.through.endsWith("-12-31") ? "" : `Through ${dayMonth(selected.through)}`]
+    .filter(Boolean).join(" · ") || "Full year";
+  return `${caption(`${span}${comparison}${missing.length ? ` · ${missing.join(", ")} without exchange rates` : ""}`,
+      `<strong>${moneyLabel(spent, currency, base)}</strong>${amountsHidden() && base ? ` of ${last.year}` : ""}`)}
+    <div class="trend-chart pace-chart year-pace">
+      ${grid(scaleLabels(step, base))}
+      <div class="pace-plot" style="--days:12">
+        <svg viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true">
+          ${[...lines].reverse().map(({ line, style }) => `<polyline class="pace-${style}" vector-effect="non-scaling-stroke" points="${points(line)}"/>`).join("")}
+        </svg>
+        ${lines.map(({ line, color }, index) => `<strong class="year-label${ends[index].side}" aria-hidden="true" style="left:${ends[index].left.toFixed(1)}%;top:${ends[index].top.toFixed(1)}%;color:${color}">${line.year}</strong>`).join("")}
+        ${monthRange(`${year}-01`, `${year}-12`).map((month, index) => {
+          const { from, to } = monthPeriod(month);
+          // The month in progress compares every year up to the same day.
+          const day = selected.through >= from && selected.through < to ? selected.through : undefined;
+          const rows = lines.flatMap(({ line, color }) => {
+            const date = day ?? monthPeriod(`${line.year}${month.slice(4)}`).to;
+            const amount = date >= line.from ? spentBy(line, date) : undefined;
+            return amount === undefined ? [] : [[line.year, plain(amount, currency, base), color] as const];
+          });
+          return `<div class="pace-day">${rows.length ? `<button type="button" data-pace-day ${tip({ title: day ? dayMonth(day) : `End of ${monthName(month)}`, sub: "Spent so far", rows })}></button>` : ""}
+            <span aria-hidden="true"${index % 2 ? ' class="minor-month"' : ""}>${monthName(month)}</span></div>`;
+        }).join("")}
+      </div>
+    </div>`;
 }
 
 const incomeSeries = { name: "Income", color: "var(--income)" };

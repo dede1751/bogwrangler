@@ -8,16 +8,16 @@ import { daysBetween, isDate, monthRange, transactionDate } from "../src/core/da
 import { cashFlows, expenseGroups, flowColumns, linksInto, orderByAmount, topPayees } from "../src/core/flows";
 import { balanceValueIn, transactionValueIn } from "../src/core/fx";
 import { fold } from "../src/core/identity";
-import { balanceHistory, categoryMovers, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../src/core/insights";
+import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../src/core/insights";
 import { contributed, investmentHoldings, isContribution } from "../src/core/investments";
 import { accountIndex, allTransactions, coverage, inSource, latestBalances, latestDate, recentTransactions, sourceIssues, transactionById } from "../src/core/ledger";
 import { derived } from "../src/core/memo";
 import { sourceLabels, type Ledger, type Repayment, type SourceId, type Transaction } from "../src/core/model";
 import { personTotals, repaidPurchases, transactionLabel } from "../src/core/people";
-import { inPeriod, reportingPeriod } from "../src/core/period";
+import { inPeriod, monthPeriod, reportingPeriod } from "../src/core/period";
 import { groupTotals, paymentPlaces, placeDays, placeGroups, placeOrder, placeTotals, type PlaceLevel } from "../src/core/places";
 import { reportDate, type Entry } from "../src/core/sources";
-import { spendingPace } from "../src/core/spending-pace";
+import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
 import { statementPlan } from "../src/core/statements";
 import { internalTransactionIds, ledgerTransfers, transferDecision, transferTransactionIds } from "../src/core/transfers";
 
@@ -151,7 +151,7 @@ function accountBalances(ledger: Ledger, currency: Currency, source: SourceId | 
   ];
 }
 
-export const reports = ["summary", "months", "movers", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"] as const;
+export const reports = ["summary", "months", "movers", "visits", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"] as const;
 export interface ReportOptions {
   report: typeof reports[number]; period: string; currency: Currency; source: SourceId | ""; spread_yearly: boolean; net_repayments: boolean; category?: string; level: PlaceLevel; limit: number;
 }
@@ -188,7 +188,19 @@ export function report(ledger: Ledger, { report, period: selection, currency, so
       return { month, issue, compared_with_months: months, first_days_only: cutoff,
         categories: rows.map(({ id, name, value, average, delta }) => ({ category_id: id, category: name, spent: value / 100, average: average / 100, change: delta / 100 })) };
     },
+    visits() {
+      const { issue, rows, compared, through } = categoryVisits(ledger, selection.includes("..") ? month : selection, latest, currency, source, basis, data);
+      return { month_or_year: selection.includes("..") ? month : undefined, issue, compared_with: !compared ? undefined : year && selection.length === 4 ? String(Number(year) - 1) : `${compared} earlier months`, through,
+        categories: rows.map(({ categoryId, name, value, count, average, countBefore, averageBefore }) => ({ category_id: categoryId, category: name, spent: value / 100,
+          payments: count, average_price: average / 100, payments_before: countBefore === undefined ? undefined : Math.round(countBefore * 10) / 10, average_price_before: major(averageBefore) })) };
+    },
     pace() {
+      if (selection.length === 4) {
+        const { selected, earlier, missing } = yearlyPace(selection, category, today(), ledger, currency, source, basis, data);
+        return { year: selection, from: selected?.from, through: selected?.through, spent: major(selected?.values.at(-1)), issue: selected ? undefined : missing.includes(selection) ? "Exchange rates needed" : "No statement coverage",
+          earlier_years: earlier.map((line) => ({ year: line.year, by_then: selected && major(spentBy(line, selected.through)), total: major(line.values.at(-1)) })), years_missing_rates: missing.length ? missing : undefined,
+          month_ends: selected && monthRange(`${selection}-01`, selected.through.slice(0, 7)).map((key) => ({ month: key, spent: major(spentBy(selected, [monthPeriod(key).to, selected.through].sort()[0])) })) };
+      }
       const { days, selected, previous, average } = spendingPace(month, category, today(), ledger, currency, source, basis, data);
       const through = selected.values ? selected.values.length - 1 : undefined;
       const at = (values: number[] | undefined) => values?.length && through !== undefined ? values[Math.min(through, values.length - 1)] / 100 : undefined;

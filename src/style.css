@@ -1358,7 +1358,7 @@ button.danger-button {
 }
 .pace-current { --series: var(--income); }
 .pace-previous { --series: var(--expense); }
-.pace-average { --series: var(--muted); }
+.pace-average, .pace-older { --series: var(--muted); }
 .pace-plot polyline {
   fill: none;
   stroke: var(--series);
@@ -1388,6 +1388,22 @@ button.danger-button {
   color: var(--muted);
   font-size: 11px;
 }
+/* Room for the years beside their lines. */
+.year-pace .pace-plot { margin-inline-end: 36px; }
+.year-pace .pace-older { stroke-width: 1.5; }
+.year-label {
+  position: absolute;
+  z-index: 1;
+  padding-inline: 5px 0;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 3px var(--surface);
+  pointer-events: none;
+}
+.year-label.above { transform: translate(-100%, -130%); }
+.year-label.below { transform: translateY(30%); }
 .chart-legend i:is(.legend-line, .legend-dashed) {
   width: 16px;
   height: 0;
@@ -1538,6 +1554,8 @@ button.danger-button {
   .trend-chart { --axis: 28px; }
   .trend-month:nth-of-type(even):not([aria-pressed="true"]) .trend-month-name { visibility: hidden; }
   .trend-month-name { font-size: 10px; }
+  .pace-day .minor-month { visibility: hidden; }
+  .visit-metric small { font-size: 12px; }
   .trend-caption { font-size: 12px; }
   .trend-caption strong:not([class]) { font-size: 16px; }
   .widget-heading h2 { font-size: 15px; }
@@ -1621,6 +1639,11 @@ button.danger-button {
 .mover-bar.up { left: 50%; background: var(--expense); }
 .mover-bar.down { right: 50%; background: var(--income); }
 .movers strong { white-space: nowrap; text-align: end; font-weight: 600; }
+.visit-metrics { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 12px; }
+.visit-row .swatch { display: inline-block; margin-inline-end: 4px; }
+.visit-metric small { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; }
+.visit-metric .mover-track { display: block; height: 5px; margin-top: 4px; border-radius: 3px; background: var(--surface-soft); }
+.visit-metric .mover-track::before { inset-block: -2px; border-color: var(--muted); }
 /* Room for "≤ −100%". */
 .trend-chart.savings-chart { --axis: 46px; }
 .savings-column { position: relative; display: block; }

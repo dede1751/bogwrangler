@@ -38,7 +38,7 @@ in it; for a fresh one, use a new folder.
 
 | It has | It doesn't have |
 |---|---|
-| twelve months of payments in CHF and EUR, up to today | statement files to download |
+| three years of payments in CHF and EUR, up to today | statement files to download |
 | a salary, a rent, monthly bills | a bank connection |
 | businesses with default categories, one person who pays back | shared purchases, until you link one |
 | a trip, towns on the map | payments without an exchange rate |

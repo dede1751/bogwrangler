@@ -144,7 +144,8 @@ export function createAgent(access: AgentAccess) {
 - summary: income, expenses, savings to investments, categories and top payees of a period
 - months: income, expenses, spending groups and savings rate for each month of a year, or of the last twelve
 - movers: each category's spending in a month against the average of up to three earlier months
-- pace: a month's cumulative daily spending against earlier months, optionally for one category
+- visits: how many one-off payments each category took in a month or year and their average price, against the same days of the year before or of up to three earlier months
+- pace: a month's cumulative daily spending against earlier months, or a year's against earlier years, optionally for one category
 - balances: latest balances and month-end history
 - trips: what each holiday cost after repayments
 - recurring: payments marked monthly or yearly, as a monthly cost

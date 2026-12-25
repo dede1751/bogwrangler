@@ -7,12 +7,12 @@ import { cashFlows, expenseGroups, topPayees } from "../src/core/flows";
 import { allTransactions, balanceOn, latestBalances } from "../src/core/ledger";
 import { emptyLedger } from "../src/core/model";
 import { monthPeriod } from "../src/core/period";
-import { spendingPace } from "../src/core/spending-pace";
-import { balanceHistory, categoryMovers, dashboardMonths, holidayTrips, recurringPayments, sharedRows } from "../src/core/insights";
+import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
+import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, recurringPayments, sharedRows } from "../src/core/insights";
 import { monthRange } from "../src/core/dates";
-import { balanceChart, recurringList, savingsRate, tripsList } from "../src/ui/insights";
+import { balanceChart, recurringList, savingsRate, tripsList, visitsList } from "../src/ui/insights";
 import { ensureTrip } from "../src/core/organize";
-import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses } from "../src/ui/dashboard";
+import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses, yearPaceChart } from "../src/ui/dashboard";
 import { setWidgetChoice, widgetChoice } from "../src/ui/view";
 import { ledger, movement, statement, labels } from "./fixtures";
 
@@ -298,6 +298,54 @@ test("pace compares spending through the same day of previous months", () => {
     previous: { key: "2026-02", values: [0, 100, 400] }, historyCount: 1, average: [0, 100, 400],
   }, "CHF");
   assert.match(chart, /Through 1 Mar · 20% above avg/);
+});
+
+const yearStatement = (year: string, amounts: [day: string, minor: number][], from = "01-01", to = "12-31") =>
+  statement(year, amounts.map(([day, minor]) => ({ ...movement(`${year}-${day}`, "bank", minor, "CHF", "payment"), bookedOn: `${year}-${day}` })),
+    { accountId: "bank", period: { from: `${year}-${from}`, to: `${year}-${to}` } });
+
+test("a year's pace is drawn beside each earlier year that statements cover completely, on the same day", () => {
+  const data = ledger([
+    yearStatement("2023", [["08-01", -9000]], "04-01"),
+    yearStatement("2024", [["02-29", -1000], ["12-01", -5000]]),
+    yearStatement("2025", [["02-28", -2000], ["03-01", -500]]),
+    yearStatement("2026", [["02-28", -3000]], "01-01", "03-10"),
+  ]);
+  const pace = (year: string) => yearlyPace(year, "", "2026-03-05", data, "CHF", "", "booked", {});
+  const { selected, earlier } = pace("2026");
+  assert.equal(selected?.through, "2026-03-05");
+  assert.deepEqual(earlier.map(({ year }) => year), ["2025", "2024"]);
+  assert.deepEqual(earlier.map((line) => spentBy(line, "2026-03-05")), [2500, 1000]);
+  assert.equal(spentBy(earlier[1], "2026-02-28"), 0);
+  const chart = yearPaceChart(pace("2026"), "CHF");
+  assert.match(chart, /Through 5 Mar · 20% above 2025/);
+  for (const year of ["2024", "2025", "2026"]) assert.match(chart, new RegExp(`class="year-label[^>]*>${year}<`));
+  assert.doesNotMatch(chart, /Avg\.|2023/);
+  // The first year of the ledger is drawn from its first statement, and has nothing to compare with.
+  assert.match(yearPaceChart(pace("2023"), "CHF"), /<span>From 1 Apr<\/span>/);
+  assert.match(yearPaceChart(pace("2025"), "CHF"), /Full year · 58% below 2024/);
+  assert.match(yearPaceChart(pace("2022"), "CHF"), /No statement coverage/);
+});
+
+test("visits and prices compare one-off payments with the same days of the year before", () => {
+  const data = ledger([
+    yearStatement("2025", [["01-10", -1000], ["02-10", -1000], ["06-10", -9000]]),
+    yearStatement("2026", [["01-10", -1500], ["01-20", -1500], ["02-10", -1500], ["02-11", -70000]], "01-01", "02-20"),
+  ]);
+  const eating = { category: "expense:eating-out", cadence: "once" as const };
+  data.annotations = labels(Object.fromEntries(allTransactions(data).map(({ id }) => [id, id === "2026-02-11" ? { category: "expense:rent", cadence: "monthly" as const } : eating])));
+  const result = categoryVisits(data, "2026", "2026-02-20", "CHF", "", "allocated", {});
+  assert.deepEqual(result.rows.map(({ categoryId, count, average, countBefore, averageBefore, value }) => [categoryId, count, average, countBefore, averageBefore, value]),
+    [["expense:eating-out", 3, 1500, 2, 1000, 4500]]);
+  const html = visitsList(result, "2026", "CHF", "");
+  assert.match(html, /2026 vs 2025 · to 20 Feb/);
+  assert.match(html, /2 → 3 visits<\/span><span>\+50%/);
+  assert.match(html, /10\.00 → 15\.00 each<\/span><span>\+50%/);
+  // 2024 has no statements, so 2025 stands alone.
+  assert.equal(categoryVisits(data, "2025", "2026-02-20", "CHF", "", "allocated", {}).rows[0].countBefore, undefined);
+  const february = categoryVisits(data, "2026-02", "2026-02-20", "CHF", "", "allocated", {});
+  assert.equal(february.compared, 3);
+  assert.deepEqual([february.rows[0].count, february.rows[0].countBefore], [1, 2 / 3]);
 });
 
 test("savings bars use the full positive scale unless spending exceeds income", () => {

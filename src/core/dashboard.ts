@@ -15,6 +15,7 @@ export const widgetTitles = {
   sunburst: "Sunburst",
   history: "Balance history",
   movers: "Category movers",
+  visits: "Visits and prices",
   savings: "Savings rate",
   trips: "Holiday trips",
   recurring: "Recurring payments",
@@ -33,7 +34,7 @@ export interface WidgetPlacement {
   expanded?: true;
 }
 export type DashboardLayouts = Partial<Record<DashboardProfile, WidgetPlacement[]>>;
-export const hasWidgetHeight = (id: DashboardWidget) => ["trips", "recurring", "shared", "people"].includes(id);
+export const hasWidgetHeight = (id: DashboardWidget) => ["trips", "recurring", "shared", "people", "visits"].includes(id);
 /** Charts can stretch to line up with the rest of their row; lists and tables keep their natural height. */
 export const canStretch = ({ id, expanded }: Pick<WidgetPlacement, "id" | "expanded">) =>
   !expanded && !["summary", "balances", "people", "shared", "places", "calendar"].includes(id);

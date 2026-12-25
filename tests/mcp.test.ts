@@ -82,7 +82,8 @@ test("agents read payments, reports and SQL without bank secrets", async (t) => 
   assert.equal((await call("search_payments", { transfers: "only" })).count, 2);
   const summary = await call("report", { report: "summary", period: "2026-01" });
   assert.deepEqual([summary.income, summary.expenses, summary.internal_transfers], [5030, 130, 500]);
-  for (const report of ["months", "movers", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"]) assert.equal((await call("report", { report, period: "2026-01" })).report, report);
+  for (const report of ["months", "movers", "visits", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"]) assert.equal((await call("report", { report, period: "2026-01" })).report, report);
+  assert.equal((await call("report", { report: "pace", period: "2026" })).year, "2026");
   for (const kind of ["categories", "people", "businesses", "trips", "places", "statement_defaults", "transfer_rules"]) assert.ok(Array.isArray(await call("list_items", { kind })));
   const details = await call("get_payment", { payment: await idOf("To savings") });
   assert.equal(details.transfers[0].status, "confirmed");

@@ -142,7 +142,11 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
   shows the total paid in, **not its market value**.
 - `categoryMovers` compares a month with up to three earlier ones that have
   statements; while the month runs, all are cut to the same day.
-- `spendingPace` does the same day by day.
+- `spendingPace` does the same day by day. With a year selected, `yearlyPace` draws each
+  earlier year that statements cover completely instead of an average.
+- `categoryVisits` counts one-off payments and their average price, without repeating
+  bills and fees. A year is compared with the same days of the year before, a month
+  with those of up to three earlier ones, and only where statements cover them completely.
 
 Towns, areas, the calendar and the globe: [references/places.md](references/places.md).
 
@@ -182,7 +186,7 @@ return getOrAdd(cache, JSON.stringify([period.from, period.to, currency, source,
    | transfer matching, categories, validation | `tests/core.test.ts` |
    | linking, trip repayments | `tests/links.test.ts` |
    | people, businesses, refunds | `tests/people.test.ts` |
-   | trips, movers, pace, balances, recurring | `tests/dashboard.test.ts` |
+   | trips, movers, visits, pace, balances, recurring | `tests/dashboard.test.ts` |
    | exchange rates | `tests/fx.test.ts` |
    | towns, areas, calendar | `tests/places.test.ts` |
 

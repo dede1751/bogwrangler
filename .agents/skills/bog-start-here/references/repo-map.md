@@ -35,8 +35,8 @@ What each file is for. Find a function with `grep -rn 'function <name>' src scri
 | `src/core/transfers.ts` | detecting and deciding internal transfers |
 | `src/core/flows.ts` | `cashFlows`: income, expenses, repayments, trips |
 | `src/core/fx.ts` | exchange rates and amounts in a reporting currency |
-| `src/core/insights.ts` | data of most cards: `dashboardMonths`, `balanceHistory`, `categoryMovers`, `recurringPayments`, `holidayTrips` |
-| `src/core/spending-pace.ts` | daily spending against earlier months |
+| `src/core/insights.ts` | data of most cards: `dashboardMonths`, `balanceHistory`, `categoryMovers`, `categoryVisits`, `recurringPayments`, `holidayTrips` |
+| `src/core/spending-pace.ts` | daily spending against earlier months or years |
 | `src/core/investments.ts` | money paid into investment accounts |
 | `src/core/subscriptions.ts` | spreading a yearly bill over its year: `subscriptionSlice` |
 | `src/core/places.ts` | towns, regions, areas, the calendar |
