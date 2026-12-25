@@ -53,6 +53,13 @@ type FlowData = {
   onExpense?: ExpenseListener;
 };
 
+/** What a payment adds to income, or to expenses when negative. A transfer or investment counts only for its fee; `net` takes off linked repayments. */
+export function countedMinor(transaction: Transaction, isInternal: boolean, net?: ReturnType<typeof repaidPurchases>) {
+  const { minor } = cashFlowAmount(transaction, isInternal);
+  if (!net || isInternal) return minor;
+  return minor > 0 ? minor - (net.receipts.get(transaction.id) ?? 0) : Math.min(0, minor + (net.repaid.get(transaction.id) ?? 0));
+}
+
 /**
  * Cash flows of a period, kept for each ledger revision: the dashboard asks for the same months on every render.
  * The result is shared, so callers must not change it. A cached result replays its expenses to `onExpense`.
@@ -143,11 +150,7 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
       add(accountNode(transaction.accountId), group, value ?? 0, "investment", transaction.id, color);
     }
     const isInternal = investment || moved.has(transaction.id);
-    let minor = cashFlowAmount(transaction, isInternal).minor;
-    if (net && !isInternal) {
-      if (minor > 0) minor -= net.receipts.get(transaction.id) ?? 0;
-      else minor = Math.min(0, minor + (net.repaid.get(transaction.id) ?? 0));
-    }
+    const minor = countedMinor(transaction, isInternal, net);
     if (!minor) continue;
     const kind = minor > 0 ? "income" : "expense";
     const spread = basis === "allocated" && kind === "expense" && !isInternal && annotation?.cadence === "yearly";

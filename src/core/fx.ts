@@ -5,7 +5,8 @@ import { getOrAdd } from "./memo";
 import { convert, scaleMinor } from "./money";
 
 /** The currencies reports can be shown in, so every import loads the rates they need. */
-export const reportingCurrencies = ["CHF", "EUR"];
+export const reportingCurrencies = ["CHF", "EUR"] as const;
+export type ReportingCurrency = typeof reportingCurrencies[number];
 /** Where exchange rates come from; the server allows the browser to fetch from it. */
 export const ratesOrigin = "https://api.frankfurter.dev";
 const converted = (minor: number, quote: FxQuote | undefined) => {

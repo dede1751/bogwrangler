@@ -9,7 +9,7 @@ import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
 import { runSql } from "../scripts/agent-sql";
 import type { Ledger } from "../src/core/model";
-import { fxQuote, ledger, movement, statement } from "./fixtures";
+import { fxQuote, labels, ledger, movement, statement, withPlaces } from "./fixtures";
 
 const hashes = Promise.all([hashPassword("correct horse battery"), hashPassword("another long password")]);
 
@@ -29,7 +29,7 @@ async function fixture(t: TestContext, data = sample()) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-")), [alice, bob] = await hashes;
   const openStore = (user: string) => openSqlite(join(directory, `${user}.sqlite`));
   const seed = openStore("alice");
-  seed.save(0, data, ["sources", "quotes"]);
+  seed.save(0, data, Object.keys(data) as (keyof Ledger)[]);
   seed.saveBanks({ app: { id: "app", key: "SECRET-BANK-KEY" }, pending: {}, connections: {} });
   seed.close();
   const server = createAppServer({ openStore, staticRoot: directory, hostname: "finance.example.ts.net", auth: { users: { alice, bob } } });
@@ -93,6 +93,54 @@ test("agents read payments, reports and SQL without bank secrets", async (t) => 
   assert.ok(!JSON.stringify([overview, await call("list_sources")]).includes("SECRET"));
   await assert.rejects(call("search_payments", { period: "January" }), /Write a period as/);
   await assert.rejects(call("search_payments", { categry: "Rent" }), /categry/);
+});
+
+/** A yearly bill, a trip dinner that was partly paid back, a transfer with a fee, an investment, and a payment without a rate. */
+function year(): Ledger {
+  const on = (id: string, day: string, minor: number, extra = {}) => ({ ...movement(id, "main", minor, "CHF", "payment" as const), bookedOn: day, ...extra });
+  const main = statement("main", [
+    on("Corner Market", "2026-01-05", -4000, { town: "Zurich" }), on("CORNER MARKET", "2026-03-05", -2000, { town: "Zurich" }), on("Dinner Place", "2026-02-10", -9000, { town: "Sevilla" }),
+    on("Ada Lovelace", "2026-03-12", 3000), on("Transit Pass", "2026-07-01", -36500), on("Broker", "2026-03-20", -20000),
+    on("To savings", "2026-03-15", -50150, { kind: "transfer", counterpartyAccount: "CH001234567890second", fee: { minor: 150, currency: "CHF" } }),
+  ], { period: { from: "2026-01-01", to: "2026-12-31" } });
+  const second = statement("second", [{ ...movement("From UBS", "second", 50000), bookedOn: "2026-03-15" }], { source: "revolut", month: "2026-03" });
+  const abroad = statement("abroad", [{ ...movement("Kiosk", "abroad", -700, "SEK", "payment"), bookedOn: "2026-03-08" }], { source: "revolut", month: "2026-03" });
+  const groceries = { category: "expense:groceries", cadence: "once" as const };
+  return {
+    ...withPlaces(ledger([main, second, abroad])), trips: { "trip:a": "Sevilla" },
+    annotations: labels({
+      "Corner Market": groceries, "CORNER MARKET": groceries, "Dinner Place": { ...groceries, tripId: "trip:a", description: "Birthday" },
+      "Transit Pass": { category: "expense:transport", cadence: "yearly" }, Broker: { category: "expense:investments", cadence: "once" },
+    }),
+    connections: { people: {}, transactions: { "Ada Lovelace": { repayments: [{ id: "a1", expense: "Dinner Place", amount: 3000, settled: 3000 }] } } },
+  };
+}
+
+test("SQL has what each payment counts for in the reports, in the currency asked for", async (t) => {
+  const { call } = await fixture(t, year());
+  const { rows } = await call("query", { sql: "SELECT label, payee, net_minor FROM payments WHERE id IN ('Dinner Place', 'Ada Lovelace', 'To savings', 'Broker', 'Kiosk') ORDER BY id" });
+  assert.deepEqual(rows.map(Object.values), [["Ada Lovelace", "Ada Lovelace", 0], ["Broker", "Broker", 0], ["Birthday", "Dinner Place", -6000], ["Kiosk", "Kiosk", null], ["To savings", null, -150]]);
+  const total = await call("query", { sql: "SELECT -sum(net_minor) / 100.0 AS expenses FROM payments" });
+  assert.equal(total.rows[0].expenses, (await call("report", { report: "summary", spread_yearly: false })).expenses);
+  const inEuro = await (await fixture(t)).call("query", { sql: "SELECT value_minor, net_minor FROM payments WHERE label = 'Dinner Place'", currency: "EUR" });
+  assert.deepEqual(inEuro, { currency: "EUR", rows: [{ value_minor: -9900, net_minor: -9900 }], more: false });
+});
+
+test("the breakdown groups and filters the summary's expenses", async (t) => {
+  const { call } = await fixture(t, year());
+  const breakdown = (args = {}) => call("report", { report: "breakdown", ...args });
+  for (const period of ["", "2026", "2026-08", "2026-03-10..2026-09-10"]) for (const spread_yearly of [true, false]) {
+    const { expenses } = await call("report", { report: "summary", period, spread_yearly });
+    for (const group_by of [["category"], ["month", "country"], ["year", "payee"]]) assert.equal((await breakdown({ period, spread_yearly, group_by })).total, expenses);
+  }
+  const groceries = { category: "Groceries / supermarket" };
+  assert.deepEqual((await breakdown({ ...groceries, group_by: ["payee"] })).rows, [{ payee: "CORNER MARKET", amount: 60, payments: 2 }, { payee: "Dinner Place", amount: 60, payments: 1 }]);
+  assert.deepEqual((await breakdown({ ...groceries, group_by: ["month"], exclude_trips: true })).rows, [{ month: "2026-01", amount: 40, payments: 1 }, { month: "2026-03", amount: 20, payments: 1 }]);
+  assert.deepEqual((await breakdown({ country: "ES", group_by: ["country"] })).rows, [{ country: "ES", amount: 60, payments: 1 }]);
+  assert.equal((await breakdown({ country: "none" })).payments_missing_rates, 1);
+  // A bill paid in July is spread by days over two years.
+  assert.deepEqual((await breakdown({ category: "Transport", group_by: ["year"] })).rows.map(Object.values), [["2026", 184, 1], ["2027", 181, 1]]);
+  assert.equal((await breakdown({ group_by: ["month"], limit: 1 })).rows_left_out, 14);
 });
 
 test("SQL queries can't reach files, change anything or run on", async (t) => {

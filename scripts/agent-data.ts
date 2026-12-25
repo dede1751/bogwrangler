@@ -1,17 +1,17 @@
 // What agents read from a ledger, built from the same reports as the app. Tools show money in major units; the SQL tables
 // keep minor units, so sums stay exact.
 import {
-  assignedCategory, businessFor, categoryIndex, directionOf, hasHolidayLabel, payeeDefault, payeeDefaultKey, payeeDirections, payeeFor, paymentLabel, personFor, reportedCategory,
+  assignedCategory, businessFor, categoryIndex, directionOf, hasHolidayLabel, normalizeLabel, payeeDefault, payeeDefaultKey, payeeDirections, payeeFor, paymentLabel, personFor, reportedCategory,
   reportedOn, resolveAnnotation, ruleKey,
 } from "../src/core/categories";
 import { daysBetween, isDate, monthRange, transactionDate } from "../src/core/dates";
-import { cashFlows, expenseGroups, flowColumns, linksInto, orderByAmount, topPayees } from "../src/core/flows";
-import { balanceValueIn, transactionValueIn } from "../src/core/fx";
+import { cashFlows, countedMinor, expenseGroups, flowColumns, linksInto, orderByAmount, topPayees } from "../src/core/flows";
+import { balanceValueIn, reportingCurrencies, transactionValueIn, type ReportingCurrency as Currency } from "../src/core/fx";
 import { fold } from "../src/core/identity";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../src/core/insights";
 import { contributed, investmentHoldings, isContribution } from "../src/core/investments";
 import { accountIndex, allTransactions, coverage, inSource, latestBalances, latestDate, recentTransactions, sourceIssues, transactionById } from "../src/core/ledger";
-import { derived } from "../src/core/memo";
+import { derived, getOrAdd } from "../src/core/memo";
 import { sourceLabels, type Ledger, type Repayment, type SourceId, type Transaction } from "../src/core/model";
 import { personTotals, repaidPurchases, transactionLabel } from "../src/core/people";
 import { inPeriod, monthPeriod, reportingPeriod } from "../src/core/period";
@@ -19,6 +19,7 @@ import { groupTotals, paymentPlaces, placeDays, placeGroups, placeOrder, placeTo
 import { reportDate, type Entry } from "../src/core/sources";
 import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
 import { statementPlan } from "../src/core/statements";
+import { allocate, subscriptionEnd, subscriptionSlice } from "../src/core/subscriptions";
 import { internalTransactionIds, ledgerTransfers, transferDecision, transferTransactionIds } from "../src/core/transfers";
 
 /** An amount in major units, or null while an exchange rate is missing. */
@@ -27,28 +28,34 @@ export const today = () => new Date().toLocaleDateString("sv-SE");
 
 const places = (ledger: Ledger) => derived(ledger, "agent:places", () => paymentPlaces(ledger, allTransactions(ledger), internalTransactionIds(ledger)));
 
-/** Every payment with its resolved labels, newest first. The SQL table has the same columns. */
+/** Every payment with its resolved labels, newest first, and its values in each reporting currency. The SQL table has the same columns, with the values in one currency. */
 export const payments = (ledger: Ledger) => derived(ledger, "agent:payments", () => {
   const accounts = accountIndex(ledger), internal = internalTransactionIds(ledger), moved = transferTransactionIds(ledger);
-  const byCategory = categoryIndex(ledger), { repaid, receipts } = repaidPurchases(ledger), placed = places(ledger);
+  const byCategory = categoryIndex(ledger), net = repaidPurchases(ledger), placed = places(ledger);
   return recentTransactions(ledger).map((t) => {
     const { annotation, automatic } = resolveAnnotation(ledger, t);
     const category = assignedCategory(ledger, t), account = accounts.get(t.accountId)!, place = placed.get(t.id)?.place;
     const own = internal.has(t.id), person = own ? "" : personFor(ledger, t), business = own ? "" : businessFor(ledger, t);
     const group = own || t.amount.minor > 0 ? null : isContribution(t, category?.id, moved) ? "investment" : hasHolidayLabel(annotation) ? "holiday"
       : reportedCategory(byCategory, t, annotation?.category, "expense").spendingGroup!;
+    const counted = countedMinor(t, own || group === "investment", net);
+    const valuesIn = (currency: Currency) => {
+      const net = transactionValueIn(t, currency, ledger.quotes, Math.abs(counted));
+      return { value_minor: transactionValueIn(t, currency, ledger.quotes) ?? null, net_minor: net === undefined ? null : counted < 0 ? -net : net };
+    };
     return {
       id: t.id, date: transactionDate(t), reported_on: reportedOn(ledger, t), booked_on: t.bookedOn, account_id: t.accountId, account: account.label, source: account.source as string,
       direction: directionOf(t) as string, kind: t.kind as string, internal: Number(own), amount_minor: t.amount.minor, currency: t.amount.currency,
-      chf_minor: transactionValueIn(t, "CHF", ledger.quotes) ?? null, eur_minor: transactionValueIn(t, "EUR", ledger.quotes) ?? null,
+      values: Object.fromEntries(reportingCurrencies.map((currency) => [currency, valuesIn(currency)])) as Record<Currency, ReturnType<typeof valuesIn>>,
       fee_minor: t.fee?.minor ?? null, fee_currency: t.fee?.currency ?? null, original_minor: t.originalAmount?.minor ?? null, original_currency: t.originalAmount?.currency ?? null,
-      linked_minor: (t.amount.minor < 0 ? repaid : receipts).get(t.id) ?? 0,
+      linked_minor: (t.amount.minor < 0 ? net.repaid : net.receipts).get(t.id) ?? 0,
       label: transactionLabel(ledger, t), statement_text: t.description, counterparty: t.counterparty ?? null, reference: t.reference ?? null,
       category_id: category?.id ?? null, category: category?.name ?? null, category_from: !category ? null : automatic ? "default" : annotation ? "payment" : "bank fee", spending_group: group as string | null,
       repeats: annotation?.cadence ?? "once" as string, month: annotation?.month ?? null, holiday: Number(hasHolidayLabel(annotation)),
       trip_id: annotation?.tripId ?? null, trip: ledger.trips?.[annotation?.tripId ?? ""] ?? null,
       person_id: person || null, person: ledger.connections?.people[person]?.name ?? null,
       business_id: business || null, business: ledger.connections?.businesses?.[business]?.name ?? null,
+      payee: own ? null : (ledger.connections?.people[person] ?? ledger.connections?.businesses?.[business])?.name ?? paymentLabel(t),
       place: place?.name ?? null, region: place?.region ?? null, country: place?.country ?? null,
     };
   });
@@ -61,8 +68,7 @@ export function paymentOf(ledger: Ledger, id: string) {
   return payment;
 }
 
-export type Currency = "CHF" | "EUR";
-const valueOf = (p: Payment, currency: Currency) => currency === "CHF" ? p.chf_minor : p.eur_minor;
+const valueOf = (p: Payment, currency: Currency) => p.values[currency].value_minor;
 
 /** A payment as tools list it, leaving out what is empty or usual. */
 export const shown = (p: Payment, currency: Currency) => ({
@@ -151,12 +157,14 @@ function accountBalances(ledger: Ledger, currency: Currency, source: SourceId | 
   ];
 }
 
-export const reports = ["summary", "months", "movers", "visits", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"] as const;
+export const breakdownGroups = ["month", "year", "category", "country", "payee"] as const;
+export const reports = ["summary", "breakdown", "months", "movers", "visits", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"] as const;
 export interface ReportOptions {
   report: typeof reports[number]; period: string; currency: Currency; source: SourceId | ""; spread_yearly: boolean; net_repayments: boolean; category?: string; level: PlaceLevel; limit: number;
+  group_by: typeof breakdownGroups[number][]; country?: string; exclude_trips: boolean;
 }
 /** One of the dashboard's cards as data. */
-export function report(ledger: Ledger, { report, period: selection, currency, source, spread_yearly, net_repayments, category = "", level, limit }: ReportOptions) {
+export function report(ledger: Ledger, { report, period: selection, currency, source, spread_yearly, net_repayments, category = "", level, limit, group_by, country, exclude_trips }: ReportOptions) {
   const period = parsePeriod(selection), basis = spread_yearly ? "allocated" : "booked", data = { netRepayments: net_repayments };
   const all = allTransactions(ledger), internal = internalTransactionIds(ledger), latest = latestDate(ledger, source);
   const fromSource = inSource(ledger, source), selected = (t: Transaction) => inPeriod(reportedOn(ledger, t), period) && fromSource(t);
@@ -178,6 +186,33 @@ export function report(ledger: Ledger, { report, period: selection, currency, so
           categories: leaves.sort(orderByAmount).map(({ categoryId, name, value }) => ({ category_id: categoryId, category: name, amount: value / 100 })) })),
         top_payees: topPayees(flows, limit).map(({ name, value, transactionIds }) => ({ payee: name, amount: value / 100, payments: transactionIds.length })),
       };
+    },
+    breakdown() {
+      const index = paymentIndex(ledger), byCategory = categoryIndex(ledger), missing = new Set<string>();
+      const groups = new Map<string, { fields: Record<string, string | null>; value: number; payments: Set<string> }>();
+      cashFlows(ledger, period, currency, source, basis, { ...data, onExpense(category_id, date, converted, slice, { id, label }) {
+        const p = index.get(id)!;
+        if (category && category_id !== category || country && (p.country ?? "none") !== country || exclude_trips && p.holiday) return;
+        if (converted === undefined) return void missing.add(id);
+        const add = (month: string, value: number) => {
+          const all = { month: { month }, year: { year: month.slice(0, 4) }, category: { category_id, category: byCategory.get(category_id)!.name }, country: { country: p.country }, payee: { payee: p.payee ?? label } };
+          const fields = Object.assign({}, ...group_by.map((by) => all[by]));
+          const group = getOrAdd(groups, normalizeLabel(JSON.stringify(fields)), () => ({ fields, value: 0, payments: new Set<string>() }));
+          group.value += value;
+          group.payments.add(id);
+        };
+        if (!slice) return add(date.slice(0, 7), converted);
+        // A yearly bill counts in each month it covers.
+        const from = [date, period.from].sort()[1], to = [subscriptionEnd(date), period.to].sort()[0];
+        for (const month of monthRange(from.slice(0, 7), to.slice(0, 7))) {
+          const days = monthPeriod(month), part = subscriptionSlice(date, { from: [days.from, from].sort()[1], to: [days.to, to].sort()[0] });
+          if (part) add(month, allocate(converted, part));
+        }
+      } });
+      const time = ({ fields }: { fields: Record<string, string | null> }) => fields.month ?? fields.year ?? "";
+      const rows = [...groups.values()].sort((a, b) => time(a).localeCompare(time(b)) || b.value - a.value);
+      return { total: rows.reduce((sum, { value }) => sum + value, 0) / 100, payments_missing_rates: missing.size || undefined, rows_left_out: Math.max(0, rows.length - limit) || undefined,
+        rows: rows.slice(0, limit).map(({ fields, value, payments }) => ({ ...fields, amount: value / 100, payments: payments.size })) };
     },
     months: () => dashboardMonths(ledger, year, latest, currency, source, basis, data).map(({ key, covered, groups, income, expenses, incomeRates, expenseRates }) => ({
       month: key, income: income / 100, expenses: expenses / 100, savings_rate: income > 0 ? Math.round(100 * (income - expenses) / income) : null,
@@ -297,7 +332,7 @@ export function overview(ledger: Ledger, currency: Currency) {
     today: today(), payments: all.length, first_payment: dates[0], last_payment: dates.at(-1), accounts: accountBalances(ledger, currency, ""),
     uncategorized_payments: all.filter(({ category_id }) => !category_id).length,
     transfers_to_review: ledgerTransfers(ledger).filter((pair) => !transferDecision(pair, ledger.transferDecisions)).length,
-    payments_missing_rates: all.filter(({ chf_minor, eur_minor }) => chf_minor === null || eur_minor === null).length,
+    payments_missing_rates: all.filter((p) => reportingCurrencies.some((currency) => valueOf(p, currency) === null)).length,
     statements_due: due.filter((plan) => plan.due), needs_a_look: Object.fromEntries(Object.entries(needs_a_look).map(([issue, rows]) => [issue, rows.length])),
     items: { categories: categoryIndex(ledger).size, people: Object.keys(ledger.connections?.people ?? {}).length, businesses: Object.keys(ledger.connections?.businesses ?? {}).length,
       trips: Object.keys(ledger.trips ?? {}).length, places: Object.keys(ledger.places ?? {}).length },
@@ -307,14 +342,14 @@ export function overview(ledger: Ledger, currency: Currency) {
 type Table = { columns: string[]; rows: (string | number | null)[][] };
 const table = <T extends Record<string, string | number | null>>(columns: (keyof T & string)[], rows: T[]): Table => ({ columns, rows: rows.map((row) => columns.map((column) => row[column])) });
 const paymentColumns = [
-  "id", "date", "reported_on", "booked_on", "account_id", "account", "source", "direction", "kind", "internal", "amount_minor", "currency", "chf_minor", "eur_minor", "fee_minor", "fee_currency",
+  "id", "date", "reported_on", "booked_on", "account_id", "account", "source", "direction", "kind", "internal", "amount_minor", "currency", "value_minor", "net_minor", "fee_minor", "fee_currency",
   "original_minor", "original_currency", "linked_minor", "label", "statement_text", "counterparty", "reference", "category_id", "category", "category_from", "spending_group", "repeats", "month",
-  "holiday", "trip_id", "trip", "person_id", "person", "business_id", "business", "place", "region", "country",
-] as const satisfies (keyof Payment)[];
+  "holiday", "trip_id", "trip", "person_id", "person", "business_id", "business", "payee", "place", "region", "country",
+] as const;
 
-/** The tables `query` can read. None holds bank keys, sessions or passwords. */
-export const sqlTables = (ledger: Ledger): Record<string, Table> => derived(ledger, "agent:tables", () => ({
-  payments: table<Payment>([...paymentColumns], payments(ledger)),
+/** The tables `query` can read, with payments valued in one currency. None holds bank keys, sessions or passwords. */
+export const sqlTables = (ledger: Ledger, currency: Currency): Record<string, Table> => derived(ledger, `agent:tables ${currency}`, () => ({
+  payments: table([...paymentColumns], payments(ledger).map(({ values, ...p }) => ({ ...p, ...values[currency] }))),
   balances: table(["account_id", "account", "source", "currency", "balance_minor", "date"], latestBalances(ledger).map(({ accountId, amount, date }) => {
     const { label, source } = accountIndex(ledger).get(accountId)!;
     return { account_id: accountId, account: label, source, currency: amount.currency, balance_minor: amount.minor, date };

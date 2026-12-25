@@ -24,7 +24,7 @@ Ask which banks and currencies they use before installing anything.
 | UBS | account CSV and card CSV, in English | switch e-banking to English before exporting |
 | Wise | balance CSV, one per currency, in English | |
 | another bank or format | no | a parser has to be written: `bog-imports`, "Add a format". Needs one real file |
-| totals in CHF or EUR | yes; payments can be in any currency | another reporting currency is a code change: `reportingCurrencies` in `src/core/fx.ts`, and `currency` in `scripts/mcp.ts` |
+| totals in CHF or EUR | yes; payments can be in any currency | another reporting currency is a code change: `reportingCurrencies` in `src/core/fx.ts` |
 | fetching payments by itself | Intesa, PayPal and Revolut, needs an HTTPS address | `bog-banks`. Start with statements |
 | computer | macOS or Linux; on Windows inside WSL 2 | |
 
