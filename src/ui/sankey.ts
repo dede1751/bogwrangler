@@ -4,7 +4,8 @@ import { empty, escape, plain, plural, share, tip } from "./html";
 const cashHeadings = ["Payer", "Income category", "Account", "Spending group", "Expense category", "Payee"];
 const compactHeadings = ["Payer", "Income", "Account", "Group", "Expense", "Payee"];
 
-export function sankey(flows: CashFlows, currency: string, selection: string, condensed = true, compact = false): string {
+/** `tall` keeps a wide chart as high as the sunburst with a card under it, so that a year's extra rows don't rearrange the dashboard. */
+export function sankey(flows: CashFlows, currency: string, selection: string, condensed = true, compact = false, tall = false): string {
   const nodes = new Map(flows.nodes.map((node) => [node.id, node]));
   // The condensed view leaves out payers and payees.
   const links = flows.links.filter(({ from, to }) => !condensed ||
@@ -34,7 +35,7 @@ export function sankey(flows: CashFlows, currency: string, selection: string, co
   const top = compact ? (small ? 22 : 30) + labelHeight : 40;
   const margin = top + 12;
   const rows = Math.max(...columns.map((values) => values.size));
-  const height = Math.max(small ? 300 : 420, rows * (compact ? 41 : 36) + margin);
+  const height = Math.max(small ? 300 : tall ? 0.9 * width : 420, rows * (compact ? 41 : tall ? 32 : 36) + margin);
   const values = columns.map((entries) => [...entries]
     .map(([id, sides]) => ({ ...nodes.get(id)!, sides, value: Math.max(sides.from, sides.to) }))
     .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label)));

@@ -110,7 +110,9 @@ The phone width is in the CSS (`max-width: 899px`) and in `src/main.ts`
 
 The ledger keeps, for desktop and phone separately, the list of cards with their
 order, width (`column`, `wide`, `row`) and height, and each card's variant.
-`packWidgets` (`src/core/dashboard.ts`) places them by their measured height.
+`packWidgets` (`src/core/dashboard.ts`) places them by their measured height, so a card
+that grows with the period moves the ones after it. That is why a wide `sankey` has a
+steady height: compare a month, a year and all time after changing a card's height.
 **A saved layout is the user's work.** Never reset, reorder or extend it in code.
 
 To add a card, follow `recurring`:

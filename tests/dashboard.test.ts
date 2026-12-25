@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { validateLedger } from "../src/core/ledger-state";
 import { ruleKey } from "../src/core/categories";
 import { dashboardLayout, isWidgetOptions, moveWidget, packWidgets, saveDashboard } from "../src/core/dashboard";
-import { cashFlows, expenseGroups, topPayees } from "../src/core/flows";
+import { cashFlows, expenseGroups, flowColumns, topPayees } from "../src/core/flows";
 import { allTransactions, balanceOn, latestBalances } from "../src/core/ledger";
 import { emptyLedger } from "../src/core/model";
 import { monthPeriod } from "../src/core/period";
@@ -13,6 +13,7 @@ import { monthRange } from "../src/core/dates";
 import { balanceChart, recurringList, savingsRate, tripsList, visitsList } from "../src/ui/insights";
 import { ensureTrip } from "../src/core/organize";
 import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses, yearPaceChart } from "../src/ui/dashboard";
+import { sankey } from "../src/ui/sankey";
 import { setWidgetChoice, widgetChoice } from "../src/ui/view";
 import { ledger, movement, statement, labels } from "./fixtures";
 
@@ -438,6 +439,27 @@ test("a card that mostly fits beside a tall card stacks there instead of stretch
   assert.deepEqual(pack(380).slice(0, 3), [[0, 0, 250], [1, 0, 640], [0, 260, 380]]);
   // Too tall to mostly fit: the short card stretches and the row stays level.
   assert.deepEqual(pack(500).slice(0, 3), [[0, 0, 600], [1, 0, 600], [0, 610, 500]]);
+});
+
+test("a wide cash flow chart is as high for a few categories as for a year's worth, so the cards after it stay put", () => {
+  const height = (categories: number, tall = true) => {
+    const nodes = [{ id: "group", label: "Essentials", column: flowColumns.group },
+      ...Array.from({ length: categories }, (_, index) => ({ id: `c${index}`, label: `Category ${index}`, column: flowColumns.expense }))];
+    const links = nodes.slice(1).map(({ id }) => ({ id, from: "group", to: id, value: 1000, color: "red", transactionIds: [id] }));
+    const html = sankey({ nodes, links, income: 0, expenses: categories * 1000 } as unknown as Parameters<typeof sankey>[0], "CHF", "", true, false, tall);
+    return Number(/viewBox="0 0 960 ([\d.]+)"/.exec(html)![1]);
+  };
+  assert.equal(height(3), height(25));
+  assert.ok(height(3, false) < height(25, false));
+  // At three columns the card under the sunburst stacks there, whatever the period.
+  const pack = (categories: number) => packWidgets([
+    { width: "column", height: 506, stretch: true },
+    { width: "wide", height: 63 + Math.round(height(categories) * 0.93), stretch: true },
+    { width: "column", height: 343, stretch: true },
+    { width: "column", height: 343, stretch: true },
+  ], 12, 3).positions;
+  assert.deepEqual(pack(3), pack(25));
+  assert.equal(pack(3)[2].top, 518);
 });
 
 test("in two columns, the next narrow card fills the hole beside a card that a wide one follows", () => {

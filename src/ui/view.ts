@@ -353,7 +353,7 @@ export function renderApp(state: AppState, logo: string): string {
       places: () => topPlaces(totalsAt(placesLevel), categoryIndex(ledger), currency, selectedIn("places")) + placeRateNote(),
       calendar: () => placeCalendar(days(), calendarYear(), state.period.slice(5), currency, selectedIn("calendar"), calendarLevel, compact, groupsAt(calendarLevel)),
       sankey: (width: WidgetWidth) => cashMissing === 0
-        ? sankey(drawnFlows(), currency, selectedIn("sankey"), condensed, compact || width === "column")
+        ? sankey(drawnFlows(), currency, selectedIn("sankey"), condensed, compact || width === "column", !compact && width === "wide")
         : unavailable,
     };
     const choiceSelect = (id: DashboardWidget, label: string, options: readonly (readonly [string, string])[], current: string) =>
