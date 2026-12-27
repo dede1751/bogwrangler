@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addStatements, changes, collisions, coverageGaps, documentBlob, entries, merge, type Format, type Parsed } from "../src/core/sources";
+import { addStatements, changes, collisions, coverageGaps, documentBlob, entries, matchFeed, merge, type Format, type Parsed } from "../src/core/sources";
 import { allTransactions, balanceOn, joinMovements, removeOrphanedEdits, sourceIssues } from "../src/core/ledger";
 import { emptyLedger, type Ledger } from "../src/core/model";
 import { labels } from "./fixtures";
@@ -11,6 +11,12 @@ const doc = (id: string, format: Format, generated: string, [from, to]: [string,
     [{ id: account, institution: "intesa", currency: "EUR", kind: "current", identifiers: [] }],
     observations.map((o, i) => ({ entry: "", seen: [{ document: id, position: `row ${i + 1}` }], account, amount: -1000,
       kind: "payment", dates: { value: "2026-01-03" }, description: "Bar Centrale Roma", ...o })));
+
+test("feed matches stay within one account and amount, even with a shared PayPal code", () => {
+  const [payment] = entries(doc("feed", "intesa-api", "2026-01-31", ["2026-01-01", "2026-01-31"], [{ entry: "fed", ids: { paypal: "code" } }]));
+  const stated = [{ ...payment, entry: "a", account: "other" }, { ...payment, entry: "b", amount: 1000 }, { ...payment, entry: "c" }];
+  assert.deepEqual([...matchFeed([payment], stated)], [["fed", "c"]]);
+});
 
 test("A later export and a quarterly merge field by field, idempotently and in any order", () => {
   const january = doc("january", "intesa-xlsx", "2026-01-31", ["2026-01-01", "2026-01-31"], [{ entry: "a", category: "Altre uscite" }]);
@@ -56,9 +62,11 @@ test("A file goes once a newer one of its format covers its days and lists all i
   };
   const a = { entry: "a" }, b = { entry: "b", amount: -500, dates: { value: "2026-02-02" } };
   const january = export_("january", "2026-01-31", "2026-01-01", a), february = export_("february", "2026-02-28", "2026-01-01", a, b);
+  const originals = structuredClone([january, february]);
   const kept = (...files: ReturnType<typeof doc>[]) => Object.keys(addStatements(files[0], files.slice(1)).documents).sort();
   assert.deepEqual(addStatements(january, [february]), february);
   assert.deepEqual(addStatements(february, [january]), february);
+  assert.deepEqual([january, february], originals);
   assert.deepEqual(kept(january, export_("february", "2026-02-28", "2026-02-01", a, b)), ["february", "january"], "it starts later");
   assert.deepEqual(kept(january, export_("february", "2026-02-28", "2026-01-01", b)), ["february", "january"], "it lacks a payment");
   assert.deepEqual(kept(export_("january", "2026-01-31", "2026-01-01", { ...a, category: "Food" }), february), ["february", "january"], "it lacks a detail");

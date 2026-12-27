@@ -25,7 +25,7 @@ There is no partial loading: the browser holds the whole ledger, and
 | a list the user edits | a ledger section with a tab on Organize | `places` |
 | how the dashboard looks | `dashboard` (cards) or `dashboardOptions` (a card's variant), per profile | `optionDefaults` |
 | a setting of this device | `localStorage`, through `savePreference` in `src/main.ts` | theme, hidden amounts |
-| where the user is in the app | `AppState`, kept in `sessionStorage` until the tab closes | filters, open page |
+| where the user is in the app | `AppState`, kept per user in `sessionStorage` until the tab closes | filters, open page |
 | a secret, or state of the server | its own SQLite table, never the ledger | `banks` |
 | something that can be computed | **nothing**: compute it with `derived` (`bog-reports`, "The cache") | every total |
 
@@ -67,7 +67,7 @@ bundle contains both; the browser contains neither.
 | `/login`, `/api/login`, `/api/logout`, `/api/session` | | sign-in page, sign in, sign out, the user's name |
 | `/api/ledger` | GET | the ledger, with an `ETag`; 304 if unchanged |
 | `/api/ledger` | PATCH | saves sections; needs `If-Match` |
-| `/api/sources/undo` | POST | puts back the sources from before the last import |
+| `/api/sources/undo` | POST | restores sources before the last import; send the revision on screen, never a fresh one |
 | `/api/files`, `/api/files/<id>` | GET, POST | the original statements |
 | `/api/export` | GET | the ledger as readable JSON, with resolved labels |
 | `/api/banks`, `/api/banks/<action>` | GET, POST | bank connections (`bog-banks`) |
@@ -103,10 +103,10 @@ One file per user in `BOGWRANGLER_USERS`: `private/users/<name>.sqlite`.
 
 - A save raises `revision` only if it is still the expected one, in the same
   transaction as the sections. That check is what makes conflicts safe.
-- An import sends its files first and the ledger second, so a payment never
-  exists without its original. An undo removes the files that no document names
-  any more, and keeps what bank feeds fetched since (`withFeeds`). The original
-  of a file that a newer one replaced stays until no undo copy names it.
+- `updateLedger(change, files)` uploads originals before each import attempt.
+  A competing import can prune them before the ledger PATCH, so a retry must
+  send them again. Imports and undos keep files named in the current ledger
+  or any undo copy. Undo keeps what bank feeds fetched since (`withFeeds`).
 - **The bind mount trap.** The container sees these files through Docker's bind
   mount, where SQLite's locks don't reach the host. Two processes writing at once
   reuse the same free pages; that destroyed the `connections` section once.
@@ -118,6 +118,8 @@ One file per user in `BOGWRANGLER_USERS`: `private/users/<name>.sqlite`.
   about users is stored elsewhere.
 - The session cookie is signed with a key made from the password's hash, so a new
   password signs out every device and replaces the agent token.
+- The tab echoes `X-Bogwrangler-User` from the first API response. A different
+  login in another tab gives 401 before a pending save can reach that ledger.
 - Cookies are `HttpOnly`, `SameSite=Strict` and `Secure`. `BOGWRANGLER_INSECURE_COOKIE=1`
   drops `Secure`, for plain HTTP on this machine only. Sessions last 90 days and
   renew when used in their last 60.

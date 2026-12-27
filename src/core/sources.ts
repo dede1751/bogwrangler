@@ -122,10 +122,12 @@ const nested = new Set(["dates", "merchant", "counterparty", "ids", "extra"]);
 const union = <T>(a: T[] = [], b: T[] = []) =>
   [...new Map([...a, ...b].map((item) => [JSON.stringify(item), item])).entries()].sort(([x], [y]) => x.localeCompare(y)).map(([, item]) => item);
 
-function* fields(report: Parsed): IterableIterator<[string, unknown]> {
+export type FieldValue = string | number | Money | string[];
+
+function* fields(report: Parsed): IterableIterator<[string, FieldValue]> {
   for (const [field, value] of Object.entries(report)) {
     if (["seen", "entry", "format", "formats", "fieldSources"].includes(field) || value === undefined || value === "") continue;
-    if (!nested.has(field)) yield [field, value];
+    if (!nested.has(field)) yield [field, value as FieldValue];
     else for (const [name, item] of Object.entries(value))
       if (item !== undefined && item !== "") yield [`${field}.${name}`, item];
   }
@@ -197,8 +199,11 @@ const name = (o: Parsed) => (o.merchant?.name ?? o.counterparty?.name ?? o.descr
  * settling. The same shop goes first, then the nearest day.
  */
 export function matchFeed(fed: Parsed[], stated: Parsed[]): Map<string, string> {
-  const pairs = fed.flatMap((f) => stated.flatMap((s) => {
-    if (f.account !== s.account || f.amount !== s.amount || !f.amount) return [];
+  if (!fed.length) return new Map();
+  const key = (o: Parsed) => `${o.account}|${o.amount}`;
+  const candidates = new Map<string, Parsed[]>();
+  for (const s of stated) if (s.amount) getOrAdd(candidates, key(s), () => []).push(s);
+  const pairs = fed.flatMap((f) => (candidates.get(key(f)) ?? []).flatMap((s) => {
     if (f.ids?.paypal && s.ids?.paypal) return f.ids.paypal === s.ids.paypal ? [{ f: f.entry, s: s.entry, other: false, days: 0 }] : [];
     const day = bookedDate(f), last = bookedDate(s), first = s.dates.started?.slice(0, 10) ?? shift(last, -settling);
     return day >= shift(first, -1) && day <= shift(last, 1)
@@ -223,9 +228,9 @@ export function listedDays({ documents }: Blob) {
 const onlyFed = (e: Entry) => e.formats.every((format) => isFeed({ format }));
 
 /** Movements only a bank connection reported, on days the statements list completely. */
-export function unlisted(blob: Blob): Entry[] {
+export function unlisted(blob: Blob, all = entries(blob)): Entry[] {
   const listed = listedDays(blob);
-  return entries(blob).filter((e) => onlyFed(e) && listed(e));
+  return all.filter((e) => onlyFed(e) && listed(e));
 }
 
 /**
@@ -245,17 +250,14 @@ function dropSuperseded(blob: Blob): Blob {
     [...listed.get(old.id) ?? []].every((key) => listed.get(next.id)?.has(key));
   const dropped = new Set(all.filter((old) => !isFeed(old) && !needed.has(old.id) && all.some((next) => replaces(next, old))).map(({ id }) => id));
   if (!dropped.size) return blob;
-  const kept = <T>(records: Record<string, T>, change: (value: T) => T | undefined) =>
-    Object.fromEntries(Object.entries(records).flatMap(([key, value]) => { const next = change(value); return next ? [[key, next]] : []; }));
-  return {
-    ...blob,
-    documents: kept(blob.documents, (document) => dropped.has(document.id) ? undefined : document),
-    observations: kept(blob.observations, (o) => ({ ...o, seen: o.seen.filter(({ document }) => !dropped.has(document)) })),
-    balances: kept(blob.balances, ({ amount, documents }) => {
-      const rest = documents.filter((id) => !dropped.has(id));
-      return rest.length ? { amount, documents: rest } : undefined;
-    }),
-  };
+  // merge creates fresh observations and balances, so pruning them leaves the inputs intact.
+  for (const id of dropped) delete blob.documents[id];
+  for (const o of Object.values(blob.observations)) o.seen = o.seen.filter(({ document }) => !dropped.has(document));
+  for (const [key, balance] of Object.entries(blob.balances)) {
+    balance.documents = balance.documents.filter(id => !dropped.has(id));
+    if (!balance.documents.length) delete blob.balances[key];
+  }
+  return blob;
 }
 
 /**
@@ -265,6 +267,7 @@ function dropSuperseded(blob: Blob): Blob {
  */
 export function addStatements(blob: Blob, files: Blob[], edited: ReadonlySet<string> = new Set()): Blob {
   const merged = merge(blob, ...files);
+  if (!Object.values(merged.documents).some(isFeed)) return dropSuperseded(merged);
   const all = entries(merged), known = new Set(Object.values(blob.observations).map(({ entry }) => entry));
   for (const [fed, stated] of matchFeed(all.filter(onlyFed), all.filter((e) => !e.formats.some((format) => isFeed({ format }))))) {
     const [from, to] = known.has(stated) ? [fed, stated] : [stated, fed];
@@ -330,20 +333,19 @@ export function entries(blob: Blob): Entry[] {
   }).sort((a, b) => reportDate(b).localeCompare(reportDate(a)) || a.entry.localeCompare(b.entry));
 }
 
-const flatten = (e: Entry) => Object.fromEntries([...fields(e)].map(([key, value]) => [key, JSON.stringify(value)]));
-
 /** Fields gained or changed on movements the ledger already knew. */
 export function changes(before: Blob, after: Blob) {
-  const old = new Map(entries(before).map((e) => [e.entry, flatten(e)]));
-  const enriched: { entry: Entry; fields: string[] }[] = [], changed: { entry: Entry; field: string; from: string | number; to: string | number }[] = [];
+  const old = new Map(entries(before).map((e) => [e.entry, new Map(fields(e))]));
+  const enriched: { entry: Entry; fields: string[] }[] = [], changed: { entry: Entry; field: string; from: FieldValue; to: FieldValue }[] = [];
   for (const entry of entries(after)) {
     const was = old.get(entry.entry);
     if (!was) continue;
     const gained: string[] = [];
-    for (const [field, value] of Object.entries(flatten(entry))) {
-      if (value === was[field]) continue;
-      if (!(field in was) || field.startsWith("dates.") && value.startsWith(was[field].slice(0, -1))) gained.push(field);
-      else changed.push({ entry, field, from: JSON.parse(was[field]), to: JSON.parse(value) });
+    for (const [field, to] of fields(entry)) {
+      const from = was.get(field);
+      if (from === to || typeof to === "object" && JSON.stringify(from) === JSON.stringify(to)) continue;
+      if (from === undefined || field.startsWith("dates.") && String(to).startsWith(String(from))) gained.push(field);
+      else changed.push({ entry, field, from, to });
     }
     if (gained.length) enriched.push({ entry, fields: gained });
   }
@@ -381,7 +383,7 @@ export function coverageGaps(blob: Blob, edge = 10) {
   for (const { format, coverage } of Object.values(blob.documents)) if (!isFeed({ format })) for (const range of coverage)
     getOrAdd(getOrAdd(covered, range.account, () => new Map()), format, () => []).push(range);
   const all = entries(blob);
-  const gaps = new Set(unlisted(blob));
+  const gaps = new Set(unlisted(blob, all));
   for (const [account, formats] of covered) for (const [a, rangesA] of formats) for (const [b, rangesB] of formats) {
     if (a >= b) continue;
     for (const ra of joined(rangesA)) for (const rb of joined(rangesB)) {

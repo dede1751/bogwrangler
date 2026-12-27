@@ -39,11 +39,11 @@ export function intesaFields(o: Parsed, text: string) {
   const disposition = /COD\.? ?DISP\.?:? ?(\d{16})/i.exec(text)?.[1] ?? /(?:^| )(01\d{14}) /.exec(text)?.[1];
   const mandate = /MANDATO:? ?(\w{8,})/i.exec(text)?.[1];
   // A BANCOMAT Pay fee names the transfer it charges for: "a favore di: per l'operazione 0126000000000001".
-  const operation = /per l'operazione (\d{16})/i.exec(text)?.[1];
+  const operation = /per l['’]operazione (\d{16})/i.exec(text)?.[1];
   o.ids = { ...o.ids, ...p2pId && { p2p: p2pId }, ...disposition && { disposition }, ...mandate && { mandate }, ...operation && { operation } };
   if (!Object.keys(o.ids).length) delete o.ids;
   const sender = /MITT\.:? (.+?) (?:COD\.? ?DISP|BENEF)/i.exec(text)?.[1];
-  const payee = /a favore di:? (?!per l'operazione)(.+?)(?: \d{16}| null| per l'operazione|$)/i.exec(text)?.[1];
+  const payee = /a favore di:? (?!per l['’]operazione)(.+?)(?: \d{16}| null| per l['’]operazione|$)/i.exec(text)?.[1];
   const direct = /NOME:? (.+?) MANDATO/i.exec(text)?.[1];
   const beneficiary = /BENEF\.:? (.+?) BIC/i.exec(text)?.[1];
   const name = sender ?? direct ?? payee ?? beneficiary;
@@ -138,7 +138,7 @@ export function intesaXlsx(input: Input) {
     });
     intesaFields(o, detail);
     // Transfers name the other side in the operation column; in the detail column the name runs into the reason.
-    const party = /(?:Disposto Da|A Favore Di) (?!Per L'operazione)(.+?)(?: MANDATO.*)?$/i.exec(operation)?.[1];
+    const party = /(?:Disposto Da|A Favore Di) (?!Per L['’]operazione)(.+?)(?: MANDATO.*)?$/i.exec(operation)?.[1];
     if (party) {
       o.counterparty = { ...o.counterparty, name: party };
       const marker = `a favore di ${party} `.toLowerCase(), start = detail.toLowerCase().indexOf(marker);

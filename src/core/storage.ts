@@ -6,22 +6,28 @@ import type { Ledger } from "./model";
 const revisions = new WeakMap<Ledger, string>();
 // The last ledger the server sent or confirmed. A save starts from it, and If-Match rejects it if another device saved meanwhile.
 let latest: Ledger | undefined;
+// Cookies are shared between tabs. Never replay a pending edit under a different login.
+export let signedInUser: string | undefined;
 
 async function request(init?: RequestInit, url = "/api/ledger") {
   // A save can go again when its answer is lost: if it did arrive, If-Match rejects the repeat.
   const save = init?.method === "PATCH";
   // Files and compressed saves get time for 10 KB a second.
   const { byteLength = 0 } = (init?.body ?? {}) as { byteLength?: number };
+  const headers = new Headers(init?.headers);
+  if (signedInUser) headers.set("X-Bogwrangler-User", signedInUser);
   let response: Response | undefined;
   for (let left = save ? 3 : 1; !response; left--) try {
-    response = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout((save ? 10_000 : 30_000) + Math.ceil(byteLength / 10)) });
+    response = await fetch(url, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout((save ? 10_000 : 30_000) + Math.ceil(byteLength / 10)) });
   } catch {
     if (left === 1) throw new Error("Shared server unavailable. Check your connection and try again.");
   }
-  if (response.status === 401 && typeof window !== "undefined") {
-    window.location.assign("/login");
+  const user = response.headers.get("X-Bogwrangler-User");
+  if (response.status === 401 || user && signedInUser && user !== signedInUser) {
+    if (typeof window !== "undefined") window.location.assign("/login");
     throw new Error("Sign in to continue.");
   }
+  if (user) signedInUser = user;
   if (!response.ok && response.status !== 304 && response.status !== 412) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error ?? `Shared server returned ${response.status}.`);
@@ -31,19 +37,15 @@ async function request(init?: RequestInit, url = "/api/ledger") {
 
 export async function loadLedger(current = latest): Promise<Ledger> {
   const before = latest;
-  // A save that finished during this request is newer than its answer.
-  const keep = (ledger: Ledger) => {
-    if (latest === before) latest = ledger;
-    return ledger;
-  };
   const revision = current && revisions.get(current);
   const response = await request({ headers: revision ? { "If-None-Match": revision } : {} });
-  if (response.status === 304 && current) return keep(current);
-  const ledger = validateLedger(await response.json());
+  const ledger = response.status === 304 && current ? current : validateLedger(await response.json());
   const nextRevision = response.headers.get("ETag");
   if (!nextRevision) throw new Error("Shared server did not supply a ledger revision.");
   revisions.set(ledger, nextRevision);
-  return keep(ledger);
+  // A save that finished during this request is newer than its answer.
+  if (latest === before) latest = ledger;
+  return ledger;
 }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -52,25 +54,28 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.s
 function ledgerPatch(current: Ledger, next: Ledger) {
   const patch: Record<string, unknown> = {};
   for (const field of Object.keys({ ...current, ...next }) as (keyof Ledger)[]) {
-    if (same(current[field], next[field])) continue;
+    if (current[field] === next[field]) continue;
     if (field !== "annotations" && field !== "connections" || !current[field] || !next[field]) {
-      patch[field] = next[field] ?? null;
+      if (!same(current[field], next[field])) patch[field] = next[field] ?? null;
       continue;
     }
     const { transactions: before, ...rest } = current[field], { transactions: after, ...nextRest } = next[field];
     const changed = Object.keys({ ...before, ...after }).filter((id) => !same(before[id], after[id]));
     // The server may hold the same records in another order, which is no change.
-    if (changed.length || !same(rest, nextRest)) patch[field] = { ...(!same(rest, nextRest) && nextRest), transactionChanges: Object.fromEntries(changed.map((id) => [id, after[id] ?? null])) };
+    const metadata = same(rest, nextRest) ? undefined : nextRest;
+    if (changed.length || metadata) patch[field] = { ...metadata, transactionChanges: Object.fromEntries(changed.map((id) => [id, after[id] ?? null])) };
   }
   return patch;
 }
 
 const gzip = (text: string) => new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
 
-export async function updateLedger(change: (current: Ledger) => Ledger | Promise<Ledger>): Promise<Ledger> {
+export async function updateLedger(change: (current: Ledger) => Ledger | Promise<Ledger>, files: Uint8Array<ArrayBuffer>[] = []): Promise<Ledger> {
   let current = latest ?? await loadLedger();
   for (let attempt = 0; attempt < 5; attempt++) {
     const next = await change(current);
+    // A competing import can prune unreferenced uploads, so retry the files with the ledger.
+    for (const bytes of files) await saveFile(bytes);
     const patch = ledgerPatch(current, next);
     if (!Object.keys(patch).length) {
       // The edit may still be needed if another device changed the same data.
@@ -101,9 +106,8 @@ export async function updateLedger(change: (current: Ledger) => Ledger | Promise
   throw new Error("Another device is editing the ledger. Please try saving again.");
 }
 
-/** Restores the source blob from before the last import; edits stay as they are. */
-export async function undoImport(): Promise<Ledger> {
-  const current = await loadLedger();
+/** Undo only the import the user saw, even if a refresh has already fetched another one. */
+export async function undoImport(current: Ledger): Promise<Ledger> {
   const response = await request({ method: "POST", headers: { "If-Match": revisions.get(current)! } }, "/api/sources/undo");
   if (response.status === 412) throw new Error("Another device changed the ledger. Try again.");
   return loadLedger();
@@ -118,5 +122,3 @@ export const bankAction = async (action: string, body: Record<string, string>): 
 /** The IDs of the imported statements whose original file the server keeps. */
 export const loadFileIds = async (): Promise<string[]> => (await request(undefined, "/api/files")).json();
 export const saveFile = async (bytes: Uint8Array<ArrayBuffer>) => void await request({ method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes }, "/api/files");
-/** The signed-in user's name. */
-export const loadUser = async (): Promise<string> => (await (await request(undefined, "/api/session")).json()).user;

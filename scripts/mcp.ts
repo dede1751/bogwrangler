@@ -14,7 +14,7 @@ import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
 import { ensureTrip, labelPayment, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "../src/core/organize";
 import { identifyPeople, removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
 import { placeLevels, type PlaceLevel } from "../src/core/places";
-import { changes, collisions, withFeeds, type Blob } from "../src/core/sources";
+import { changes, collisions, withFeeds, type Blob, type FieldValue } from "../src/core/sources";
 import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core/transfers";
 import { parseAll } from "../src/sources";
 import { sha256 } from "../src/sources/common";
@@ -315,10 +315,10 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
         const ledger = access.ledger(), { blobs } = pending(key), preview = previewImport(ledger, blobs);
         const next = labelImport(preview.ledger), added = new Set(preview.newTransactions.map(({ id }) => id));
         const { enriched, changed } = changes(ledger.sources, preview.ledger.sources), rows = payments(next).filter(({ id }) => added.has(id));
-        const value = (field: string, value: string | number) => typeof value === "number" && field !== "rate" ? major(value) : value;
+        const value = (v: FieldValue) => typeof v === "number" ? major(v) : v;
         return {
           files: blobs.flatMap(({ documents }) => Object.values(documents).map(({ filename }) => filename)), new_payments: rows.length, payments_with_added_details: enriched.length,
-          changed_values: changed.map(({ entry, field, from, to }) => ({ payment: entry.entry, field, from: value(field, from), to: value(field, to) })),
+          changed_values: changed.map(({ entry, field, from, to }) => ({ payment: entry.entry, field, from: value(from), to: value(to) })),
           possible_duplicates: collisions(preview.ledger.sources).length - collisions(ledger.sources).length, payments: rows.slice(offset, offset + limit).map((p) => shown(p, currency)),
         };
       });

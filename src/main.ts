@@ -9,7 +9,7 @@ import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, i
 import { labelImport } from "./core/imports";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
-import { bankAction, exportLedger, loadBanks, loadFileIds, loadLedger, loadUser, saveFile, signOut, undoImport, updateLedger } from "./core/storage";
+import { bankAction, exportLedger, loadBanks, loadFileIds, loadLedger, saveFile, signedInUser, signOut, undoImport, updateLedger } from "./core/storage";
 import { applyImportDraft, previewImport } from "./core/ledger-state";
 import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "./core/ledger";
 import { addTransferRule, decideTransfer, removeTransferRule } from "./core/transfers";
@@ -22,8 +22,7 @@ import { transactionDate } from "./core/dates";
 import { attachPeriodPicker } from "./ui/period";
 import { ensureTrip, labelPayment, moveTrip, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "./core/organize";
 import { isDashboardWidget, type DashboardWidget } from "./core/dashboard";
-import { parseAll } from "./sources";
-import { sha256, type Input } from "./sources/common";
+import type { Input } from "./sources/common";
 import { importEntries, activityTransactions, errorMessage, renderApp, setWidgetChoice, type AppState } from "./ui/view";
 import {
   categoryIndex, categories, isDirection, isSpendingGroup, mergeAnnotations, monthFor, payeeFor, resolveAnnotation, normalizeLabel, removeCategory, saveCategory,
@@ -77,16 +76,10 @@ const state: AppState = {
 // A tab keeps its page and filters when refreshed; a new one starts from the defaults.
 const filters = ["view", "period", "source", "currency", "query", "categoryFilter", "personFilter", "basis", "netRepayments", "choices",
   "organize", "organizeQuery"] as const satisfies (keyof AppState)[];
-let restored = false;
-try {
-  const saved = sessionStorage.getItem("bogwrangler-filters");
-  if (saved) Object.assign(state, JSON.parse(saved));
-  restored = Boolean(saved);
-  if (sessionStorage.getItem(bankReturn)) state.view = "statements";
-} catch {}
+const filterKey = () => `bogwrangler-filters:${signedInUser}`;
 addEventListener("pagehide", () => {
   // Without a user the ledger never loaded, or they signed out.
-  if (state.user) try { sessionStorage.setItem("bogwrangler-filters", JSON.stringify(Object.fromEntries(filters.map((key) => [key, state[key]])))); } catch {}
+  if (state.user) try { sessionStorage.setItem(filterKey(), JSON.stringify(Object.fromEntries(filters.map((key) => [key, state[key]])))); } catch {}
 });
 
 function selectDefaultMonth() {
@@ -331,6 +324,7 @@ function chooseBankKey() {
 }
 
 async function importFiles(files: File[]) {
+  const { parseAll, sha256 } = await import("./sources");
   // On a phone the selected bank is a dialog, which would cover the review.
   if (state.compactChart) state.sourceItem = undefined;
   const inputs: Input[] = [];
@@ -349,12 +343,8 @@ async function importFiles(files: File[]) {
     if (result instanceof Error) state.importMessages.push(`${input.filename}: ${result.message}`);
     else {
       state.pending = [...state.pending, result];
-      state.pendingFiles = [...state.pendingFiles, input.bytes];
+      state.pendingFiles.push(input.bytes);
     }
-}
-
-function reviewTransfer(id: string, decision: "confirmed" | "rejected") {
-  save((current) => decideTransfer(current, id, decision), "Transfer updated.");
 }
 
 function organizeItem(item?: string) {
@@ -421,7 +411,7 @@ const actions: Record<string, () => void> = {
   "undo-import": () =>
     void act(async () => {
       const before = Object.values(state.ledger.sources.documents);
-      state.ledger = await undoImport();
+      state.ledger = await undoImport(state.ledger);
       const removed = before.filter(({ id }) => !state.ledger.sources.documents[id]).map(({ filename }) => filename);
       state.transactionResults = undefined;
       showToast(removed.length ? `Removed ${removed.join(", ")}.` : "Last import undone.");
@@ -434,7 +424,7 @@ const actions: Record<string, () => void> = {
   "sign-out": () => void act(async () => {
     await signOut();
     state.user = undefined;
-    try { sessionStorage.removeItem("bogwrangler-filters"); } catch {}
+    try { sessionStorage.removeItem(filterKey()); } catch {}
     window.location.assign("/login");
   }),
   basis: () => {
@@ -457,18 +447,15 @@ const actions: Record<string, () => void> = {
   },
   "save-import": () =>
     void act(async () => {
-      const blobs = state.pending;
       const firstImport = !allTransactions(state.ledger).length;
       let skipped = 0;
-      // The files go first, so every imported statement has its original.
-      // One that arrived isn't sent again if a later step fails.
-      for (; state.pendingFiles.length; state.pendingFiles = state.pendingFiles.slice(1)) await saveFile(state.pendingFiles[0]);
       state.ledger = await updateLedger((current) => {
-        const result = applyImportDraft(previewImport(current, blobs).ledger, state.draftAnnotations, state.draftTrips);
+        const preview = current === state.ledger ? importEntries(state) : previewImport(current, state.pending);
+        const result = applyImportDraft(preview.ledger, state.draftAnnotations, state.draftTrips);
         skipped = result.skipped;
         return labelImport(result.ledger);
-      });
-      state.files = await loadFileIds();
+      }, state.pendingFiles);
+      state.files = await loadFileIds().catch(() => { state.banks = undefined; return state.files; });
       if (firstImport) selectDefaultMonth();
       clearImport();
       state.transactionResults = undefined;
@@ -683,11 +670,9 @@ root.addEventListener("click", (event) => {
     return render();
   }
   if (copy) return void navigator.clipboard.writeText(copy).then(() => showToast("Copied."), () => showToast("Couldn’t copy. Select the text instead."));
-  const { dashboardMonth, view, confirm, separate, flow, organizeTab, organizeItem: item, organizeShow, join, joinOther, page, period } = element.dataset;
-  if (dashboardMonth) {
-    state.period = dashboardMonth;
-    resetReporting();
-  } else if (period !== undefined) {
+  const { view, confirm, separate, flow, organizeTab, organizeItem: item, organizeShow, join, joinOther, page } = element.dataset;
+  const period = element.dataset.dashboardMonth ?? element.dataset.period, transfer = confirm ?? separate;
+  if (period !== undefined) {
     state.period = period;
     resetReporting(element.closest("#period-menu") ? "#period" : undefined);
   } else if (join && joinOther) save((current) => joinMovements(current, join, joinOther), "Joined as one movement.");
@@ -720,8 +705,7 @@ root.addEventListener("click", (event) => {
     state.flowWidget = widget;
     state.flowPage = 0;
     render();
-  } else if (confirm) reviewTransfer(confirm, "confirmed");
-  else if (separate) reviewTransfer(separate, "rejected");
+  } else if (transfer) save(current => decideTransfer(current, transfer, confirm ? "confirmed" : "rejected"), "Transfer updated.");
   else if (page !== undefined) {
     const list = element.dataset.list as "page" | "importPage" | "flowPage";
     state[list] = Number(page);
@@ -824,14 +808,19 @@ compactChart.addEventListener("change", ({ matches }) => {
 let refreshing = false;
 let refreshedAt = 0;
 let disconnected = false;
+const loadSources = () => Promise.all([loadBanks(), loadFileIds()]);
 render();
 // The ledger shows even if the banks or files fail to load; the next refresh gets those.
-Promise.all([loadLedger(), loadUser(), Promise.all([loadBanks(), loadFileIds()]).catch((): [undefined, string[]] => [undefined, []])]).then(([ledger, user, [banks, files]]) => {
-  state.banks = banks;
-  state.files = files;
+Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger, sources]) => {
   state.ledger = ledger;
-  state.user = user;
-  if (!restored) selectDefaultMonth();
+  state.user = signedInUser;
+  if (sources) [state.banks, state.files] = sources;
+  selectDefaultMonth();
+  try {
+    const saved = sessionStorage.getItem(filterKey());
+    if (saved) Object.assign(state, JSON.parse(saved));
+    if (sessionStorage.getItem(bankReturn)) state.view = "statements";
+  } catch {}
 }).catch((error) => {
   disconnected = true;
   state.notice = errorMessage(error);
@@ -859,10 +848,8 @@ async function refreshSharedLedger() {
   try {
     const ledger = await loadLedger(), shown = state.banks;
     // The bank connections change with the ledger, or while you look at them.
-    const [banks, files] = await Promise.all([
-      !shown || ledger !== previous || state.view === "statements" ? loadBanks() : shown,
-      !shown || ledger !== previous ? loadFileIds() : state.files,
-    ]);
+    const [banks, files] = !shown || ledger !== previous ? await loadSources()
+      : [state.view === "statements" ? await loadBanks() : shown, state.files];
     if (!deferSharedRefresh() && state.ledger === previous && state.banks === shown) {
       const changed = ledger !== previous || JSON.stringify(banks) !== JSON.stringify(shown);
       state.banks = banks;
@@ -874,7 +861,7 @@ async function refreshSharedLedger() {
         state.transactionResults = undefined;
       }
       if (disconnected) {
-        state.user ??= await loadUser().catch(() => undefined);
+        state.user = signedInUser;
         state.notice = "";
         showToast("Shared server reconnected.");
       }

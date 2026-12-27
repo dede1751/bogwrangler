@@ -60,7 +60,6 @@ export function openSqlite(path: string): LedgerStore {
   const fileIds = db.prepare("SELECT id FROM files");
   const file = db.prepare("SELECT gzip FROM files WHERE id = ?");
   const saveFile = db.prepare("INSERT OR IGNORE INTO files VALUES (?, ?)");
-  const dropFile = db.prepare("DELETE FROM files WHERE id = ?");
   // An undo can bring back a file that a newer one replaced, so its original stays until no kept import names it.
   const pruneFiles = db.prepare(`DELETE FROM files WHERE id NOT IN (
     SELECT key FROM ledger_sections, json_each(data, '$.documents') WHERE name = 'sources'
@@ -96,9 +95,7 @@ export function openSqlite(path: string): LedgerStore {
           if (ledger[field] === undefined) deleteSection.run(field);
           else upsertSection.run(field, JSON.stringify(ledger[field]));
         }
-        // An undone import takes its files with it.
-        if (history === "drop") for (const { id } of fileIds.all()) if (!ledger.sources.documents[String(id)]) dropFile.run(id);
-        if (history === "keep") pruneFiles.run();
+        if (history) pruneFiles.run();
         return true;
       });
     },

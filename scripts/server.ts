@@ -337,6 +337,9 @@ export function createAppServer(options: {
         return reply(response, 422, error instanceof Error ? error.message : "The file could not be read.");
       }
     }
+    const session = auth.session(request.headers.cookie);
+    const tabUser = request.headers["x-bogwrangler-user"];
+    if (session && tabUser && tabUser !== session.user) return reply(response, 401, "Sign in to continue.");
     if (pathname === "/api/logout") return redirect(response, "/login", auth.signOut());
     if (pathname === "/api/login") {
       if (contentType(request) !== "application/x-www-form-urlencoded") return reply(response, 415, "Expected a form submission.");
@@ -347,7 +350,6 @@ export function createAppServer(options: {
       if (result === "limited") return redirect(response, "/login?error=limited");
       return result ? redirect(response, "/", result) : redirect(response, "/login?error=password");
     }
-    const session = auth.session(request.headers.cookie);
     if (pathname === "/login") {
       if (session) return redirect(response, "/");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": loginPolicy });
@@ -365,6 +367,7 @@ export function createAppServer(options: {
     if (renewal) response.setHeader("Set-Cookie", renewal);
     // Only the public files pass without a session, and none of them is an API path.
     const ledger = session && ledgers.get(session.user)!;
+    if (session && pathname.startsWith("/api/")) response.setHeader("X-Bogwrangler-User", session.user);
     if (ledger && pathname === "/api/session") return json(response, 200, { user: session.user });
     if (ledger && pathname === "/api/banks") return json(response, 200, ledger.banks.status());
     if (ledger && !read && pathname.startsWith("/api/banks/")) {

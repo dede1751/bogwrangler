@@ -424,6 +424,22 @@ test("import review shows on every page with only the new transactions, and a fi
   assert.match(renderApp({ ...state, view: "statements", ledger: data }), /id="undo-import"/);
 });
 
+test("import review shows changed amounts in their own currencies and masks statement lines", () => {
+  const failed = renderApp({ ...state, importMessages: ["Unrecognized statement"] });
+  assert.match(failed, /Unrecognized statement/);
+  assert.doesNotMatch(failed, /Save import|0 new transactions/);
+  const file = (month: string, currency: string, minor: number) => statement(month, [{
+    ...movement("shop", "account", -100), originalAmount: { currency, minor }, description: `Store\nBill <${minor}>\nPaid`,
+  }], { month });
+  const app = { ...state, ledger: makeLedger([file("2026-01", "EUR", -321)]), pending: [blob(file("2026-02", "CHF", -412))] };
+  const review = renderApp(app);
+  assert.match(review, /−€3\.21 → −CHF\s4\.12/);
+  assert.match(review, /Bill &lt;-321&gt;, Paid → Bill &lt;-412&gt;, Paid/);
+  const hidden = renderApp({ ...app, hideAmounts: true });
+  assert.match(hidden, /Bill &lt;-•••&gt;, Paid/);
+  assert.doesNotMatch(hidden, /3\.21|4\.12|NaN/);
+});
+
 test("unconfirmed PayPal funding keeps its details open across renders", () => {
   const funding = statement("wallet", [{ ...movement("funding", "paypal:CHF", 5000), description: "Versamento generico con carta" }], { source: "paypal" });
   const html = renderApp({ ...state, view: "activity", categoryFilter: "internal", ledger: makeLedger([funding]) });

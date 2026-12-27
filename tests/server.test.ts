@@ -20,7 +20,7 @@ import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
 import { ledger, movement, statement, fxQuote, labels, rows } from "./fixtures";
-import { loadLedger, updateLedger } from "../src/core/storage";
+import { loadLedger, undoImport, updateLedger } from "../src/core/storage";
 import { saveBusiness, savePerson } from "../src/core/people";
 
 const username = "alice";
@@ -450,6 +450,8 @@ test("signing in sets a long-lived HttpOnly cookie, and signing out clears it", 
   const signedOut = await post("/api/logout", {}, { cookie: session });
   assert.equal(signedOut.headers.get("Location"), "/login");
   assert.match(signedOut.headers.get("Set-Cookie")!, /^__Host-bogwrangler=; Max-Age=0;/);
+  // The browser follows the redirect with the tab's header and no longer has the cookie.
+  assert.equal((await fetch(base + "/login", { headers: { "X-Bogwrangler-User": username } })).status, 200);
 });
 
 test("repeated wrong passwords lock sign-in for that user only, without affecting existing sessions", async (t) => {
@@ -467,7 +469,7 @@ test("repeated wrong passwords lock sign-in for that user only, without affectin
 
 test("each user signs in to their own ledger", async (t) => {
   const bobPassword = "another long password";
-  const { base, url, patch } = await fixture(t, { accounts: { ...await users(), bob: await hashPassword(bobPassword) } });
+  const { base, url, patch, signed } = await fixture(t, { accounts: { ...await users(), bob: await hashPassword(bobPassword) } });
   assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
   assert.deepEqual(await (await fetch(base + "/api/session")).json(), { user: username });
   const bob = await signIn(base, "BOB ", bobPassword);
@@ -476,6 +478,16 @@ test("each user signs in to their own ledger", async (t) => {
   // A session names its user, and is signed with that user's key.
   const forged = bob.replace(".bob.", ".alice.");
   assert.equal((await realFetch(url, { headers: { cookie: forged } })).status, 401);
+
+  // Another tab signs in while the first has an unsaved edit. A 412 retry must never apply it to Bob.
+  await loadLedger();
+  signed!.fetch.mock.mockImplementation((input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("Cookie", bob);
+    return realFetch(new URL(String(input), base), { ...init, headers });
+  });
+  await assert.rejects(updateLedger(current => savePerson(current, "Example Person")[0]), /Sign in to continue/);
+  assert.deepEqual(await (await realFetch(url, { headers: { cookie: bob } })).json(), emptyLedger());
 });
 
 test("sessions last 90 days, renew when used in their last 60, and end when the password changes", async (t) => {
@@ -575,6 +587,43 @@ test("an import's original files are kept in the ledger's database, downloadable
   assert.deepEqual(await ids(), [id]);
   assert.equal((await fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } })).status, 204);
   assert.deepEqual(await ids(), []);
+});
+
+test("overlapping imports keep both statements and the original uploaded before the conflict", async (t) => {
+  const { base, patch, signed } = await fixture(t);
+  const bytes = new TextEncoder().encode("first upload"), id = createHash("sha256").update(bytes).digest("hex");
+  const first = ledger([statement(id, [movement("a", "bank", -100)])]).sources;
+  const second = ledger([statement("second", [movement("b", "savings", 200)])]).sources;
+  await loadLedger();
+  let uploads = 0;
+  signed!.fetch.mock.mockImplementation(async (input, init) => {
+    const response = await signed!.send(input, init);
+    if (input === "/api/files" && ++uploads === 1) assert.equal((await patch({ sources: second })).status, 204);
+    return response;
+  });
+  const saved = await updateLedger(current => ({ ...current, sources: merge(current.sources, first) }), [bytes]);
+  assert.deepEqual(saved.sources, merge(second, first));
+  assert.equal(await (await fetch(`${base}/api/files/${id}`)).text(), "first upload");
+});
+
+test("undo only removes the import on screen and keeps originals for earlier snapshots", async (t) => {
+  const { base, patch } = await fixture(t);
+  const replace = async (name: string) => {
+    await fetch(base + "/api/files", { method: "POST", body: name });
+    const id = createHash("sha256").update(name).digest("hex");
+    await patch({ sources: ledger([statement(id, [movement("a", "bank", -100)])]).sources });
+    return id;
+  };
+  const first = await replace("first");
+  await replace("second");
+  const shown = await loadLedger();
+  await replace("third");
+  const latest = await loadLedger();
+  await assert.rejects(undoImport(shown), /Another device changed/);
+  const restored = await undoImport(latest);
+  assert.deepEqual(restored, shown);
+  await undoImport(restored);
+  assert.equal(await (await fetch(`${base}/api/files/${first}`)).text(), "first");
 });
 
 test("the original of a file that a newer one replaced goes once no undo can bring it back", async (t) => {

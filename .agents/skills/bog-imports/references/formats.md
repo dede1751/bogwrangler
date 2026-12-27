@@ -46,7 +46,8 @@ What isn't obvious from the parsers. Rows shown here are invented.
   missed one.
 - Quarters are split by **booking** date but identified by **value** date, so two
   equal payments with the same value date can be in two files. The time of paying,
-  or the transfer's code, keeps them apart.
+  or the transfer's code, keeps them apart. A BANCOMAT Pay fee gives that code
+  after `per l'operazione` or `per l’operazione`. Both spellings must match.
 - `intesaFields` reads the text of all three formats, which print the same words
   with different punctuation:
 

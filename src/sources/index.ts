@@ -7,12 +7,12 @@ import { revolutCsv, revolutPdf } from "./revolut";
 import { ubsCardCsv, ubsCsv } from "./ubs";
 import { wiseCsv } from "./wise";
 
-const isPdf = (bytes: Uint8Array) => new TextDecoder().decode(bytes.slice(0, 4)) === "%PDF";
+export { sha256 } from "./common";
 
 /** Reads any supported statement file into a blob, choosing the parser from the file's own content. */
 export async function parse(input: Input): Promise<Blob> {
-  const head = new TextDecoder().decode(input.bytes.slice(0, 400));
-  if (isPdf(input.bytes)) {
+  const head = new TextDecoder().decode(input.bytes.subarray(0, 400));
+  if (head.startsWith("%PDF")) {
     const lines = await extractPdf(input.bytes.slice());
     if (/^[A-Z]{3} Statement$/.test(lines[0]?.text ?? "")) return revolutPdf(input, lines);
     if (lines.some((l) => /^ESTRATTO CONTO N\./.test(l.text)) && lines.some((l) => /intesasanpaolo/i.test(l.text))) return intesaPdf(input, lines);

@@ -78,7 +78,7 @@ test("An Intesa quarterly adds its fields to the live export's movements without
   const live = intesaXlsx(input("intesa_01_04_2026.xlsx", xlsx([["I movimenti selezionati sono:"], columns,
     row("2026-01-03", "Pagamento Visa Debit", "Pagamento Effettuato Il 03/01/2026 Alle Ore 1200 Mediante La Carta 4000 XXXX XXXX XX00 Presso Bar Centrale Roma", -10),
     row("2026-01-04", "Costo Trasferimento Denaro BANCOMAT Pay", "Bonifico Da Voi Disposto A Favore Di Per L'operazione 0126010100000001", -1),
-    row("2026-01-04", "Costo Trasferimento Denaro BANCOMAT Pay", "Bonifico Da Voi Disposto A Favore Di Per L'operazione 0126010100000002", -1),
+    row("2026-01-04", "Costo Trasferimento Denaro BANCOMAT Pay", "Bonifico Da Voi Disposto A Favore Di Per L’operazione 0126010100000002", -1),
     row("2026-03-30", "Pagamento Tramite Pos", "Market", -3, "NON CONTABILIZZATO"),
   ])));
   assert.throws(() => intesaXlsx(input("intesa.xlsx", xlsx([columns, row("2026-01-03", "Pagamento Tramite Pos", "Market", -3, "SOSPESO")]))), /Unexpected Intesa row/);
@@ -87,7 +87,7 @@ test("An Intesa quarterly adds its fields to the live export's movements without
     "Saldo iniziale al 31.12.2025 +100, 00", "Saldo finale al 31.03.2026 +88, 00", "Dettaglio movimenti del conto corrente.",
     ["05.01.2026|03.01.2026|Pagamento effettuato con carta|10, 00", [23, 94, 162, 410]],
     ["EFFETTUATO IL 03/01/2026 ALLE ORE 12:00 MEDIANTE LA CARTA 4000 XXXX XXXX XX00", [162]], ["PRESSO Bar Centrale", [162]], ["Roma", [162]],
-    ["04.01.2026|04.01.2026|Bonifico da Voi disposto a favore di:|1, 00", [23, 94, 162, 410]], ["per l'operazione 0126010100000001", [162]],
+    ["04.01.2026|04.01.2026|Bonifico da Voi disposto a favore di:|1, 00", [23, 94, 162, 410]], ["per l’operazione 0126010100000001", [162]],
     ["04.01.2026|04.01.2026|Bonifico da Voi disposto a favore di:|1, 00", [23, 94, 162, 410]], ["per l'operazione 0126010100000002", [162]],
     "Totali 12, 00",
   ]));
