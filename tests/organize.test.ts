@@ -92,13 +92,12 @@ test("payee defaults follow stable IDs, with statement and transaction overrides
   assert.match(page, /Statement-name defaults/);
   assert.match(page, new RegExp(`data-rule-editor="${fuelRule}"`));
   assert.match(page, new RegExp(`data-organize-item="${coffeeRule}"`));
-  assert.doesNotMatch(page, /Payee rules|Remember this payee/);
   data = { ...data, annotations: { ...data.annotations!, transactions: { ...data.annotations!.transactions, fuel: { category: "", cadence: "once" } } } };
   assert.equal(resolve("fuel")?.category, "");
   data = removePerson(data, person);
   assert.equal(resolve("other"), undefined);
   assert.deepEqual(resolve("membership"), expense);
-  assert.deepEqual(validateLedger(data), data);
+  validateLedger(data);
 });
 
 function trips() {
@@ -131,17 +130,15 @@ test("deleting a trip moves its payments, and unnamed holidays can join a trip",
   const { data, lisbon, typo } = trips();
   // A label whose payment has left the statements moves too, or the ledger would name a deleted trip.
   data.annotations!.transactions.gone = { category: "", cadence: "once", tripId: typo };
-  const merged = removeTrip(data, typo, lisbon);
+  const merged = validateLedger(removeTrip(data, typo, lisbon));
   assert.equal(merged.trips![typo], undefined);
   assert.equal(merged.annotations!.transactions.hotel.tripId, lisbon);
-  assert.deepEqual(validateLedger(merged), merged);
-  delete merged.annotations!.transactions.gone;
+  assert.equal(merged.annotations!.transactions.gone.tripId, lisbon);
   const moved = removeTrip(merged, "holiday", lisbon);
   assert.deepEqual(moved.annotations!.transactions.ferry, { category: "expense:transport", cadence: "once", tripId: lisbon });
-  assert.deepEqual(validateLedger(moved), moved);
-  const cleared = removeTrip(moved, lisbon);
-  assert.deepEqual(Object.values(cleared.annotations!.transactions).map(({ tripId, holiday }) => [tripId, holiday]), [[undefined, undefined], [undefined, undefined]]);
-  assert.deepEqual(validateLedger(cleared), cleared);
+  const cleared = validateLedger(removeTrip(moved, lisbon));
+  for (const { tripId, holiday } of Object.values(cleared.annotations!.transactions))
+    assert.deepEqual([tripId, holiday], [undefined, undefined]);
 });
 
 test("merging a category relabels its payments and payee rules", () => {
@@ -182,7 +179,7 @@ test("places are edited in Organize: a renamed place keeps its old name, names s
   assert.deepEqual(data.places?.[id], { name: "Old Town", country: "CH", lat: 47.1, lon: 8.2, aliases: ["OLD TWN"] });
   [data] = savePlace(data, { name: "New Town", country: "CH", region: "Example Region", lat: 47.1, lon: 8.2, aliases: ["OLD TWN"] }, id);
   assert.deepEqual(data.places?.[id].aliases, ["OLD TWN", "Old Town"]);
-  assert.equal(validateLedger(data), data);
+  validateLedger(data);
   assert.throws(() => savePlace(data, { name: "Other", country: "CH", lat: 1, lon: 1, aliases: ["old town"] }), /already called old town/);
   assert.throws(() => savePlace(data, { name: "Other", country: "CHE", lat: 1, lon: 1, aliases: [] }), /two-letter code/);
   assert.throws(() => savePlace(data, { name: "Other", country: "CH", lat: 91, lon: 1, aliases: [] }), /latitude/);

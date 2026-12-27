@@ -152,9 +152,6 @@ test("areas stay the same whichever town led the period", () => {
   assert.equal(groupTotals([total("Suzzara", 500), total("Mantova", 100)], "area")[0].id, suzzara);
 });
 
-const calendar = (days: Parameters<typeof placeCalendar>[0], level: PlaceLevel) =>
-  placeCalendar(days, "2026", "", "CHF", "", level, false, placeGroups([...days.values()].flat().map(({ place }) => place), level));
-
 test("a payment labelled Holidays is a trip, an unlabelled one reports as Other, and trip names find their town", () => {
   const data = payments();
   data.annotations!.transactions.lunch = { category: "expense:holidays", cadence: "once" };
@@ -169,19 +166,30 @@ test("a payment labelled Holidays is a trip, an unlabelled one reports as Other,
   }
 });
 
-test("the calendar colours nearby towns as one area and marks trip days", () => {
-  const mantova = town("Mantova"), suzzara = town("Suzzara"), sevilla = town("Sevilla");
+test("the calendar groups nearby towns, marks trip days and draws flags only at country level", () => {
+  const mantova = town("Mantova"), suzzara = town("Suzzara"), sevilla = town("Sevilla"), zurich = town("Zurich");
   const days = new Map([
     ["2026-01-02", [{ place: mantova, value: 100, trip: false }]],
     ["2026-01-03", [{ place: suzzara, value: 100, trip: false }]],
+    ["2026-01-04", [{ place: zurich, value: 100, trip: false }]],
     ["2026-07-10", [{ place: sevilla, value: 100, trip: true }]],
   ]);
-  const html = calendar(days, "area");
+  const calendar = (level: PlaceLevel, compact = false) =>
+    placeCalendar(days, "2026", "", "CHF", "", level, compact, placeGroups([mantova, suzzara, sevilla, zurich], level));
+  const html = calendar("area");
   assert.match(html, /Mantova area/);
-  assert.equal((html.match(/data-flow="day:/g) ?? []).length, 3);
+  assert.equal((html.match(/data-flow="day:/g) ?? []).length, days.size);
   // Below country level a tile is only coloured: a trip day takes the trip colour, with no flag.
   assert.match(html, /fill="var\(--map-trip\)" data-flow="day:2026-07-10"/);
   assert.doesNotMatch(html, /url\(#flag-/);
+  const country = calendar("country");
+  assert.match(country, /Italy.*Switzerland/s);
+  assert.match(country, /fill="url\(#flag-IT\)" data-flow="day:2026-01-02"/);
+  assert.match(country, /<span><svg class="flag-icon"[^]*?<\/svg>Spain<\/span>/);
+  // The flags follow the shape of the tiles.
+  assert.match(country, /<pattern id="flag-IT"[^>]*>\s*<svg[^>]*viewBox="0 0 16 16"/);
+  assert.match(calendar("country", true), /<pattern id="flag-IT"[^>]*>\s*<svg[^>]*viewBox="0 0 23.47 16"/);
+  assert.equal(flagIcon("XX"), "");
 });
 
 test("place totals group into areas, regions, and countries", () => {
@@ -193,25 +201,11 @@ test("place totals group into areas, regions, and countries", () => {
   assert.equal(groupTotals(spending, "country")[1].transactionIds.length, 3);
   assert.equal(groupTotals(spending, "country")[2].trip, 90);
   assert.equal(groupTotals(spending, "town"), spending);
-  const days = new Map([["2026-01-02", [{ place: town("Mantova"), value: 100, trip: false }]], ["2026-01-03", [{ place: town("Zurich"), value: 100, trip: false }]]]);
-  assert.match(calendar(days, "country"), /Italy.*Switzerland|Switzerland.*Italy/s);
 });
 
-test("the calendar shows a flag per day by country, and people's bars use a square-root scale", () => {
-  assert.match(flagIcon("CH"), /<svg class="flag-icon"/);
-  assert.equal(flagIcon("XX"), "");
+test("people's bars use a square-root scale", () => {
   assert.equal(rootShare(0, 100000), 0);
   assert.equal(rootShare(100000, 100000), 1);
   // A hundredth of the largest amount still gets a bar that can be seen.
   assert.equal(rootShare(1000, 100000), 0.1);
-  const days = new Map([["2026-01-02", [{ place: town("Mantova"), value: 100, trip: false }]], ["2026-07-10", [{ place: town("Sevilla"), value: 100, trip: true }]]]);
-  const html = calendar(days, "country");
-  // Each day's tile is filled with a drawn flag pattern, and the legend shows the same flags.
-  assert.match(html, /<pattern id="flag-IT"/);
-  assert.match(html, /fill="url\(#flag-IT\)" data-flow="day:2026-01-02"/);
-  assert.match(html, /<span><svg class="flag-icon"[^]*?<\/svg>Spain<\/span>/);
-  // Flags are drawn at the tile's own shape: square on desktop, wider than tall on phones, never stretched.
-  assert.match(html, /<pattern id="flag-IT"[^>]*>\s*<svg[^>]*viewBox="0 0 16 16"/);
-  const phone = placeCalendar(days, "2026", "", "CHF", "", "country", true, placeGroups([...days.values()].flat().map(({ place }) => place), "country"));
-  assert.match(phone, /<pattern id="flag-IT"[^>]*>\s*<svg[^>]*viewBox="0 0 23.47 16"/);
 });

@@ -88,8 +88,8 @@ test("agents read payments, reports and SQL without bank secrets", async (t) => 
   const details = await call("get_payment", { payment: await idOf("To savings") });
   assert.equal(details.transfers[0].status, "confirmed");
   assert.equal(details.statements[0].files[0], "synthetic.csv, row 4");
-  const sql = await call("query", { sql: "SELECT label, amount_minor FROM payments WHERE internal = 0 ORDER BY amount_minor" });
-  assert.deepEqual(sql.rows[0], { label: "Dinner Place", amount_minor: -9000 });
+  const inEuro = await call("query", { sql: "SELECT amount_minor, value_minor, net_minor FROM payments WHERE label = 'Dinner Place' AND internal = 0", currency: "EUR" });
+  assert.deepEqual(inEuro, { currency: "EUR", rows: [{ amount_minor: -9000, value_minor: -9900, net_minor: -9900 }], more: false });
   assert.ok(!JSON.stringify([overview, await call("list_sources")]).includes("SECRET"));
   await assert.rejects(call("search_payments", { period: "January" }), /Write a period as/);
   await assert.rejects(call("search_payments", { categry: "Rent" }), /categry/);
@@ -116,22 +116,23 @@ function year(): Ledger {
   };
 }
 
-test("SQL has what each payment counts for in the reports, in the currency asked for", async (t) => {
+test("SQL net amounts reconcile to reported expenses", async (t) => {
   const { call } = await fixture(t, year());
   const { rows } = await call("query", { sql: "SELECT label, payee, net_minor FROM payments WHERE id IN ('Dinner Place', 'Ada Lovelace', 'To savings', 'Broker', 'Kiosk') ORDER BY id" });
   assert.deepEqual(rows.map(Object.values), [["Ada Lovelace", "Ada Lovelace", 0], ["Broker", "Broker", 0], ["Birthday", "Dinner Place", -6000], ["Kiosk", "Kiosk", null], ["To savings", null, -150]]);
   const total = await call("query", { sql: "SELECT -sum(net_minor) / 100.0 AS expenses FROM payments" });
   assert.equal(total.rows[0].expenses, (await call("report", { report: "summary", spread_yearly: false })).expenses);
-  const inEuro = await (await fixture(t)).call("query", { sql: "SELECT value_minor, net_minor FROM payments WHERE label = 'Dinner Place'", currency: "EUR" });
-  assert.deepEqual(inEuro, { currency: "EUR", rows: [{ value_minor: -9900, net_minor: -9900 }], more: false });
 });
 
 test("the breakdown groups and filters the summary's expenses", async (t) => {
   const { call } = await fixture(t, year());
   const breakdown = (args = {}) => call("report", { report: "breakdown", ...args });
-  for (const period of ["", "2026", "2026-08", "2026-03-10..2026-09-10"]) for (const spread_yearly of [true, false]) {
+  for (const [period, spread_yearly, group_by] of [
+    ["", false, ["category"]], ["2026", true, ["year", "payee"]],
+    ["2026-08", false, ["month", "country"]], ["2026-03-10..2026-09-10", true, ["month", "country"]],
+  ] as const) {
     const { expenses } = await call("report", { report: "summary", period, spread_yearly });
-    for (const group_by of [["category"], ["month", "country"], ["year", "payee"]]) assert.equal((await breakdown({ period, spread_yearly, group_by })).total, expenses);
+    assert.equal((await breakdown({ period, spread_yearly, group_by })).total, expenses, period);
   }
   const groceries = { category: "Groceries / supermarket" };
   assert.deepEqual((await breakdown({ ...groceries, group_by: ["payee"] })).rows, [{ payee: "CORNER MARKET", amount: 60, payments: 2 }, { payee: "Dinner Place", amount: 60, payments: 1 }]);

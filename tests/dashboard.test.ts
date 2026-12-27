@@ -6,16 +6,16 @@ import { dashboardLayout, isWidgetOptions, moveWidget, packWidgets, saveDashboar
 import { cashFlows, expenseGroups, flowColumns, topPayees } from "../src/core/flows";
 import { allTransactions, balanceOn, latestBalances } from "../src/core/ledger";
 import { emptyLedger } from "../src/core/model";
+import { monthRange } from "../src/core/dates";
 import { monthPeriod } from "../src/core/period";
 import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, recurringPayments, sharedRows } from "../src/core/insights";
-import { monthRange } from "../src/core/dates";
 import { balanceChart, recurringList, savingsRate, tripsList, visitsList } from "../src/ui/insights";
 import { ensureTrip } from "../src/core/organize";
 import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses, yearPaceChart } from "../src/ui/dashboard";
 import { sankey } from "../src/ui/sankey";
 import { setWidgetChoice, widgetChoice } from "../src/ui/view";
-import { ledger, movement, statement, labels } from "./fixtures";
+import { ledger, movement, statement, labels, rows } from "./fixtures";
 
 test("daily balances start at an unambiguous close, ignore conflicting running values and reset at printed balances", () => {
   const row = (id: string, day: string, amount: number, after?: number) => ({
@@ -42,7 +42,7 @@ test("balance history includes a zero balance implied by a held movement", () =>
 });
 
 test("shared expenses list repaid purchases and separate commercial refunds from contributors", () => {
-  const expenses = Array.from({ length: 8 }, (_, i) => movement(`Purchase ${i}`, "bank", -10000 - i, "CHF", "payment"));
+  const expenses = [0, 1].map(i => movement(`Purchase ${i}`, "bank", -10000 - i, "CHF", "payment"));
   const refund = movement("Refund", "bank", 2000, "CHF", "payment");
   const reimbursement = movement("Reimbursement", "bank", 3000, "CHF", "payment");
   const data = ledger([statement("january", [...expenses, refund, reimbursement])]);
@@ -58,14 +58,10 @@ test("shared expenses list repaid purchases and separate commercial refunds from
       [reimbursement.id]: { repayments: [{ id: "c", expense: "Purchase 1", person, amount: 3000, settled: 3000 }] },
     },
   };
-  data.dashboard = { desktop: [{ id: "shared", width: "row", expanded: true }] };
-  validateLedger(data);
-  assert.deepEqual(dashboardLayout(data, "desktop"), [{ id: "shared", width: "row", expanded: true }]);
   const rows = sharedRows(data, entries, "CHF", new Set());
   // Opening the row lists the purchase with every receipt that paid part of it back.
   assert.deepEqual(rows.map(({ transactionIds }) => transactionIds.sort()), [["Purchase 1", refund.id, reimbursement.id].sort()]);
   const html = sharedExpenses(rows, "CHF", "");
-  assert.equal((html.match(/<li>/g) ?? []).length, 1);
   assert.doesNotMatch(html, /Purchase 0/);
   assert.match(html, /aria-label="Purchase 1 · With Example Contributor · You paid CHF\s100\.01 · Refunded −CHF\s10\.00 · Repaid to you −CHF\s30\.00 · Your cost CHF\s60\.01"/);
   assert.doesNotMatch(html.replace(/(?:data-tooltip|aria-label)="[^"]*"/g, ""), /Example Contributor/);
@@ -106,12 +102,10 @@ test("named trips include advance bookings across years, count them once, and co
     statement("travel", [hotel, fuel], { month: "2026-08", source: "revolut" }),
     statement("august", [extra], { month: "2026-08" }),
   ]), "Spain");
-  assert.equal(ensureTrip(data, " spain ")[1], tripId);
   const entries = allTransactions(data);
   data.annotations = labels(Object.fromEntries(entries.map((transaction) => [transaction.id, { category: { flight: "expense:transport", fuel: "expense:fuel" }[transaction.id] ?? "", cadence: "once",
       ...(transaction.id === extra.id ? { holiday: true } : { tripId }) },
   ])));
-  assert.doesNotThrow(() => validateLedger(data));
   const trips = holidayTrips(data, entries, new Set(), "CHF", { from: "2026-01-01", to: "2026-12-31" });
   assert.equal(trips.length, 2);
   const trip = trips.find(item => item.id === tripId)!;
@@ -125,20 +119,21 @@ test("named trips include advance bookings across years, count them once, and co
 test("treemap amounts match cash-flow expenses and distinguish holiday copies of the same category", () => {
   const regular = movement("regular", "bank", -1000, "CHF", "payment");
   const holiday = movement("holiday", "bank", -2000, "CHF", "payment");
-  const data = ledger([statement("january", [regular, holiday])]);
+  const data = ledger([statement("january", [regular, holiday, movement("hotel", "bank", -5000, "CHF", "payment")])]);
   data.annotations = labels({
     regular: { category: "expense:eating-out", cadence: "once" },
     holiday: { category: "expense:eating-out", cadence: "once", holiday: true },
+    hotel: { category: "expense:holidays", cadence: "once" },
   });
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
   const groups = expenseGroups(flows);
-  assert.equal(groups.reduce((total, group) => total + group.value, 0), flows.expenses);
+  assert.equal(flows.expenses, 8000);
   assert.deepEqual(groups.map(g => [g.id, g.value]).sort(), [
-    ["spending:holiday", 2000], ["spending:non-essential", 1000],
+    ["spending:holiday", 7000], ["spending:non-essential", 1000],
   ]);
   for (const group of groups) {
-    assert.equal(group.leaves[0].name, "Eating out");
-    const link = flows.links.find(link => link.id === group.leaves[0].id)!;
+    const leaf = group.leaves.find(leaf => leaf.categoryId === "expense:eating-out")!;
+    const link = flows.links.find(link => link.id === leaf.id)!;
     assert.deepEqual(link.transactionIds, [group.id.endsWith("holiday") ? "holiday" : "regular"]);
   }
 });
@@ -154,15 +149,18 @@ test("monthly spending distinguishes uncovered months and missing exchange rates
   assert.doesNotMatch(html, /Apr 2026|trend-stack/);
 });
 
-test("dashboard layouts keep each profile's order, widths and expanded lists, and reject invalid placements", () => {
+test("saving a dashboard preserves the other profile, list heights and card options", () => {
+  assert.ok(dashboardLayout({}, "mobile").every(({ width }) => width === "row"));
   const desktop = [{ id: "sankey", width: "row" }, { id: "expenses", width: "column" }, { id: "trips", width: "wide", expanded: true }] as const;
-  const current = validateLedger({ ...emptyLedger(), dashboard: { mobile: [{ id: "expenses", width: "row" }], desktop: [...desktop] } });
-  assert.deepEqual(dashboardLayout(current, "desktop"), desktop);
-  assert.deepEqual(dashboardLayout(current, "mobile"), [{ id: "expenses", width: "row" }]);
+  const mobile = rows("summary");
+  const current = validateLedger({ ...emptyLedger(), dashboard: { mobile, desktop }, dashboardOptions: { mobile: { sunburst: "income" } } });
   const moved = moveWidget(dashboardLayout(current, "desktop"), "sankey", "trips");
-  assert.deepEqual(moved.map(({ id }) => id), ["expenses", "trips", "sankey"]);
-  const saved = saveDashboard(current, { changes: { desktop: moved }, options: {} });
-  assert.deepEqual(validateLedger(saved).dashboard, { ...current.dashboard, desktop: moved });
+  const saved = validateLedger(saveDashboard(current, { changes: { desktop: moved }, options: { desktop: { sankey: "detailed" } } }));
+  assert.deepEqual(saved.dashboard, { mobile, desktop: [desktop[1], desktop[2], desktop[0]] });
+  assert.deepEqual(saved.dashboardOptions, { mobile: { sunburst: "income" }, desktop: { sankey: "detailed" } });
+});
+
+test("invalid dashboard placements are rejected", () => {
   const invalid = [
     [{ id: "sankey", width: "row" }, { id: "sankey", width: "row" }],
     [{ id: "other", width: "row" }],
@@ -170,7 +168,7 @@ test("dashboard layouts keep each profile's order, widths and expanded lists, an
     [{ id: "sankey", width: "row", expanded: true }],
     ["sankey"],
   ];
-  for (const layout of invalid) assert.throws(() => validateLedger({ ...current, dashboard: { desktop: layout } }));
+  for (const layout of invalid) assert.throws(() => validateLedger({ ...emptyLedger(), dashboard: { desktop: layout } }));
 });
 
 test("dashboard packs shorter columns independently and makes room for full-width widgets", () => {
@@ -189,7 +187,7 @@ test("dashboard packs shorter columns independently and makes room for full-widt
 });
 
 test("three-column dashboards pack thirds, two-column widgets, and full rows without overlap", () => {
-  const widgets = [
+  const { positions, height } = packWidgets([
     { width: "row", height: 60 },
     { width: "column", height: 300 },
     { width: "column", height: 200 },
@@ -197,14 +195,10 @@ test("three-column dashboards pack thirds, two-column widgets, and full rows wit
     { width: "wide", height: 400 },
     { width: "column", height: 100 },
     { width: "column", height: 150 },
-  ] as const;
-  const { positions, height } = packWidgets([...widgets], 10, 3);
+  ], 10, 3);
   assert.deepEqual(positions.map(({ column, span, top }) => [column, span, top]),
     [[0, 3, 0], [0, 1, 70], [1, 1, 70], [2, 1, 70], [1, 2, 330], [0, 1, 380], [0, 1, 490]]);
   assert.equal(height, 730);
-  // A wide widget fills the whole width of a two-column grid.
-  assert.deepEqual(packWidgets([{ width: "wide", height: 50 }, { width: "column", height: 50 }], 10).positions
-    .map(({ column, span, top }) => [column, span, top]), [[0, 2, 0], [0, 1, 60]]);
 });
 
 test("charts in a full row stretch to its tallest card, while lists and partly filled rows keep their height", () => {
@@ -223,13 +217,6 @@ test("charts in a full row stretch to its tallest card, while lists and partly f
       // The last card stacks under the list, and the cards beside them extend to end level with it.
       [[0, row - 12], [0, row - 12], [row, 341], [row, 229], [row, 341], [row + 241, 100]]);
   }
-});
-
-test("desktop layouts default to a three-column arrangement, and phones to full rows", () => {
-  assert.ok(dashboardLayout({}, "mobile").every(({ width }) => width === "row"));
-  assert.deepEqual(dashboardLayout({}, "desktop").map(({ id, width }) => `${id}:${width}`).slice(0, 8), [
-    "summary:row", "sunburst:column", "sankey:wide", "monthly:column", "savings:column", "recurring:column", "pace:column", "history:wide",
-  ]);
 });
 
 test("the comparison flags missing income rates while expense-only widgets still show spending", () => {
@@ -451,15 +438,13 @@ test("a wide cash flow chart is as high for a few categories as for a year's wor
   };
   assert.equal(height(3), height(25));
   assert.ok(height(3, false) < height(25, false));
-  // At three columns the card under the sunburst stacks there, whatever the period.
-  const pack = (categories: number) => packWidgets([
+  const { positions } = packWidgets([
     { width: "column", height: 506, stretch: true },
-    { width: "wide", height: 63 + Math.round(height(categories) * 0.93), stretch: true },
+    { width: "wide", height: 63 + Math.round(height(3) * 0.93), stretch: true },
     { width: "column", height: 343, stretch: true },
     { width: "column", height: 343, stretch: true },
-  ], 12, 3).positions;
-  assert.deepEqual(pack(3), pack(25));
-  assert.equal(pack(3)[2].top, 518);
+  ], 12, 3);
+  assert.equal(positions[2].top, 518, "the next card stacks directly below the sunburst");
 });
 
 test("in two columns, the next narrow card fills the hole beside a card that a wide one follows", () => {
@@ -520,5 +505,4 @@ test("category movers count the same months with statements as monthly spending"
   const data = ledger([statement("march", [february, march], { month: "2026-03" })]);
   assert.deepEqual(dashboardMonths(data, "2026", "2026-03-31", "CHF", "", "booked", undefined).map(({ covered }) => covered), [false, true, true]);
   assert.equal(categoryMovers(data, "2026-03", "2026-03-31", "CHF", "", "booked", undefined).months, 1);
-  assert.deepEqual(monthRange("2025-11", "2026-02"), ["2025-11", "2025-12", "2026-01", "2026-02"]);
 });

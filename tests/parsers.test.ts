@@ -7,8 +7,8 @@ import { entries, merge, reconcile, type Blob } from "../src/core/sources";
 import { isoDate, kindOf, minor, type Input } from "../src/sources/common";
 import { revolutCsv, revolutPdf } from "../src/sources/revolut";
 import { intesaPdf, intesaXlsx } from "../src/sources/intesa";
-import { ubsCardCsv, ubsCsv } from "../src/sources/ubs";
-import { parseAll } from "../src/sources";
+import { ubsCardCsv } from "../src/sources/ubs";
+import { parse, parseAll } from "../src/sources";
 import { wiseCsv } from "../src/sources/wise";
 import { paypalCsv } from "../src/sources/paypal";
 import { allTransactions } from "../src/core/ledger";
@@ -50,8 +50,8 @@ const revolutPdfRows = (extra: string[] = []) => pdf([
 test("Revolut's CSV and PDF report the same movements, and every PDF line is read", () => {
   const blob = merge(revolutCsv(input("account-statement_2026-01-01_2026-01-31_en-us_x.csv", revolutCsvText)),
     revolutPdf(input("revolut.pdf", ""), revolutPdfRows()));
-  const [transfer, shop] = entries(blob);
-  assert.equal(entries(blob).length, 2, "pending movements are skipped");
+  const [transfer, shop, ...other] = entries(blob);
+  assert.deepEqual(other, [], "pending movements are skipped");
   assert.deepEqual(shop.formats.sort(), ["revolut-csv", "revolut-pdf"]);
   assert.equal(shop.dates.started, "2026-01-05T12:30:00");
   assert.deepEqual(shop.merchant, { name: "Example Shop", town: "Zurich" });
@@ -103,14 +103,13 @@ test("An Intesa quarterly adds its fields to the live export's movements without
   }
 });
 
-test("Wise keeps fee rows as movements and fails on a column it does not know", () => {
+test("Wise keeps fee rows as movements and fails on a column it does not know", async () => {
   const header = `"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"`;
   const rows = `TRANSFER-1,05-01-2026,"05-01-2026 10:00:00.000",-100.00,CHF,"Sent money to Example (fee: 1.34 CHF)",,98.66,,,,,Example,CH9300762011623852957,,,,,,1.34,,DEBIT,TRANSFER
 FEE-TRANSFER-1,05-01-2026,"05-01-2026 10:00:00.000",-1.34,CHF,"Wise Charges for: TRANSFER-1",,97.32,,,,,,,,,,,,,,DEBIT,FEE`;
-  const blob = wiseCsv(input("wise_chf_06_01_2026.csv", `${header}\n${rows}`));
-  const fee = entries(blob).find((e) => e.amount === -134)!;
-  assert.deepEqual(fee.related, ["TRANSFER-1"]);
-  assert.equal(entries(blob).find((e) => e.amount === -10000)!.fee, undefined, "Total fees is not read");
+  const payments = entries(await parse(input("wise_chf_06_01_2026.csv", `${header}\n${rows}`)));
+  assert.deepEqual(payments.find(e => e.amount === -134)!.related, ["TRANSFER-1"]);
+  assert.equal(payments.find(e => e.amount === -10000)!.fee, undefined, "Total fees is not read");
   assert.throws(() => wiseCsv(input("wise.csv", `${header},Mood\n${rows}`)), /Unknown columns: Mood/);
   assert.throws(() => wiseCsv(input("wise.csv", `${header}\n${rows}\n${rows.split("\n")[1].replace(",CHF,", ",EUR,")}`)), /one currency/);
   // An exchange into this balance prints the amount it received as the exchange's target amount.
@@ -182,35 +181,23 @@ const paypalText = (rows: string[][]) => [paypalHeader, ...rows].map((cells) => 
 test("a PayPal purchase in another currency counts once, with its conversion paired as an exchange", () => {
   const csv = paypalText([paypalRow("Pagamento Express Checkout", "USD", "-20,00", "PAY1", "Example Software"),
     paypalRow("Conversione di valuta generica", "EUR", "-19,00", "CONV1", "", "PAY1"),
-    paypalRow("Conversione di valuta generica", "USD", "20,00", "CONV2", "", "PAY1")]);
+    paypalRow("Conversione di valuta generica", "USD", "20,00", "CONV2", "", "PAY1"),
+    paypalRow("Saldo di chiusura", "EUR", "0,00", "ZERO1")]);
   const sources = paypalCsv(input("paypal.csv", csv));
   const ledger = validateLedger({ ...emptyLedger(), sources });
   const [pair] = ledgerTransfers(ledger);
   assert.equal(pair?.confidence, "high");
   const paired = new Set([pair.debitId, pair.creditId]);
   const [purchase, ...others] = allTransactions(ledger).filter((t) => !paired.has(t.id));
-  assert.deepEqual([purchase.amount, others.length], [{ minor: -2000, currency: "USD" }, 0]);
+  assert.deepEqual(purchase.amount, { minor: -2000, currency: "USD" });
+  assert.deepEqual(others, [], "neither the conversion nor the zero balance adds a purchase");
   assert.equal(transactionValueIn(purchase, "EUR", []), -1900, "valued at what left the euro balance");
-});
-
-test("a movement of nothing is left out of the transactions", () => {
-  const sources = paypalCsv(input("paypal.csv", paypalText([paypalRow("Pagamento Express Checkout", "EUR", "-5,00", "PAY1", "Example Shop"),
-    paypalRow("Saldo di chiusura", "EUR", "0,00", "ZERO1")])));
-  assert.deepEqual(allTransactions(validateLedger({ ...emptyLedger(), sources })).map((t) => t.amount.minor), [-500]);
 });
 
 test("a PayPal conversion pairs only with a leg of the same purchase", () => {
   const [a, b] = entries(paypalCsv(input("paypal.csv", paypalText([paypalRow("Conversione di valuta generica", "EUR", "-19,00", "CONV1"),
     paypalRow("Conversione di valuta generica", "USD", "20,00", "CONV2")]))));
   assert.deepEqual([a.original, b.original], [undefined, undefined]);
-});
-
-test("a batch of Revolut CSVs for one account all land in it", async () => {
-  const month = (m: string) => ({ ...input(`account-statement_2026-${m}-01_2026-${m}-28_en-us_x.csv`,
-    `\uFEFF${revolutCsvText.replaceAll("2026-01-", `2026-${m}-`)}`), id: m });
-  const results = await parseAll(["01", "02", "03"].map(month));
-  assert.deepEqual(results.map(({ result }) => result instanceof Error ? result.message : Object.keys(result.accounts)),
-    [["revolut:current:CHF"], ["revolut:current:CHF"], ["revolut:current:CHF"]]);
 });
 
 /** A one-page PDF printing each line at its x and descending y. */
@@ -230,14 +217,13 @@ function pdfFile(lines: [string, number][]) {
 const chfStatement = (iban: string) => pdfFile([["CHF Statement", 43], ["Generated on Feb 1, 2026", 43], [`IBAN ${iban}`, 43],
   ["Account transactions from January 1, 2026 to January 31, 2026", 43]]);
 
-test("a statement is told apart by its content, even without a .pdf name", async () => {
-  const [{ result }] = await parseAll([input("statement", chfStatement("CH00NEW"))]);
-  assert.deepEqual(result instanceof Error ? result.message : Object.values(result.documents).map(({ format }) => format), ["revolut-pdf"]);
-});
-
-test("a Revolut account keeps its place in the ledger when its IBAN changes", async () => {
-  const results = await parseAll([input("old", chfStatement("IT00OLD")), input("new", chfStatement("CH00NEW"))]);
-  const { accounts } = merge(...results.map(({ result }) => { if (result instanceof Error) throw result; return result; }));
+test("Revolut CSVs and extensionless PDFs share one account across an IBAN change", async () => {
+  const results = await parseAll([
+    input("old", chfStatement("IT00OLD")), input("new", chfStatement("CH00NEW")),
+    input("account-statement_2026-01-01_2026-01-31_en-us_x.csv", `\uFEFF${revolutCsvText}`),
+  ]);
+  const { accounts, documents } = merge(...results.map(({ result }) => { if (result instanceof Error) throw result; return result; }));
+  assert.deepEqual(Object.values(documents).map(d => d.format).sort(), ["revolut-csv", "revolut-pdf", "revolut-pdf"]);
   assert.deepEqual(Object.values(accounts).map(({ id, identifiers }) => [id, identifiers]), [["revolut:current:CHF", ["CH00NEW", "IT00OLD"]]]);
 });
 
@@ -250,7 +236,7 @@ test("an Intesa conversion fee is read in cents however the export punctuates it
   assert.deepEqual(entries(blob).map((e) => e.fee), Array(3).fill({ minor: 41, currency: "EUR" }));
 });
 
-test("a UBS account CSV reads ISO dates, kinds, the payee's account and the balances", () => {
+test("a UBS account CSV reads ISO dates, kinds, the payee's account and the balances", async () => {
   const csv = `Account number:;0000 00000000.00
 IBAN:;CH93 0076 2011 6238 5295 7
 From:;01.01.2026
@@ -264,12 +250,12 @@ Trade date;Trade time;Booking date;Value date;Currency;Debit;Credit;Individual a
 05.01.2026;10:15:00;05.01.2026;05.01.2026;CHF;-12.50;;;487.50;TX1;"Example Shop;Payment UBS TWINT";;;
 25.01.2026;;26.01.2026;25.01.2026;CHF;;3000.00;;3487.50;TX2;"Example Employer AG;Example Street 1;8000 Zurich;CH";salary payment;"Reason for payment: January; Account no. IBAN: CH00 0000 0000 0000 0000 0";
 `;
-  const blob = ubsCsv(input("ubs.csv", csv));
+  const blob = await parse(input("ubs.csv", csv));
   const [salary, shop] = entries(blob);
   assert.deepEqual(shop.dates, { started: "2026-01-05T10:15:00", booked: "2026-01-05", value: "2026-01-05" });
   assert.deepEqual([shop.kind, shop.merchant?.name], ["transfer", "Example Shop"]);
   assert.deepEqual([salary.dates.started, salary.kind, salary.reference, salary.counterparty?.account], ["2026-01-25", "transfer", "January", "CH0000000000000000000"]);
   assert.deepEqual(Object.keys(blob.balances), ["ubs:current:CHF|2025-12-31", "ubs:current:CHF|2026-01-31"]);
   assert.deepEqual(reconcile(blob).problems, []);
-  assert.deepEqual(validateLedger({ ...emptyLedger(), sources: blob }).sources, blob);
+  validateLedger({ ...emptyLedger(), sources: blob });
 });

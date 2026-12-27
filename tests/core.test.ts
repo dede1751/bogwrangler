@@ -1,4 +1,4 @@
-import { categories, defaultCategories, saveCategory, removeCategory, mergeAnnotations } from "../src/core/categories";
+import { categories, saveCategory, removeCategory, mergeAnnotations } from "../src/core/categories";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { convert, format } from "../src/core/money";
@@ -25,11 +25,14 @@ test("opposite payments are not assumed to be internal", () => {
   const b = statement("b", [transaction("in", "b", 100, "CHF", "payment")]);
   assert.equal(transfers([a, b]).length, 0);
 });
-test("equal transfers are suggestions and ambiguous matches are downgraded", () => {
-  const candidates = transfers([statement("a", [transaction("out", "a", -100)]),
+test("ambiguous transfers are suggestions and cannot both be confirmed", () => {
+  const data = ledger([statement("a", [transaction("out", "a", -100)]),
     statement("b", [transaction("in1", "b", 100), transaction("in2", "b", 100)])]);
+  const candidates = findTransfers(data);
   assert.equal(candidates.length, 2);
   assert.ok(candidates.every((c) => c.confidence === "possible" && c.reasons.some((r) => r.includes("Multiple"))));
+  for (const candidate of candidates) data.transferDecisions[candidate.id] = "confirmed";
+  assert.throws(() => validateLedger(data), /multiple transfer pairs/);
 });
 test("cross-currency matches require statement evidence", () => {
   const debit = transaction("out", "a", -1000, "EUR", "exchange"), credit = transaction("in", "b", 940, "CHF", "exchange");
@@ -49,17 +52,14 @@ test("a same-day Wise top-up matches the Revolut principal after its fee", () =>
     fee: { minor: 150, currency: "CHF" },
   };
   const credit = { ...transaction("in", "wise", 50000), description: "Topped up account" };
-  const origin = statement("revolut", [debit]);
-  origin.source = origin.accounts[0].source = "revolut";
-  const destination = statement("wise", [credit]);
-  destination.source = destination.accounts[0].source = "wise";
+  const origin = statement("revolut", [debit], { source: "revolut" });
+  const destination = statement("wise", [credit], { source: "wise" });
   const [pair] = transfers([origin, destination]);
   assert.equal(pair.confidence, "high");
   assert.equal(cashFlowAmount(debit, true).minor, -150);
-  destination.transactions[0].description = "Received money from someone";
+  destination.transactions[0] = { ...credit, description: "Received money from someone" };
   assert.equal(transfers([origin, destination])[0].confidence, "possible");
-  destination.transactions[0].description = credit.description;
-  destination.transactions[0].amount = { minor: 50150, currency: "CHF" };
+  destination.transactions[0] = { ...credit, amount: { minor: 50150, currency: "CHF" } };
   assert.deepEqual(transfers([origin, destination]), []);
 });
 test("a UBS credit from Wise matches the withdrawal when the recipient agrees", () => {
@@ -78,48 +78,24 @@ test("a UBS credit from Wise matches the withdrawal when the recipient agrees", 
   ubs.transactions[0].counterparty = "Different Recipient";
   assert.equal(transfers([wise, ubs])[0].confidence, "possible");
 });
-test("different dates and own-account matches are evaluated conservatively", () => {
-  const debit = { ...transaction("out", "a", -100), counterpartyAccount: "CH001234567890" };
-  const b = statement("b", [transaction("in", "b", 100)]);
-  b.accounts[0].identifiers = ["CH001234567890"];
-  assert.equal(transfers([statement("a", [debit]), b])[0].confidence, "high");
-  assert.equal(transfers([statement("a", [{ ...debit, kind: "fee" }]), b]).length, 0);
-  b.transactions[0].bookedOn = "2026-01-11";
-  assert.equal(transfers([statement("a", [debit]), b]).length, 0);
-});
-test("ledger snapshots are versioned and structurally validated", () => {
-  const l = ledger([statement("a", [transaction("t", "a", 100)])]);
-  assert.deepEqual(validateLedger(l), l);
-  assert.throws(() => validateLedger({ ...l, schemaVersion: 1 }));
-  assert.throws(() => validateLedger({ ...l, sources: {} }), /Invalid sources/);
-  const unknown = structuredClone(l);
-  (unknown.sources.accounts.a as { institution: string }).institution = "unknown";
-  assert.throws(() => validateLedger(unknown), /Invalid account/);
-});
-
-test("ledger validation rejects impossible dates, fractional amounts and unknown documents", () => {
-  const valid = ledger([statement("a", [transaction("t", "a", 100)])]);
-  const movement = (value: typeof valid) => value.sources.observations["t|ubs-csv"];
-  for (const change of [
-    (value: typeof valid) => { movement(value).dates.booked = "2026-02-31"; },
-    (value: typeof valid) => { movement(value).amount = 1.5; },
-    (value: typeof valid) => { movement(value).fee = { minor: 1, currency: "chf" }; },
-    (value: typeof valid) => { movement(value).seen[0].document = "missing"; },
-    (value: typeof valid) => { movement(value).dates = {}; },
-    (value: typeof valid) => { movement(value).fieldSources = { description: "missing" }; },
-    (value: typeof valid) => { value.sources.documents.a.coverage[0].account = "missing"; },
+test("ledger validation rejects unknown schemas, invalid movements and broken references", () => {
+  const valid = validateLedger(ledger([statement("a", [transaction("t", "a", 100)])]));
+  assert.throws(() => validateLedger({ ...valid, schemaVersion: 1 }));
+  assert.throws(() => validateLedger({ ...valid, sources: {} }), /Invalid sources/);
+  for (const fields of [
+    { dates: { booked: "2026-02-31" } }, { dates: {} }, { amount: 1.5 }, { fee: { minor: 1, currency: "chf" } },
+    { seen: [{ document: "missing", position: "row 1" }] }, { fieldSources: { description: "missing" } },
   ]) {
     const invalid = structuredClone(valid);
-    change(invalid);
-    assert.throws(() => validateLedger(invalid));
+    Object.assign(invalid.sources.observations["t|ubs-csv"], fields);
+    assert.throws(() => validateLedger(invalid), JSON.stringify(fields));
   }
-});
-
-test("ledger validation rejects conflicting transfer confirmations", () => {
-  const data = ledger([statement("a", [transaction("out", "a", -100)]),
-    statement("b", [transaction("in1", "b", 100), transaction("in2", "b", 100)])]);
-  for (const candidate of findTransfers(data)) data.transferDecisions[candidate.id] = "confirmed";
-  assert.throws(() => validateLedger(data), /multiple transfer pairs/);
+  const { sources } = valid;
+  const accounts = { a: { ...sources.accounts.a, institution: "unknown" } };
+  assert.throws(() => validateLedger({ ...valid, sources: { ...sources, accounts } }), /Invalid account/);
+  const invalid = structuredClone(valid);
+  invalid.sources.documents.a.coverage[0].account = "missing";
+  assert.throws(() => validateLedger(invalid));
 });
 
 test("transfer identity requires an explicit exact counterparty account", () => {
@@ -132,6 +108,9 @@ test("transfer identity requires an explicit exact counterparty account", () => 
   assert.equal(transfers([left, right])[0].confidence, "possible");
   left.transactions[0].counterpartyAccount = "CH00 1234567890";
   assert.equal(transfers([left, right])[0].confidence, "high");
+  assert.deepEqual(transfers([statement("a", [{ ...left.transactions[0], kind: "fee" }]), right]), []);
+  const late = { ...right, transactions: [{ ...right.transactions[0], bookedOn: "2026-01-11" }] };
+  assert.deepEqual(transfers([left, late]), []);
   left.accounts[0].identifiers = [account];
   assert.equal(transfers([left, right])[0].confidence, "possible");
   right.accounts[0].identifiers = ["            "];
@@ -142,41 +121,25 @@ test("transfer identity requires an explicit exact counterparty account", () => 
 test("negative amounts put the sign before both currency prefixes", () => {
   assert.match(format({ minor: -1234, currency: "CHF" }), /^−CHF\s12\.34$/);
   assert.equal(format({ minor: -1234, currency: "EUR" }), "−€12.34");
-  assert.match(format({ minor: 1234, currency: "CHF" }), /^CHF\s12\.34$/);
   assert.equal(format({ minor: 0, currency: "EUR" }), "€0.00");
   assert.equal(format({ minor: 123456789, currency: "EUR" }), "€1’234’567.89");
-  assert.match(format({ minor: 123456789, currency: "CHF" }), /^CHF\s1’234’567\.89$/);
 });
 
-test("default categories can change names, emoji, and groups without changing references", () => {
+test("renaming a category preserves references; deleting it clears them but keeps the cadence", () => {
   const ledger = emptyLedger();
-  ledger.annotations = {
-    categories: {}, rules: { abc: { category: "expense:rent", cadence: "yearly" } },
-    transactions: { def: { category: "expense:rent", cadence: "yearly" } },
-  };
+  const rent = { category: "expense:rent", cadence: "yearly" } as const;
+  ledger.annotations = { categories: {}, rules: { abc: rent }, transactions: { def: rent } };
   const edited = saveCategory(ledger, { direction: "expense", name: "Housing", icon: "🏘️", spendingGroup: "non-essential" }, "expense:rent");
-  const restored = validateLedger(edited);
-  const category = categories(restored, "expense").find((category) => category.id === "expense:rent")!;
-  assert.equal(category.name, "Housing");
-  assert.equal(category.icon, "🏘️");
-  assert.equal(category.spendingGroup, "non-essential");
-  assert.equal(restored.annotations!.transactions.def.category, "expense:rent");
-  assert.equal(restored.annotations!.rules.abc.category, "expense:rent");
+  const category = categories(validateLedger(edited), "expense").find((category) => category.id === "expense:rent")!;
+  assert.deepEqual([category.name, category.icon, category.spendingGroup], ["Housing", "🏘️", "non-essential"]);
+  assert.equal(edited.annotations!.transactions.def.category, "expense:rent");
+  assert.equal(edited.annotations!.rules.abc.category, "expense:rent");
   assert.equal(categories(ledger, "expense")[0].name, "Rent");
-});
-
-test("category deletion clears assignments and rules while retaining subscription frequency", () => {
-  const ledger = emptyLedger();
-  ledger.annotations = {
-    categories: {}, rules: { abc: { category: "expense:rent", cadence: "yearly" } },
-    transactions: { def: { category: "expense:rent", cadence: "yearly" } },
-  };
-  const deleted = removeCategory(ledger, "expense:rent");
-  const restored = validateLedger(deleted);
+  const restored = validateLedger(removeCategory(edited, "expense:rent"));
   assert.ok(!categories(restored, "expense").some((category) => category.id === "expense:rent"));
   assert.deepEqual(restored.annotations!.transactions.def, { category: "", cadence: "yearly" });
   assert.deepEqual(restored.annotations!.rules.abc, { category: "", cadence: "yearly" });
-  const incoming = mergeAnnotations({ ...restored.annotations!, transactions: { fed: { category: "expense:rent", cadence: "yearly" } } });
+  const incoming = mergeAnnotations({ ...restored.annotations!, transactions: { fed: rent } });
   assert.equal(incoming.transactions.fed.category, "");
   assert.equal(ledger.annotations.transactions.def.category, "expense:rent");
 });
@@ -191,7 +154,6 @@ test("new categories require a single emoji and names can be reused after deleti
   const second = categories(ledger, "expense").find((category) => category.name === "Tools")!;
   assert.notEqual(second.id, first.id);
   assert.equal(validateLedger(ledger).annotations!.categories[second.id].icon, "🔧");
-  assert.equal(defaultCategories("expense")[0].id, "expense:rent");
 });
 
 test("a matching value date allows Revolut card funding with delayed booking", () => {

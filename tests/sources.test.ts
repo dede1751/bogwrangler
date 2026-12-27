@@ -73,19 +73,10 @@ test("A file goes once a newer one of its format covers its days and lists all i
   assert.deepEqual(kept(january, doc("february", "ubs-card-csv", "2026-02-28", ["2026-01-01", "2026-02-28"], [a, b])), ["february", "january"], "another format");
 });
 
-test("Collisions and coverage gaps are reported, and an alias joins two IDs for one movement", () => {
+test("a repeated entry ID in disjoint statements is a collision", () => {
   const january = doc("january", "intesa-xlsx", "2026-01-31", ["2026-01-01", "2026-01-31"], [{ entry: "a" }]);
   const march = doc("march", "intesa-xlsx", "2026-03-31", ["2026-03-01", "2026-03-31"], [{ entry: "a" }]);
   assert.deepEqual(collisions(merge(january, march)).map((o) => o.entry), ["a"]);
-
-  const live = doc("live", "intesa-xlsx", "2026-02-01", ["2026-01-01", "2026-01-31"], [{ entry: "a" }, { entry: "b", amount: -100 }]);
-  const quarterly = doc("quarterly", "intesa-pdf", "2026-04-01", ["2026-01-01", "2026-03-31"], [{ entry: "a" }, { entry: "c", amount: -100 }]);
-  const blob = merge(live, quarterly);
-  assert.deepEqual(collisions(blob), []);
-  assert.deepEqual(coverageGaps(blob, 0).map((e) => e.entry).sort(), ["b", "c"]);
-  blob.aliases.c = "b";
-  assert.deepEqual(coverageGaps(blob, 0), []);
-  assert.deepEqual(entries(blob).map((e) => [e.entry, e.formats]), [["a", ["intesa-pdf", "intesa-xlsx"]], ["b", ["intesa-pdf", "intesa-xlsx"]]]);
 });
 
 test("the Sources page pairs a movement two formats name differently, joins them on the edited ID, and clears orphaned edits", () => {
@@ -94,11 +85,13 @@ test("the Sources page pairs a movement two formats name differently, joins them
   const ledger: Ledger = { ...emptyLedger(), sources: merge(live, quarterly), annotations: labels({
     c: { category: "expense:groceries", cadence: "once" }, gone: { category: "expense:groceries", cadence: "once" } }) };
   const { gaps, orphans } = sourceIssues(ledger);
+  assert.deepEqual(coverageGaps(ledger.sources).map(e => e.entry).sort(), ["b", "c"]);
   assert.deepEqual(gaps.map(({ entry, match, keep }) => [entry.entry, match?.entry, keep]), [["b", "c", "c"]]);
   assert.deepEqual(orphans, ["gone"]);
   const joined = removeOrphanedEdits(joinMovements(ledger, "c", "b"), orphans);
   assert.deepEqual(sourceIssues(joined), { collisions: [], gaps: [], balances: [], orphans: [] });
-  assert.deepEqual(allTransactions(joined).map(({ id }) => id).sort(), ["a", "c"]);
+  const formats = ["intesa-pdf", "intesa-xlsx"];
+  assert.deepEqual(Object.fromEntries(entries(joined.sources).map(e => [e.entry, e.formats])), { a: formats, c: formats });
   assert.deepEqual(Object.keys(joined.annotations!.transactions), ["c"]);
 });
 

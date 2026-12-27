@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { statementPlan } from "../src/core/statements";
-import type { Format, RawDocument } from "../src/core/sources";
+import { merge, type Blob, type Format } from "../src/core/sources";
 import { sourcesPage } from "../src/ui/sources";
 import { ledger, movement, statement } from "./fixtures";
 
@@ -13,11 +13,7 @@ function file(format: Format, account: string, from: string, to: string, days: s
   for (const document of Object.values(sources.documents)) document.format = format;
   return sources;
 }
-function withFiles(...files: ReturnType<typeof file>[]) {
-  const empty = ledger([]);
-  return { ...empty, sources: { ...empty.sources, accounts: Object.assign({}, ...files.map((f) => f.accounts)), documents: Object.assign({}, ...files.map((f) => f.documents)),
-    observations: Object.assign({}, ...files.map((f) => f.observations)), balances: {} } };
-}
+const withFiles = (...files: Blob[]) => ({ ...ledger([]), sources: merge(...files) });
 const chf = "revolut:current:CHF", usd = "revolut:current:USD", wallet = "paypal:wallet:EUR";
 
 test("Revolut needs both files for each currency used in the quarter that ended", () => {
@@ -25,13 +21,15 @@ test("Revolut needs both files for each currency used in the quarter that ended"
   const old = file("revolut-csv", usd, "2023-01-01", "2025-12-31", ["2024-02-01"]);
   const connection = file("revolut-api", chf, "2026-12-21", "2027-01-04", ["2026-12-28"]);
   const pdf = (to: string) => file("revolut-pdf", chf, "2026-07-01", to, []);
-  assert.deepEqual(statementPlan(withFiles(csv, old, connection, pdf("2026-12-20")), "revolut", "2026-12-23"),
+  const partial = withFiles(csv, old, connection, pdf("2026-12-20"));
+  assert.deepEqual(statementPlan(partial, "revolut", "2026-12-23"),
     { every: "quarter", from: "2026-10-01", to: "2026-12-31", due: false, files: ["CSV and PDF for CHF"] });
-  assert.equal(statementPlan(withFiles(csv, old, connection, pdf("2026-12-20")), "revolut", "2027-01-05")!.due, true);
+  assert.equal(statementPlan(partial, "revolut", "2027-01-05")!.due, true);
   // One of the two files is still behind.
   const complete = file("revolut-csv", chf, "2026-07-01", "2026-12-31", ["2026-12-28"]);
   assert.deepEqual(statementPlan(withFiles(complete, pdf("2026-09-30")), "revolut", "2027-01-05")!.from, "2026-10-01");
-  assert.deepEqual([statementPlan(withFiles(complete, pdf("2026-12-31")), "revolut", "2027-01-05")!].map(({ due, from }) => [due, from]), [[false, "2027-01-01"]]);
+  const { due, from } = statementPlan(withFiles(complete, pdf("2026-12-31")), "revolut", "2027-01-05")!;
+  assert.deepEqual([due, from], [false, "2027-01-01"]);
 });
 
 test("a PayPal export ends at its last payment, so it is complete unless the bank connection has a later one", () => {
@@ -53,7 +51,7 @@ test("a Revolut PDF shares its CSV's row though it leaves out the days without m
   const page = (from: string, to: string) => {
     const data = withFiles(file("revolut-csv", sek, "2024-01-01", "2026-11-30", ["2026-05-10"]), file("revolut-pdf", sek, from, to, []),
       file("revolut-csv", chf, "2026-01-01", "2026-12-20", []), file("revolut-pdf", chf, "2026-01-01", "2026-12-20", []));
-    for (const document of Object.values<RawDocument>(data.sources.documents)) {
+    for (const document of Object.values(data.sources.documents)) {
       const [{ account, from, to }] = document.coverage;
       document.filename = `Revolut ${account.slice(-3)} ${from} to ${to}.${document.format.slice(8)}`;
     }

@@ -39,9 +39,7 @@ test("FX batches pair requests, falls back to a prior business day and reuses ca
   });
   const l = ledger();
   l.quotes = await paymentQuotes(l, "CHF");
-  assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(l.quotes.length, 1);
-  assert.ok(l.quotes.every((q) => q.rateDate === "2024-01-05"));
+  assert.deepEqual(l.quotes.map(q => q.rateDate), ["2024-01-05"]);
   assert.deepEqual(await paymentQuotes(l, "CHF"), []);
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -51,6 +49,7 @@ test("FX never uses future, stale or malformed quotes and surfaces service failu
     [{ date: "2024-01-08", base: "EUR", quote: "CHF", rate: 0.94 }],
     [{ date: "2023-12-01", base: "EUR", quote: "CHF", rate: 0.94 }],
     [{ date: "2024-01-05", base: "EUR", quote: "CHF", rate: -1 }],
+    [{ date: "2024-01-05", base: "EUR", quote: "CHF", rate: 1e30 }],
   ]) {
     fetch.mock.mockImplementation(async () => Response.json(rows));
     assert.deepEqual(await paymentQuotes(ledger(), "CHF"), []);
@@ -63,11 +62,9 @@ test("unusable cached FX quotes cannot crash reporting and can be refreshed", as
   data.quotes = [fxQuote("EUR", "CHF", "1000000000000000000000000", "2024-01-06", "2024-01-05")];
   const amount = allTransactions(data)[0].amount;
   assert.equal(valueIn(amount, "2024-01-06", "CHF", data.quotes), undefined);
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json([{ date: "2024-01-05", base: "EUR", quote: "CHF", rate: 0.932 }]));
+  t.mock.method(globalThis, "fetch", async () => Response.json([{ date: "2024-01-05", base: "EUR", quote: "CHF", rate: 0.932 }]));
   const refreshed = await withRates(data);
   assert.equal(valueIn(amount, "2024-01-06", "CHF", refreshed.quotes), 93);
-  fetch.mock.mockImplementation(async () => Response.json([{ date: "2024-01-05", base: "EUR", quote: "CHF", rate: 1e30 }]));
-  assert.deepEqual(await paymentQuotes(ledger(), "CHF"), []);
 });
 
 test("loading rates covers the latest closing balance on an account with no payments", async (t) => {

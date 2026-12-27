@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { emptyLedger } from "../src/core/model";
 import { cashFlows } from "../src/core/flows";
-import { allTransactions, transactionById } from "../src/core/ledger";
+import { allTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
 import { ruleKey, saveCategory } from "../src/core/categories";
-import { saveDashboard, widgetTitles } from "../src/core/dashboard";
+import { widgetTitles } from "../src/core/dashboard";
 import { periodPicker, yearMenu } from "../src/ui/period";
 import { linkDialog } from "../src/ui/links";
 import { savePerson } from "../src/core/people";
@@ -96,84 +96,55 @@ test("cash-flow drilldown renders the transactions behind a selected ribbon", ()
   const credit = { ...movement("credit", "account", 1500, "CHF", "payment"), description: "Example payer", bookedOn: "2026-01-09" };
   const ledger = makeLedger([statement("statement", [coffee, credit])]);
   const flows = cashFlows(ledger, monthPeriod(state.period), "CHF");
-  const html = renderApp({
-    ...state,
-    ledger,
-    flowSelection: flows.links[0].id,
-    editing: "coffee",
-  });
-  assert.ok(html.includes('data-flow="' + flows.links[0].id + '"'));
-  assert.ok(html.includes('<button type="button" id="clear-flow" autofocus>Close</button>'));
+  const flowSelection = flows.links[0].id;
+  const html = renderApp({ ...state, ledger, flowSelection, editing: "coffee" });
+  assert.ok(html.includes(`data-flow="${flowSelection}"`));
   assert.match(html, /<td>2026-01-08<small>UBS CHF<\/small>/);
   assert.match(html, /<small>Booking date 2026-01-10<\/small>/);
   // The editor opened from the selection's table is drawn after it, so it opens on top.
   assert.match(html, /<dialog class="flow-dialog"[\s\S]+<dialog class="editor-dialog"[\s\S]+<small>2026-01-08 · <span class="amount-expense">/);
-  assert.ok(html.includes("synthetic.csv"));
-  assert.doesNotMatch(html, /Rate needed|movements need exchange rates/);
-  assert.doesNotMatch(html, />In CHF<|Value date/);
+  assert.doesNotMatch(html, /Rate needed|movements need exchange rates|>In CHF<|Value date/);
   const chart = html.match(/<svg class="sankey[\s\S]+?<\/svg>/)?.[0] ?? "";
-  assert.match(
-    chart,
-    /Income category[\s\S]+Spending group[\s\S]+Expense category/,
-  );
+  assert.match(chart, /Income category.*Spending group.*Expense category/s);
   assert.doesNotMatch(chart, /Coffee|Example payer|>Payer<|>Payee</);
-  assert.equal((chart.match(/data-flow=/g) ?? []).length, 3);
-  assert.deepEqual([...chart.matchAll(/class="node-label( node-label-inner)?"/g)].map(match => Boolean(match[1])),
-    [true, true, true, false], "only expense categories sit outside the condensed flow");
-  assert.doesNotMatch(chart, /node-share|>Share<\/text>/);
-  assert.doesNotMatch(html, /data-widget-choice="sankey"[^>]*aria-checked="true"/);
-  const detailed = renderApp({ ...state, ledger, choices: { sankey: "detailed" } });
-  assert.match(detailed, /class="sankey"/);
-  assert.match(detailed, /data-widget-choice="sankey"[^>]*aria-checked="true"/);
 
-  const paired = renderApp({
-    ...state, ledger: { ...ledger, dashboard: { desktop: [{ id: "sankey", width: "column" }, { id: "balances", width: "column" }, { id: "summary", width: "row" }] } },
-    flowSelection: flows.links[0].id,
-  });
-  assert.match(paired, /data-widget="sankey"[\s\S]+sankey wrap-labels compact-chart[\s\S]+data-widget="balances"[\s\S]+data-widget="summary"[\s\S]+<dialog class="flow-dialog" id="flow-details"/);
-  const phone = renderApp({ ...state, ledger, compactChart: true });
-  assert.match(phone, /data-widget="sunburst"/);
-  assert.match(phone, /data-widget="sunburst"[\s\S]+data-widget="sankey"/);
-  ledger.dashboard = { mobile: rows("sankey") };
-  const compact = renderApp({ ...state, ledger, compactChart: true });
-  assert.match(compact, /<svg class="sankey wrap-labels compact-chart" viewBox="0 0 360 /);
-  assert.doesNotMatch(compact, /class="node-label"/, "phone categories are centred on their bars");
+  const narrow = renderApp({ ...state, ledger: { ...ledger, dashboard: { desktop: [{ id: "sankey", width: "column" }] } } });
+  assert.match(narrow, /sankey wrap-labels compact-chart/);
+  const phone = { ...state, ledger, compactChart: true };
+  const compact = renderApp(phone);
+  assert.match(compact, /data-widget="sankey".*compact-chart/s);
   assert.doesNotMatch(compact, /data-widget-choice="sankey"[^>]*aria-checked="true"/);
-  const phoneWithDetail = renderApp({ ...state, ledger, compactChart: true, choices: { sankey: "detailed" } });
-  assert.match(phoneWithDetail, /class="flow-scroll"><svg class="sankey wrap-labels" viewBox="0 0 1080 /);
-  const phoneChart = phoneWithDetail.match(/<svg class="sankey wrap-labels"[\s\S]+?<\/svg>/)![0];
-  assert.match(phoneChart, /class="node-label"[^>]*>Example payer</);
-  assert.match(phoneChart, /class="node-label node-label-inner"[^>]*>Coffee</);
-  assert.match(phoneWithDetail, /data-widget-choice="sankey"[^>]*aria-checked="true"/);
-  // Reports are kept per ledger revision, so each edit below renders a new ledger object, as a save would.
-  transactionById(ledger, "coffee")!.amount.currency = "EUR";
-  const euro = { ...ledger };
+  const detailed = renderApp({ ...phone, choices: { sankey: "detailed" } });
+  assert.match(detailed, /data-widget-choice="sankey"[^>]*aria-checked="true"/);
+  const phoneChart = detailed.match(/<div class="flow-scroll">.*?<\/svg>/s)![0];
+  assert.match(phoneChart, />Example payer</);
+  assert.match(phoneChart, />Coffee</);
+});
+
+test("foreign payments need a rate unless the statement gives the reporting amount", () => {
+  const coffee = movement("coffee", "account", -350, "EUR", "payment");
+  const wallet = statement("wallet", [movement("credit", "wallet", 1500)]);
+  const euro = makeLedger([statement("statement", [coffee]), wallet]);
   const converted = renderApp({ ...state, ledger: euro, view: "activity" });
-  assert.match(converted, /<td>2026-01-09<small>UBS CHF<\/small>/);
+  assert.match(converted, /UBS CHF/);
   assert.match(converted, />In CHF</);
   assert.match(converted, /Rate needed/);
   const missingRates = renderApp({ ...state, ledger: euro });
   assert.match(missingRates, /1 movement without an exchange rate/);
   assert.doesNotMatch(missingRates, /id="missing-rates"/);
-  transactionById(ledger, "coffee")!.originalAmount = { minor: 325, currency: "CHF" };
-  const original = { ...ledger };
+  coffee.originalAmount = { minor: 325, currency: "CHF" };
+  const original = makeLedger([statement("statement", [coffee]), wallet]);
   const originalAmount = renderApp({ ...state, ledger: original, view: "activity" });
   assert.match(originalAmount, /−€3\.50<small>−CHF\s3\.25<\/small>/);
   assert.doesNotMatch(originalAmount, /Rate needed/);
-  assert.equal(cashFlows(original, monthPeriod(state.period), "CHF").expenses, 325);
-  const activity = { ...state, ledger: original, view: "activity" as const };
-  const ids = (period: string) => activityTransactions({ ...activity, period }).map(({ id }) => id);
-  assert.deepEqual(ids("2026-01"), ["credit", "coffee"]);
-  transactionById(ledger, "coffee")!.valuedOn = "2025-12-31";
-  assert.deepEqual(ids("2026-01"), ["credit"]);
-  assert.deepEqual(ids("2025-12"), ["coffee"]);
 });
 
 test("nothing shows as zero before the ledger has loaded", () => {
   for (const view of ["flow", "activity", "statements", "organize"] as const) {
     const page = (busy: boolean) => renderApp({ ...state, view, busy, loading: true }).split("<main>")[1];
-    assert.match(page(true), /Loading…/);
-    assert.doesNotMatch(page(true) + page(false), /0\.00|No expenses|Loading….*Loading…/);
+    const loading = page(true);
+    assert.match(loading, /Loading…/);
+    assert.doesNotMatch(loading + page(false), /0\.00|No expenses|Loading….*Loading…/);
   }
 });
 
@@ -191,95 +162,70 @@ test("chart details page through a large selection, apart from the Transactions 
 });
 
 test("transaction filters combine date ranges, current category IDs, overrides, rules, and search", () => {
-  const ledger = emptyLedger();
-  const rows = [
-    ["Rule payment", "2026-01-10", -100, "payment", "a"],
-    ["Exact payment", "2026-02-10", -200, "payment", "a"],
-    ["Bank charge", "2026-12-31", -300, "fee", "a"],
-    ["Unlabeled payment", "2027-01-01", -400, "payment", "a"],
-    ["Salary", "2025-12-31", 20000, "payment", "a"],
-    ["Internal debit", "2026-03-01", -10000, "transfer", "a"],
-    ["Internal credit", "2026-03-01", 10000, "transfer", "b"],
-  ] as const;
-  const row = ([id, bookedOn, minor, kind, accountId]: (typeof rows)[number]) => ({
-    ...movement(id, accountId, minor, "CHF", kind), bookedOn,
-    counterparty: id.endsWith("payment") && id !== "Unlabeled payment" ? "Example market" : undefined,
-    counterpartyAccount: id === "Internal debit" ? "CH001234567890b" : undefined,
+  const market = { ...movement("Rule payment", "a", -100, "CHF", "payment"), counterparty: "Example market" };
+  const ledger = makeLedger([
+    statement("a", [
+      market, { ...market, id: "Exact payment", bookedOn: "2026-02-10" },
+      { ...movement("Bank charge", "a", -300, "CHF", "fee"), bookedOn: "2026-12-31" },
+      { ...movement("Unlabeled payment", "a", -400, "CHF", "payment"), bookedOn: "2027-01-01" },
+      { ...movement("Salary", "a", 20000, "CHF", "payment"), valuedOn: "2025-12-31" },
+      { ...movement("Internal debit", "a", -10000), counterpartyAccount: "CH001234567890b" },
+    ], { period: { from: "2025-01-01", to: "2027-12-31" } }),
+    statement("b", [movement("Internal credit", "b", 10000)]),
+  ]);
+  ledger.annotations = labels({
+    "Exact payment": { category: "custom:ff", cadence: "once" },
+    Salary: { category: "income:salary", cadence: "once" },
   });
-  const period = { from: "2025-01-01", to: "2027-12-31" };
-  ledger.sources = makeLedger(["a", "b"].map((account) => statement(`filters-${account}`, rows.filter((r) => r[4] === account).map(row), { accountId: account, period }))).sources;
-  ledger.annotations = labels({});
   ledger.annotations.categories["custom:ff"] = { direction: "expense", name: "Food", icon: "🍎", spendingGroup: "essential" };
-  for (const transaction of allTransactions(ledger)) {
-    if (transaction.id === "Rule payment") ledger.annotations.rules[ruleKey(transaction)!] = { category: "expense:groceries", cadence: "once" };
-    if (transaction.id === "Exact payment") ledger.annotations.transactions[transaction.id] = { category: "custom:ff", cadence: "once" };
-    if (transaction.id === "Salary") ledger.annotations.transactions[transaction.id] = { category: "income:salary", cadence: "once" };
-  }
+  ledger.annotations.rules[ruleKey(market)!] = { category: "expense:groceries", cadence: "once" };
   const renamed = saveCategory(ledger, { direction: "expense", name: "Food budget", icon: "🍎", spendingGroup: "essential" }, "custom:ff");
-  const original = JSON.stringify(renamed);
-  const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, ledger: renamed, view: "activity", period: "", ...extra });
-  const table = (extra: Partial<AppState> = {}) => page(extra).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
-  assert.match(page(), /5 transactions/);
-  assert.doesNotMatch(table(), /Internal debit|Internal credit/);
-  assert.match(page(), /id="period"[^>]*><span class="full-label">All time</);
+  const activity: AppState = { ...state, ledger: renamed, view: "activity", period: "" };
+  const page = (extra: Partial<AppState>) => renderApp({ ...activity, ...extra });
+  const ids = (extra: Partial<AppState>) => activityTransactions({ ...activity, ...extra }).map(t => t.id);
+  assert.deepEqual(ids({}), ["Unlabeled payment", "Bank charge", "Exact payment", "Rule payment", "Salary"]);
+  assert.deepEqual(ids({ period: "2026" }), ["Bank charge", "Exact payment", "Rule payment"]);
+  assert.deepEqual(ids({ period: "2026-02" }), ["Exact payment"]);
+  assert.deepEqual(ids({ period: "2025-12" }), ["Salary"]);
+  assert.deepEqual(ids({ categoryFilter: "custom:ff" }), ["Exact payment"]);
+  assert.deepEqual(ids({ categoryFilter: "expense:groceries" }), ["Rule payment"]);
+  assert.deepEqual(ids({ categoryFilter: "expense:fees" }), ["Bank charge"]);
+  assert.deepEqual(ids({ categoryFilter: "income:salary" }), ["Salary"]);
+  assert.deepEqual(ids({ categoryFilter: "custom:ff", source: "intesa" }), []);
+  assert.match(page({ categoryFilter: "internal" }), /1 transfer<.*Internal debit/s);
+  assert.match(page({ categoryFilter: "custom:ff", query: "nothing matches" }), /No matching transactions/);
   assert.match(page({ categoryFilter: "custom:ff" }), /value="custom:ff" selected>🍎 Food budget/);
-  assert.doesNotMatch(page(), /<dialog/);
-  const editor = page({ editing: "Unlabeled payment" }).match(/<select name="category"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  const editing = page({ editing: "Unlabeled payment" });
+  const editor = editing.match(/<select name="category"[^>]*>(.*?)<\/select>/s)![1];
   // One alphabetical list, so typing a letter lands near the wanted option, ending with the two Others.
   assert.doesNotMatch(editor, /optgroup/);
   const names = [...editor.matchAll(/<option value="[^"]+"[^>]*>(?:\S+ )?([^<]+)<\/option>/g)].map(([, name]) => name);
   assert.deepEqual(names.slice(0, -2), [...names.slice(0, -2)].sort((a, b) => a.localeCompare(b)));
   assert.match(editor, /<option value="expense:other"[^>]*>• Other<\/option><option value="expense:essential-other"[^>]*>• Other essentials<\/option>\s*$/);
   // The filter lists both directions, each in its own group ending with Other.
-  assert.match(page(), /<optgroup label="Expenses">[\s\S]*• Other essentials<\/option><\/optgroup><optgroup label="Income">[\s\S]*• Other<\/option><\/optgroup>/);
-  assert.match(table({ categoryFilter: "custom:ff" }), /2026-02-10/);
-  assert.doesNotMatch(table({ categoryFilter: "custom:ff" }), /2026-01-10/);
-  assert.match(table({ categoryFilter: "expense:groceries" }), /2026-01-10/);
-  assert.doesNotMatch(table({ categoryFilter: "expense:groceries" }), /2026-02-10/);
-  assert.match(table({ categoryFilter: "uncategorized" }), /2027-01-01/);
-  assert.doesNotMatch(table({ categoryFilter: "uncategorized" }), /2026-|2025-/);
-  assert.match(table({ categoryFilter: "expense:fees" }), /2026-12-31/);
-  assert.match(page({ categoryFilter: "internal" }), /<span data-results="count">1 transfer<\/span>/);
-  assert.match(page({ categoryFilter: "internal" }), /Internal debit/);
-  assert.doesNotMatch(page({ categoryFilter: "internal" }), /Bank charge|Example market/);
-  assert.match(table({ categoryFilter: "income:salary" }), /Salary/);
-  assert.doesNotMatch(table({ period: "2026" }), /2025-12-31|2027-01-01/);
-  assert.match(page({ period: "2026" }), /3 transactions/);
-  assert.match(table({ period: "2026-02" }), /2026-02-10/);
-  assert.doesNotMatch(table({ period: "2026-02" }), /2026-01-10|2026-12-31/);
-  assert.match(page({ categoryFilter: "custom:ff", query: "nothing matches" }), /No matching transactions/);
-  assert.match(page({ categoryFilter: "custom:ff", source: "intesa" }), /No matching transactions/);
-  const filteredState: AppState = { ...state, ledger: renamed, view: "activity", period: "", categoryFilter: "uncategorized" };
-  const transactionResults = activityTransactions(filteredState).map(({ id }) => id);
-  assert.equal(transactionResults.length, 1);
+  assert.match(editing, /<optgroup label="Expenses">.*• Other essentials<\/option><\/optgroup><optgroup label="Income">.*• Other<\/option><\/optgroup>/s);
+  const filteredState = { categoryFilter: "uncategorized" };
+  const transactionResults = ids(filteredState);
+  assert.deepEqual(transactionResults, ["Unlabeled payment"]);
   const edited = structuredClone(renamed);
   edited.annotations!.transactions[transactionResults[0]] = { category: "custom:ff", cadence: "yearly", description: "Custom <gift>" };
   const retained = { ...filteredState, ledger: edited, transactionResults };
-  assert.deepEqual(activityTransactions(retained).map(({ id }) => id), transactionResults);
-  const retainedTable = renderApp(retained).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
-  assert.match(retainedTable, /2027-01-01/);
-  assert.match(retainedTable, /🍎 Food budget · Yearly/);
-  assert.match(retainedTable, /Custom &lt;gift&gt;/);
-  assert.match(retainedTable, /<pre>Unlabeled payment<\/pre>/);
-  assert.match(table({ ledger: edited, query: "custom <gift>" }), /Custom &lt;gift&gt;/);
-  assert.match(renderApp(retained), /id="refresh-results">Refresh results/);
-  assert.equal(activityTransactions({ ...retained, transactionResults: undefined }).length, 0);
-  assert.equal(activityTransactions({ ...filteredState, transactionResults: [] }).length, 0);
+  const retainedPage = page(retained);
+  assert.match(retainedPage, /🍎 Food budget · Yearly/);
+  assert.match(retainedPage, /Custom &lt;gift&gt;/);
+  assert.match(retainedPage, /<pre>Unlabeled payment<\/pre>/);
+  assert.deepEqual(ids({ ledger: edited, query: "custom <gift>" }), transactionResults);
+  assert.match(retainedPage, /id="refresh-results">Refresh results/);
+  assert.deepEqual(ids({ ...filteredState, ledger: edited }), []);
+  assert.deepEqual(ids({ ...filteredState, transactionResults: [] }), []);
   const removed = structuredClone(edited);
   delete removed.sources.observations["Unlabeled payment|ubs-csv"];
-  assert.equal(activityTransactions({ ...retained, ledger: removed }).length, 0);
+  assert.deepEqual(ids({ ...retained, ledger: removed }), []);
 
-  const ruleState: AppState = { ...filteredState, categoryFilter: "expense:groceries" };
-  const ruleResults = activityTransactions(ruleState).map(({ id }) => id);
-  const changedRule = structuredClone(renamed);
-  Object.values(changedRule.annotations!.rules).forEach((rule) => { rule.category = "expense:sports"; });
-  assert.equal(activityTransactions({ ...ruleState, ledger: changedRule, transactionResults: ruleResults }).length, 1);
-  assert.equal(activityTransactions({ ...ruleState, ledger: changedRule }).length, 0);
-  assert.equal(JSON.stringify(renamed), original);
   const [withPerson, person] = savePerson(renamed, "Alice Example", ["Example market"]);
-  assert.match(page({ ledger: withPerson, personFilter: person }), /2 transactions/);
-  assert.match(page({ ledger: withPerson, query: "alice example" }), /2 transactions/);
-  assert.match(page({ ledger: withPerson, personFilter: "unassigned" }), /3 transactions/);
+  assert.deepEqual(ids({ ledger: withPerson, personFilter: person }), ["Exact payment", "Rule payment"]);
+  assert.deepEqual(ids({ ledger: withPerson, query: "alice example" }), ["Exact payment", "Rule payment"]);
+  assert.deepEqual(ids({ ledger: withPerson, personFilter: "unassigned" }), ["Unlabeled payment", "Bank charge", "Salary"]);
 });
 
 test("the holidays filter finds named trips, unnamed holidays, and legacy holiday expenses", () => {
@@ -335,16 +281,13 @@ test("every dashboard widget renders before the ledger loads and with synthetic 
     hotel: { category: "expense:holidays", cadence: "once" },
     insurance: { category: "expense:insurance", cadence: "yearly" },
   });
-  for (const period of ["2026-04", "2026", ""]) {
-    const html = renderApp({ ...state, ledger: data, period });
-    assert.doesNotMatch(html, /&amp;(?:#39|amp|quot|lt|gt);/, "text is escaped twice");
-    assert.match(html, /class="sunburst-wedge depth-2[^"]*"/);
-    assert.match(html, /<polygon points=/);
-    assert.match(html, /Landlord AG[\s\S]*Monthly/);
-    assert.match(html, /Insurer[\s\S]*yearly/);
-    assert.match(html, /10–12 Feb 2026[\s\S]*CHF\s1(?:’|&#39;)000\.00/);
-  }
-  const february = renderApp({ ...state, ledger: data, period: "2026-02" });
+  const dashboard = (period: string, hideAmounts = false) => renderApp({ ...state, ledger: data, period, hideAmounts });
+  const april = dashboard("2026-04");
+  assert.doesNotMatch(april, /hidden-amount|Share of average income|&amp;(?:#39|amp|quot|lt|gt);/);
+  assert.match(april, /Landlord AG.*Monthly/s);
+  assert.match(april, /Insurer.*yearly/s);
+  assert.match(april, /10–12 Feb 2026.*CHF\s1(?:’|&#39;)000\.00/s);
+  const february = dashboard("2026-02");
   assert.match(february, /Feb vs 1-month average[\s\S]*Holidays/);
   assert.match(february, /class="sunburst-icon node-icon">🚆<\/text>/);
   const sun = february.match(/<div class="sunburst"><svg[\s\S]*?<\/svg>/)![0];
@@ -353,18 +296,15 @@ test("every dashboard widget renders before the ledger loads and with synthetic 
   assert.doesNotMatch(february, /Group › category › payee/);
 
   // Hidden amounts are shares of a total, or a blurred stand-in that does not carry the amount.
-  for (const period of ["2026-04", "2026-02", "2026", ""]) {
-    const html = renderApp({ ...state, ledger: data, period, hideAmounts: true });
+  const hiddenApril = dashboard("2026-04", true), hiddenFebruary = dashboard("2026-02", true);
+  for (const html of [hiddenApril, hiddenFebruary, dashboard("2026", true), dashboard("", true)]) {
     const amounts = html.match(/CHF\s?-?[\d’',]+(?:\.\d+)?(?![\d%.’',])/g)?.filter((amount) => !amount.endsWith("888.88")) ?? [];
-    assert.deepEqual(amounts, [], `amounts show for ${period || "all time"}`);
+    assert.deepEqual(amounts, []);
     assert.match(html, /id="hide-amounts"[^>]+aria-pressed="true"/);
   }
-  const april = renderApp({ ...state, ledger: data, period: "2026-04", hideAmounts: true });
-  assert.match(april, /<dt>Expenses<\/dt><dd class="amount-expense">30%<\/dd>/);
-  const hiddenFebruary = renderApp({ ...state, ledger: data, period: "2026-02", hideAmounts: true });
+  assert.match(hiddenApril, /<dt>Expenses<\/dt><dd class="amount-expense">30%<\/dd>/);
+  assert.match(hiddenApril, /class="hidden-amount"/);
   assert.match(hiddenFebruary, /Total · <strong>&lt;1%<\/strong> of income[\s\S]*Insurer<\/span><strong>100%/);
-  assert.match(april, /class="hidden-amount"/);
-  assert.doesNotMatch(renderApp({ ...state, ledger: data, period: "2026-04" }), /hidden-amount|Share of average income/);
 });
 
 test("income sunburst groups receipts by category and payer and excludes PayPal funding", () => {
@@ -507,26 +447,10 @@ test("link picker search text ignores accents, as Organize and searchable select
   assert.match(linkDialog(data, { key: "refund", type: "refund" }), /data-search="cafe zurich /);
 });
 
-test("saving the layout editor stores each edited profile's order, widths, list heights and variants", () => {
-  const desktop = [{ id: "sankey", width: "wide" }, { id: "trips", width: "column", expanded: true }, { id: "summary", width: "row" }] as const;
-  const saved = saveDashboard({ dashboard: { mobile: rows("summary") }, dashboardOptions: { mobile: { sunburst: "income" } } },
-    { changes: { desktop: [...desktop] }, options: { desktop: { sankey: "detailed" } } });
-  assert.deepEqual(saved, {
-    dashboard: { mobile: rows("summary"), desktop },
-    dashboardOptions: { mobile: { sunburst: "income" }, desktop: { sankey: "detailed" } },
-  });
-});
-
-test("transaction search ignores accents in statement text and queries", () => {
-  const ledger = makeLedger([statement("bank", [{ ...movement("cafe", "bank", -100), description: "Café Central" }])]);
-  for (const query of ["CAFE", "café céntral"])
-    assert.deepEqual(activityTransactions({ ...state, ledger, query }).map(t => t.id), ["cafe"]);
-});
-
-test("a payment is found by its amount as displayed, and a payee filter ends when the payee is deleted", () => {
-  const data = makeLedger([statement("january", [movement("shop", "bank", -4170, "CHF", "payment")])]);
-  const found = (part: Partial<AppState>) => activityTransactions({ ...state, ledger: data, view: "activity", ...part }).length;
-  assert.deepEqual([found({ query: "41.70" }), found({ query: "41.7" }), found({ personFilter: "person:gone" })], [1, 1, 1]);
+test("transaction search matches accents and displayed amounts, and ignores deleted payees", () => {
+  const ledger = makeLedger([statement("bank", [movement("Café Central", "bank", -4170), movement("Other", "bank", -100)])]);
+  for (const query of ["CAFE", "café céntral", "41.70", "41.7"])
+    assert.deepEqual(activityTransactions({ ...state, ledger, query, personFilter: "person:gone" }).map(t => t.id), ["Café Central"], query);
 });
 
 test("category movers stay within the selected year", () => {

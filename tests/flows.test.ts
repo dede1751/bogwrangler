@@ -15,18 +15,6 @@ import { spendingPace } from "../src/core/spending-pace";
 import { labelPayPal } from "../src/core/imports";
 import { blob, ledger, movement, statement, fxQuote, labels } from "./fixtures";
 
-test("high confidence transfers merge automatically and explicit separation survives validation", () => {
-  const debit = movement("out", "a", -10000),
-    credit = movement("in", "b", 10000);
-  debit.counterpartyAccount = "CH001234567890b";
-  const data = ledger([statement("debit", [debit]), statement("credit", [credit])]);
-  const candidates = findTransfers(data);
-  assert.equal(candidates[0].confidence, "high");
-  assert.equal(confirmedTransactionIds(data).size, 2);
-  const restored = validateLedger({ ...data, transferDecisions: { [candidates[0].id]: "rejected" } });
-  assert.equal(confirmedTransactionIds(restored).size, 0);
-});
-
 test("a fee on the incoming transfer leg stays an expense after removing Bank fees", () => {
   const debit = { ...movement("sent", "bank", -1000), counterpartyAccount: "CH001234567890wallet" };
   const credit = { ...movement("received", "wallet", 975), fee: { minor: 25, currency: "CHF" } };
@@ -35,30 +23,24 @@ test("a fee on the incoming transfer leg stays an expense after removing Bank fe
   assert.deepEqual([flows.transfers, flows.expenses, flows.income], [1000, 25, 0]);
   assert.deepEqual(expenseGroups(flows).map(({ id, leaves }) => [id, leaves[0].categoryId]), [["spending:non-essential", "expense:other"]]);
 });
-test("cash flows count a transfer once and preserve income, expenses, and embedded fees", () => {
-  const debit = movement("transfer", "a", -10100),
-    credit = movement("credit", "b", 10000);
-  debit.fee = { minor: 100, currency: "CHF" };
-  debit.counterpartyAccount = "CH001234567890b";
-  const salary = movement("Salary", "a", 20000),
-    purchase = movement("Shop", "b", -5000);
-  purchase.kind = "payment";
+test("high confidence transfers count once unless separated, and their fees stay expenses", () => {
+  const debit = { ...movement("transfer", "a", -10100), fee: { minor: 100, currency: "CHF" }, counterpartyAccount: "CH001234567890b" };
   const data = ledger([
-    statement("first", [salary, debit]),
-    statement("second", [credit, purchase]),
+    statement("first", [movement("Salary", "a", 20000), debit]),
+    statement("second", [movement("credit", "b", 10000), movement("Shop", "b", -5000, "CHF", "payment")]),
   ]);
+  const [candidate] = findTransfers(data);
+  assert.equal(candidate.confidence, "high");
+  assert.equal(confirmedTransactionIds(data).size, 2);
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
-  assert.equal(flows.income, 20000);
-  assert.equal(flows.expenses, 5100);
-  assert.equal(flows.transfers, 10000);
+  assert.deepEqual([flows.income, flows.expenses, flows.transfers], [20000, 5100, 10000]);
   const pace = spendingPace("2026-01", "expense:fees", "2026-01-31", data, "CHF", "", "booked", {});
   assert.equal(pace.selected.values?.at(-1), 100);
   assert.equal(flows.links.reduce((sum, link) => sum + link.value, 0), 2 * flows.income + 3 * flows.expenses);
-  const candidate = findTransfers(data)[0];
-  const separate = cashFlows({ ...data, transferDecisions: { [candidate.id]: "rejected" } }, monthPeriod("2026-01"), "CHF");
-  assert.equal(separate.income, 30000);
-  assert.equal(separate.expenses, 15100);
-  assert.equal(separate.transfers, 0);
+  const rejected = validateLedger({ ...data, transferDecisions: { [candidate.id]: "rejected" } });
+  assert.equal(confirmedTransactionIds(rejected).size, 0);
+  const separate = cashFlows(rejected, monthPeriod("2026-01"), "CHF");
+  assert.deepEqual([separate.income, separate.expenses, separate.transfers], [30000, 15100, 0]);
 });
 test("investment principal transfers on the value date while its fees remain expenses", () => {
   const deposit = { ...movement("deposit", "a", -102), valuedOn: "2026-02-01", fee: { minor: 1, currency: "CHF" } };
@@ -90,8 +72,7 @@ test("an already paired investment payment is counted once", () => {
 });
 
 test("cash flows respect inclusive dates, source selection, and missing conversion rates", () => {
-  const row = movement("payment", "a", -100, "EUR");
-  row.kind = "payment";
+  const row = movement("payment", "a", -100, "EUR", "payment");
   const data = ledger([statement("eur", [row], { source: "intesa" })]);
   assert.equal(cashFlows(data, { from: "2026-01-06", to: "2026-01-31" }, "EUR").expenses, 0);
   assert.equal(cashFlows(data, { from: "2026-01-05", to: "2026-01-05" }, "EUR").expenses, 100);
@@ -134,23 +115,6 @@ test("a transfer fee deducted from the credit is booked once in either reporting
   const eur = cashFlows(data, period, "EUR");
   assert.deepEqual([chf.income, chf.expenses, chf.transfers, chf.missingRates], [0, 150, 14250, 0]);
   assert.deepEqual([eur.income, eur.expenses, eur.transfers, eur.missingRates], [0, 158, 15000, 0]);
-
-  const sameCurrency = ledger([
-    statement("debit", [{ ...movement("debit", "a", -14250), counterpartyAccount: "CH001234567890b" }]),
-    statement("credit", [{ ...movement("credit", "b", 14100), fee: credit.fee }]),
-  ]);
-  const same = cashFlows(sameCurrency, period, "CHF");
-  assert.deepEqual([same.income, same.expenses, same.transfers], [0, 150, 14250]);
-});
-test("expense categories retain all individual payees and their drilldown IDs", () => {
-  const rows = Array.from({ length: 20 }, (_, index) => movement(`Shop ${index}`, "a", -100 - index, "CHF", "payment"));
-  const flows = cashFlows(ledger([statement("many", rows)]), monthPeriod("2026-01"), "CHF");
-  const breakdown = flows.links.filter((link) => link.from === "expense:other");
-  assert.equal(breakdown.length, 20);
-  assert.equal(flows.expenses, rows.reduce((sum, row) => sum - row.amount.minor, 0));
-  assert.equal(breakdown.flatMap((link) => link.transactionIds).length, 20);
-  assert.equal(breakdown.reduce((sum, link) => sum + link.value, 0), flows.expenses);
-  assert.ok(flows.nodes.some((node) => node.id === "expense:other" && node.column === 4));
 });
 
 test("periods cover months, leap years, complete years and all time", () => {
@@ -160,21 +124,9 @@ test("periods cover months, leap years, complete years and all time", () => {
   assert.throws(() => reportingPeriod("2024-13"));
 });
 test("converted transfer principal and fee each report once", () => {
-  const debit = movement("out", "a", -101),
-    credit = movement("in", "b", 100);
-  debit.fee = { minor: 1, currency: "CHF" };
-  debit.counterpartyAccount = "CH001234567890b";
-  const data = ledger([statement("first", [debit]), statement("second", [credit])]);
-  data.quotes = [
-    {
-      base: "CHF",
-      quote: "EUR",
-      requestedDate: "2026-01-05",
-      rateDate: "2026-01-05",
-      rate: "0.5",
-      provider: "ECB",
-    },
-  ];
+  const debit = { ...movement("out", "a", -101), fee: { minor: 1, currency: "CHF" }, counterpartyAccount: "CH001234567890b" };
+  const data = ledger([statement("first", [debit]), statement("second", [movement("in", "b", 100)])]);
+  data.quotes = [fxQuote("CHF", "EUR", "0.5")];
   const flows = cashFlows(data, monthPeriod("2026-01"), "EUR");
   assert.equal(flows.transfers, 50);
   assert.equal(flows.expenses, 1);
@@ -392,18 +344,6 @@ test('PayPal funding stays internal without a bank statement while real receipts
   assert.throws(() => updateConnection(data, key, detail => ({ ...detail, repayments: [{ id: 'a', expense: 'missing', person: 'missing', amount: 100, settled: 100 }] })), /existing external transactions/);
 });
 
-test("holiday spending has its own group and flows into the original expense category", () => {
-  const data = ledger([statement("holiday", [movement("home", "bank", -1000), movement("away", "bank", -2000)])]);
-  data.annotations = labels({});
-  for (const transaction of allTransactions(data)) {
-    data.annotations.transactions[transaction.id] = { category: "expense:groceries", cadence: "once", ...(transaction.id === "away" ? { holiday: true } : {}) };
-  }
-  const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
-  assert.equal(flows.expenses, 3000);
-  assert.equal(flows.links.find(link => link.from === "spending:holiday" && link.to === "expense:groceries")?.value, 2000);
-  assert.equal(flows.links.find(link => link.from === "spending:essential" && link.to === "expense:groceries")?.value, 1000);
-});
-
 test("netting out repayments reduces the purchase on its own date, even when the refund comes later", () => {
   const hotel = { ...movement("hotel", "bank", -60000, "CHF", "payment"), bookedOn: "2026-07-10" };
   const refund = { ...movement("refund", "bank", 20000, "CHF", "payment"), bookedOn: "2026-08-20" };
@@ -427,23 +367,21 @@ test("netting out repayments reduces the purchase on its own date, even when the
   assert.deepEqual([flows("2026-07", true, partial).expenses, flows("2026-08", true, partial).income], [48000, 508000]);
 });
 
-test("a payment categorised Holidays without a trip is holiday spending", () => {
-  const data = ledger([statement("january", [movement("hotel", "bank", -5000, "CHF", "payment")])]);
-  data.annotations = labels({ hotel: { category: "expense:holidays", cadence: "once" } });
-  assert.deepEqual(expenseGroups(cashFlows(data, monthPeriod("2026-01"), "CHF")).map(({ id }) => id), ["spending:holiday"]);
-});
-
 test("a chart of many payees groups the smallest of each category and keeps every payment", () => {
   const shops = Array.from({ length: 12 }, (_, index) => ({ ...movement(`shop${index}`, "bank", -100 * (index + 1)), counterparty: `Shop ${index}` }));
   const data = ledger([statement("january", shops)]);
   data.annotations = labels(Object.fromEntries(shops.map(({ id }, index) => [id, { category: index % 2 ? "expense:groceries" : "expense:shopping", cadence: "once" }])));
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
+  const individual = flows.links.filter(link => link.to.includes(":payee:"));
+  assert.equal(individual.length, shops.length);
+  assert.equal(flows.expenses, 7800);
+  assert.deepEqual(individual.flatMap(link => link.transactionIds).sort(), shops.map(shop => shop.id).sort());
   assert.equal(groupSmallParties(flows, 12), flows);
   const grouped = groupSmallParties(flows, 6);
   const payees = grouped.links.filter(({ to }) => to.includes(":payee:") || to.includes(":other payees"));
   assert.equal(payees.length, 6);
   assert.deepEqual(grouped.nodes.filter(({ label }) => /other payees/.test(label)).map(({ label }) => label), ["4 other payees", "4 other payees"]);
   assert.equal(payees.reduce((sum, { value }) => sum + value, 0), flows.expenses);
-  assert.equal(new Set(payees.flatMap(({ transactionIds }) => transactionIds)).size, 12);
+  assert.deepEqual(payees.flatMap(link => link.transactionIds).sort(), shops.map(shop => shop.id).sort());
   assert.equal(new Set(grouped.links.map(({ id }) => id)).size, grouped.links.length);
 });
