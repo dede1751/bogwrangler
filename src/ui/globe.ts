@@ -67,6 +67,7 @@ function buildStyle(dark: boolean, tiles: boolean, countries?: Countries): Style
       { id: "borders", type: "line", source: "countries", paint: { "line-color": border, "line-width": 0.7 } }],
   };
   const flavor = { ...namedFlavor(dark ? "dark" : "light"), background: water, earth: land, water, boundaries: border, country_label: text, state_label: text, state_label_halo: land, ocean_label: text,
+    ...!dark && { subplace_label: text, subplace_label_halo: land },
     landcover: { forest, grassland: grass, scrub: grass, farmland: land, barren: bare, glacier: ice, urban_area: town } };
   const byZoom = (...stops: number[]) => ["interpolate", ["linear"], ["zoom"], ...stops];
   const paint: Record<string, object> = {
@@ -78,7 +79,7 @@ function buildStyle(dark: boolean, tiles: boolean, countries?: Countries): Style
     places_region: { "text-opacity": 0.85, "text-halo-width": 1.5 },
   };
   style.push(...layers("world", flavor, { lang: "en" }).filter(({ id }) => physical.has(id))
-    .map((layer) => ({ ...layer, paint: { ...layer.paint, ...layer.type === "symbol" && { "text-opacity": 0.5 }, ...paint[layer.id] } }) as LayerSpecification));
+    .map((layer) => ({ ...layer, paint: { ...layer.paint, ...layer.type === "symbol" && { "text-opacity": dark ? 0.5 : 0.92 }, ...paint[layer.id] } }) as LayerSpecification));
   return {
     version: 8, projection: { type: "globe" }, glyphs: "/maps/assets/fonts/{fontstack}/{range}.pbf",
     sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 0.4, 7, 0] },

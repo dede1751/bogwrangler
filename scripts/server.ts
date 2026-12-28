@@ -68,16 +68,16 @@ const loginPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'sel
 
 const loginPage = (failed: boolean) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#375e45"><title>Sign in · bogwrangler</title><link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#31695b"><title>Sign in · bogwrangler</title><link rel="icon" href="/icon.svg">
 <style>
   /* The app's colours, controls and radii, following the system's theme. */
-  :root { color-scheme: light dark; --accent: light-dark(#375e45, #abc99c); --surface: light-dark(#fcfdf8, #1f2a22); font: 15px system-ui, sans-serif; background: light-dark(#eef2e9, #161e18); color: light-dark(#29372a, #e4eadb); }
+  :root { color-scheme: light dark; --accent: light-dark(#31695b, #abc99c); --surface: light-dark(#f6f5ef, #1f2a22); font: 15px system-ui, sans-serif; background: light-dark(#e3e8e4, #161e18); color: light-dark(#34413e, #e4eadb); }
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
-  main { width: min(340px, 100%); display: grid; gap: 14px; padding: 24px; border-radius: 12px; background: var(--surface); border: 1px solid light-dark(#d8e0d4, #405043); box-sizing: border-box; }
+  main { width: min(340px, 100%); display: grid; gap: 14px; padding: 24px; border-radius: 12px; background: var(--surface); border: 1px solid light-dark(#cdd5cf, #405043); box-sizing: border-box; }
   h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 22px; font-weight: 600; }
-  a { min-height: 44px; display: grid; place-items: center; border-radius: 8px; font-size: 16px; font-weight: 600; text-decoration: none; background: var(--accent); color: light-dark(#fcfdf8, #182112); }
+  a { min-height: 44px; display: grid; place-items: center; border-radius: 8px; font-size: 16px; font-weight: 600; text-decoration: none; background: var(--accent); color: light-dark(var(--surface), #182112); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  p { margin: 0; color: light-dark(#9e493d, #efaa93); font-size: 14px; }
+  p { margin: 0; color: light-dark(#a1473d, #efaa93); font-size: 14px; }
 </style></head>
 <body><main>
   <h1><img src="/icon.svg" alt="" width="36" height="36">bogwrangler</h1>

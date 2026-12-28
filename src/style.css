@@ -9,41 +9,42 @@
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   font-variant-numeric: tabular-nums;
-  --text: #29372a;
-  --logo-green: #416b52;
-  --background: #eef2e9;
-  --surface: #fcfdf8;
-  --surface-soft: #f1f5ec;
-  --border: #d8e0d4;
-  --control-border: #788a73;
-  --muted: #526352;
-  --accent: #375e45;
-  --accent-hover: #294b36;
-  --accent-soft: #e4eee2;
-  --accent-border: #a6bca8;
-  --on-accent: #fcfdf8;
-  --income: #2f6946;
-  --expense: #855921;
-  --danger: #9e493d;
-  --danger-border: #d9b5a8;
-  --on-danger: #fcfdf8;
-  --account-node: #445643;
-  --neutral-node: #9ba88c;
-  --trip-transport: #3f7fa8;
-  --trip-destination: #c98a3a;
-  --map-water: #dce8e4;
-  --map-land: #f7f9f2;
-  --map-border: #7d9476;
-  --map-text: var(--muted);
-  --map-forest: #d3e3cd;
-  --map-grass: #e8efdc;
-  --map-bare: #efe8d6;
-  --map-ice: #f4f8fb;
-  --map-town: #e2e1da;
-  --map-home: #2f7d5b;
-  --map-trip: #d0782f;
-  --investment: #347668;
-  --flag-edge: #a9b5a5;
+  --text: #34413e;
+  --logo-green: #447463;
+  --background: #e3e8e4;
+  --surface: #f6f5ef;
+  --surface-soft: #ebeee9;
+  --border: #cdd5cf;
+  --control-border: #78857e;
+  --muted: #54645f;
+  --accent: #31695b;
+  --accent-hover: #28594e;
+  --accent-soft: #d6e8df;
+  --accent-border: #90b4a5;
+  --on-accent: var(--surface);
+  --income: #287050;
+  --expense: #905429;
+  --danger: #a1473d;
+  --danger-border: #d3a69d;
+  --on-danger: var(--surface);
+  --account-node: #526a66;
+  --neutral-node: #81928c;
+  --trip-transport: #457a9c;
+  --trip-destination: #b57432;
+  --map-water: #a9ccdb;
+  --map-land: #eee9d9;
+  --map-border: #677e77;
+  --map-text: #30464a;
+  --map-forest: #bfd5b9;
+  --map-grass: #d7e1bf;
+  --map-bare: #e6d3ad;
+  --map-ice: #f1f6f7;
+  --map-town: #d6ccc5;
+  --map-home: #166452;
+  --map-trip: #aa491b;
+  --map-bubble-opacity: 90%;
+  --investment: #337468;
+  --flag-edge: #96a39d;
   --control-radius: 8px;
   --panel-radius: 12px;
   --gutter: clamp(12px, 2.5vw, 20px);
@@ -78,6 +79,7 @@
   --map-water: #17221d;
   --map-land: #2a362c;
   --map-border: #869c84;
+  --map-text: var(--muted);
   --map-forest: #22382b;
   --map-grass: #303f2e;
   --map-bare: #3b3a2e;
@@ -85,6 +87,7 @@
   --map-town: #3a413c;
   --map-home: #6fbf95;
   --map-trip: #e39a52;
+  --map-bubble-opacity: 72%;
   --investment: #6fb3a3;
   --flag-edge: #5b6d5d;
 }
@@ -307,6 +310,7 @@ label {
 input {
   min-width: 0;
 }
+:root[data-theme="light"] ::placeholder { color: var(--muted); opacity: 1; }
 input[type="search"] {
   width: min(100%, 360px);
 }
@@ -1277,8 +1281,8 @@ button.danger-button {
 /* A series colour beside its label. */
 .swatch, .chart-legend i, .mover-name i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--series); }
 .treemap {
-  --tile-color: 58%;
-  --tile-highlight: 60%;
+  --tile-color: 44%;
+  --tile-highlight: 50%;
   position: relative;
   height: calc(var(--plot-height) + 47px);
 }
@@ -1776,7 +1780,7 @@ button.danger-button {
   border: 1.5px solid var(--surface);
   border-radius: 50%;
   --color: var(--map-home);
-  background: color-mix(in srgb, var(--color) 72%, transparent);
+  background: color-mix(in srgb, var(--color) var(--map-bubble-opacity), transparent);
 }
 .globe-bubble.globe-trip { --color: var(--map-trip); }
 @media (hover: hover) { .globe-bubble:hover { background: var(--color); } }
@@ -1798,7 +1802,7 @@ button.danger-button {
   text-shadow: 0 0 3px var(--map-land), 0 0 3px var(--map-land), 0 0 2px var(--map-land);
   pointer-events: none;
 }
-.globe-label small { font-size: 0.88em; font-weight: 500; }
+.globe-label small { color: var(--map-text); font-size: 0.88em; font-weight: 500; }
 .globe-label[data-side="left"] { left: auto; right: calc(100% + 4px); text-align: end; }
 .globe-label[data-side="top"], .globe-label[data-side="bottom"] { left: 50%; text-align: center; transform: translateX(-50%); }
 .globe-label[data-side="top"] { top: auto; bottom: calc(100% + 2px); }
