@@ -101,7 +101,7 @@ Saves: `bog-debug`, "A save fails". Agents: `bog-mcp`, "Check the result".
 | Message | Cause |
 |---|---|
 | `Set PUBLIC_URL, ...` | a setting is missing: `README.md`, "Set up" |
-| `--dev-user turns sign-in off, ...` | a development server that others could reach, or with a provider set. Drop one of the two |
+| `--dev-user turns sign-in off, ...` | `OIDC_ISSUER` is set too. Drop one of the two |
 
 ## Signing in (`scripts/oidc.ts`)
 

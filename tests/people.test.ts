@@ -71,7 +71,7 @@ test('commercial refunds link to ordinary purchases without a person and share t
   ledger.annotations.transactions[receipt] = { category: 'income:commercial-refund', cadence: 'once' };
   const purchase = transactionById(ledger, expense)!;
   const refund = transactionById(ledger, receipt)!;
-  const editor = (transaction: typeof refund) => linkSection(ledger, transaction, expenseContributions(ledger));
+  const editor = (transaction: typeof refund) => linkSection(ledger, transaction);
   assert.match(editor(refund), /data-open-link/);
   await assert.rejects(linkPayments(ledger, receipt, euro, "refund"), /outgoing payment/);
   ledger = await linkPayments(ledger, receipt, expense, "refund");
@@ -79,6 +79,10 @@ test('commercial refunds link to ordinary purchases without a person and share t
   assert.match(editor(refund), /Refund<\/span>.*Unlink/s);
   assert.doesNotMatch(editor(refund), /data-open-link/);
   assert.match(editor(purchase), /Your cost · CHF\s70\.00/);
+  // Each side opens the other's editor, and either can end the link.
+  assert.ok(editor(refund).includes(`data-open-editor="${expense}"`));
+  assert.ok(editor(purchase).includes(`data-open-editor="${receipt}"`));
+  assert.match(editor(purchase), new RegExp(`Refund</span>.*Unlink`, "s"));
   ledger.annotations!.transactions[receipt].category = '';
   validateLedger(ledger);
 

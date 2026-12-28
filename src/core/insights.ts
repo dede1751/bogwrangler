@@ -138,7 +138,7 @@ export function categoryVisits(
   const period = reportingPeriod(selection);
   const current = totals(period);
   if (!current) return { issue: "Exchange rates needed", rows: [], compared: 0 };
-  const partial = latest < period.to;
+  const partial = latest !== "" && latest < period.to; // empty without statements
   const ranges = sortedCoverage(ledger, source);
   const earlier = (!selection ? [] : selection.length === 4 ? [12] : [1, 2, 3]).flatMap((back) => {
     const from = advanceMonths(period.from, -back);

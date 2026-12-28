@@ -69,8 +69,8 @@ The files go to `maps/`; mount that folder at `/app/maps`. The app never asks an
 ## Use
 
 - **+** imports statements. You review and categorize the new payments before saving.
-- **Transactions** lets you filter and edit categories, descriptions, people, trips, and whether a payment repeats monthly or yearly. **Link a transfer, repayment or refund** suggests matches by amount, person, date, and who has paid you back at that place before. One incoming payment can pay back several purchases, such as work expenses: pick them one after another. A repayment of shared trip costs can link to the whole trip.
-- Pick **Internal transfers** in the category filter to review transfer matches. Confident pairs merge on their own; **Separate** undoes one, and **Unlink** one you linked. **Always transfers** there holds rules for payments whose other side your statements leave out, such as a bank paying for PayPal purchases.
+- **Transactions** lets you filter and edit categories, descriptions, people, trips, and whether a payment repeats monthly or yearly. **Link a transfer, repayment or refund** suggests matches by amount, person, date, and who has paid you back at that place before. One incoming payment can pay back several purchases, such as work expenses: pick them one after another. A repayment of shared trip costs can link to the whole trip. A linked payment opens from the one it is linked to.
+- Pick **Internal transfers** in the category filter to review transfer matches. Confident pairs merge on their own; open one to **Separate** it, or to **Unlink** one you linked. **Always transfers** there holds rules for payments whose other side your statements leave out, such as a bank paying for PayPal purchases.
 - **Organize** holds trips, categories, people, businesses and places. Give a person or business default categories, give a place the shortened spellings statements print, and use a business's **Place** setting for tolls, head-office addresses and online bookings.
 - **Dashboard** reports on a period, source and currency (CHF or EUR). The switches in its **Summary** choose how yearly bills and repayments count. **Edit layout**, in the menu, adds, moves and resizes cards and sets their default views. Desktop and phone layouts are saved separately.
 - **Sources** lists each bank with its statements, and can undo the last import.
@@ -122,6 +122,14 @@ npm start -- --dev-user demo
 It serves the build and the API at [localhost:8787](http://localhost:8787), with the ledger of that name in `private/users/`. Only this computer can reach it, and it fetches nothing from banks. Run `npm run dev` next to it for frontend work.
 
 Once you have a ledger there, `npm run preview` runs a change on a copy of it, at [localhost:8789](http://localhost:8789).
+
+To use the app without a provider, on a computer with [Tailscale](https://tailscale.com), run it on the ledger itself:
+
+```sh
+npm run preview -- --persistent
+```
+
+It runs in the background at port 8787 until the computer restarts, and at the computer's tailnet address over HTTPS, with bank connections and agents. There is no sign-in: every device in your tailnet can read and change the ledger, so never open that address to the internet with Tailscale Funnel. Run it again to update it.
 
 To check the parsers on real files, put them in `statements/` and run `npm run check:statements` (or pass other folders after `--`). It reports parse errors, balance mismatches and merge problems.
 

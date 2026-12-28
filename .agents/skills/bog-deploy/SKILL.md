@@ -34,6 +34,12 @@ gh run list --branch v<version>                      # until it succeeded: ghcr.
 Then put the new version where the container is defined. The app is away for a few
 seconds. A save made then fails and stays in its form.
 
+If the app runs from this checkout instead, `npm run preview -- --persistent` is the
+deployment: it builds what is here, asks before it stops the running one, and starts in the
+background (log: `build/persistent/server.log`). An agent gets no such question answered in
+the background, so pass the answer: `echo y | npm run preview -- --persistent`. Find it
+with `lsof -iTCP:8787 -sTCP:LISTEN`, and stop it with `kill <pid>`.
+
 To roll back, set the previous version. Old code can't read a migrated ledger: after a
 migration, put its backup back too.
 

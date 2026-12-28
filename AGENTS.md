@@ -18,7 +18,8 @@ If your agent doesn't load skills by itself, read `.agents/skills/<name>/SKILL.m
   Write through the running server (its API or the MCP tools). Two processes that
   write one ledger file corrupted it once.
 - **Never run `npm start` in this checkout**: it opens the ledgers in `private/`,
-  which may be the user's. `npm run preview` copies them.
+  which may be the user's. `npm run preview` copies them, but
+  with `--persistent` it runs the live app: only when the user asks.
 - **Releasing, deploying, migrating or restoring a ledger:** only when the user
   asks for it (`bog-deploy`). A request to change the code isn't one.
 - **This repository is public. Private data** stays out of Git, Docker images,

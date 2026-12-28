@@ -535,7 +535,7 @@ test("a development server belongs to one user without a sign-in, and still refu
   assert.equal((await fetch(base + "/login", { redirect: "manual" })).headers.get("Location"), "/");
 });
 
-test("the server starts only with a provider, or as a development server nobody else can reach", async () => {
+test("the server starts only with a provider, or as a development server without one", async () => {
   const provider = { PUBLIC_URL: "https://finance.example", OIDC_ISSUER: "https://login.example", OIDC_CLIENT_ID: "a", OIDC_CLIENT_SECRET: "b" };
   const { OIDC_CLIENT_SECRET: _, ...incomplete } = provider;
   const refused = (stderr: RegExp, args: string[], env: Record<string, string>) =>
@@ -545,6 +545,7 @@ test("the server starts only with a provider, or as a development server nobody 
     refused(/Set PUBLIC_URL/, [], incomplete),
     refused(/turns sign-in off/, ["--dev-user", "demo"], provider),
     refused(/start with https/, [], { ...provider, PUBLIC_URL: "finance.example" }),
+    refused(/start with https/, ["--dev-user", "demo"], { PUBLIC_URL: "http://finance.example" }),
     refused(/Use lowercase letters/, ["--dev-user", "../demo"], {}),
   ]);
 });

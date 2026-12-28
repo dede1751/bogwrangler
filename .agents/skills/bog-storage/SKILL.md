@@ -108,7 +108,8 @@ One file per user, made at the first sign-in: `private/users/<name>.sqlite`.
 - Cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, so the provider's redirect opens
   the app signed in. A GET must never change the ledger, since other sites can cause one.
 - `--dev-user <name>` makes every request that user's, without a sign-in. The server
-  then refuses to start on any address but 127.0.0.1.
+  then listens only on 127.0.0.1. `PUBLIC_URL` lets a proxy there, such as Tailscale Serve,
+  pass on requests, and turns banks on.
 
 ## Offline and updates
 

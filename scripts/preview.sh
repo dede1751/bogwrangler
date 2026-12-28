@@ -1,22 +1,42 @@
 #!/bin/sh
-# Builds what the image holds into build/preview/ and runs it there, without a sign-in, on a fresh copy of your ledger.
+# Builds what the image holds and runs it without a sign-in, on a fresh copy of your ledger. With --persistent it runs in
+# the background on the ledger itself, for every device in your tailnet, with bank connections.
 set -eu
 cd "$(dirname "$0")/.."
+PATH=$PATH:/Applications/Tailscale.app/Contents/MacOS
 main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)") # a worktree has no private/ or maps/ of its own
 ledger=$(ls "$main"/private/users/*.sqlite | head -1)
-port=${PORT:-8789}
+user=$(basename "$ledger" .sqlite)
+case ${1-} in
+  '') app=build/preview port=${PORT:-8789} ;;
+  # Always the same port, so that two servers never write one ledger.
+  --persistent) app=$main/build/persistent port=8787 ;;
+  *) echo "Usage: npm run preview [-- --persistent]"; exit 1 ;;
+esac
 pid=$(lsof -tnP -iTCP:"$port" -sTCP:LISTEN | paste -sd, -)
 if [ -n "$pid" ]; then
   printf 'Port %s is in use by: %s\nStop it? [y/N] ' "$port" "$(ps -o command= -p "$pid")"
   read -r answer || echo
   case $answer in [yY]*) ;; *) exit 1 ;; esac
-  kill $(echo "$pid" | tr , ' ')
 fi
 npm run build
-rm -rf build/preview
-mkdir -p build/preview/build build/preview/private/users
-cp -R dist build/preview/
-cp build/server.mjs build/preview/build/
-cp "$ledger" build/preview/private/users/
-ln -s "$main/maps" build/preview/maps
-PORT=$port exec node build/preview/build/server.mjs --dev-user "$(basename "$ledger" .sqlite)"
+for old in $(echo "$pid" | tr , ' '); do
+  kill "$old"
+  while kill -0 "$old" 2>/dev/null; do sleep 0.1; done # it closes the ledger last
+done
+rm -rf "$app"
+mkdir -p "$app/build"
+cp -R dist "$app/"
+cp build/server.mjs "$app/build/"
+ln -s "$main/maps" "$app/maps"
+if [ -z "${1-}" ]; then
+  mkdir -p "$app/private/users"
+  cp "$ledger" "$app/private/users/"
+  PORT=$port exec node "$app/build/server.mjs" --dev-user "$user"
+fi
+ln -s "$main/private" "$app/private"
+url=https://$(tailscale status --json | node -p 'JSON.parse(require("fs").readFileSync(0)).Self.DNSName.replace(/\.$/, "")')
+tailscale serve --bg "$port" >/dev/null # tailnet only, unlike funnel
+PUBLIC_URL=$url PORT=$port nohup node "$app/build/server.mjs" --dev-user "$user" >"$app/server.log" 2>&1 &
+curl -s --retry 20 --retry-delay 1 --retry-connrefused "http://localhost:$port/api/health" || { cat "$app/server.log"; exit 1; }
+echo "Running at $url and http://localhost:$port. Its log is $app/server.log"

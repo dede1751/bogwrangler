@@ -99,7 +99,7 @@ in the server's log.
 | `Keep the key file's name, which is the app's ID.` | renamed download | the user downloads it again, or renames it back |
 | `That file is not an Enable Banking key.` | another file | |
 | `The redirect URL is missing from your Enable Banking app.` | the callback was removed there, or the host changed | the user adds `<PUBLIC_URL>/api/banks/callback` |
-| `This server has no HTTPS address yet.` | the server runs with `--dev-user`, where banks are off | |
+| `This server has no HTTPS address yet.` | the server runs without `PUBLIC_URL`, as `npm run preview` does | |
 | `That app is for the sandbox. Register one for production.` | wrong kind of app | the user registers a new one |
 | `Add ... to the app's redirect URLs, then choose the file again.` | the callback isn't registered, or the host changed | the user adds the address shown |
 | `The app is not active yet. ...`, `No accounts are linked to your Enable Banking app yet.` | no account linked | the user links one at Enable Banking |

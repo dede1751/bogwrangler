@@ -431,7 +431,7 @@ td {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
-tr:last-child td, :is(.transfer, .import-row, .connection-row, .organize-payments > li):last-child { border-bottom: 0; }
+tr:last-child td, :is(.import-row, .connection-row, .organize-payments > li):last-child { border-bottom: 0; }
 th {
   background: var(--surface-soft);
   color: var(--muted);
@@ -578,31 +578,6 @@ a.file-link { color: var(--accent); }
 main a { color: var(--accent); }
 .source-issues { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
 .source-issues li > button { display: block; margin-top: 6px; }
-.transfer {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 16px;
-  border-bottom: 1px solid var(--border);
-  padding: 14px 0;
-}
-.transfer > div:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.transfer p {
-  margin: 8px 0;
-}
-.transfer details {
-  margin-top: 8px;
-}
-.transfer time { white-space: nowrap; }
-/* Rows differ in width, so the chevron stays with its word. */
-.transfer summary::after { margin-inline-start: 0; }
-.transfer > div + div {
-  display: flex;
-  gap: 8px;
-}
 .transfer-rules { margin-top: 24px; }
 .transfer-rules .organize-form { margin-top: 14px; }
 .import-row {
@@ -703,10 +678,6 @@ button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--acc
 }
 @media (max-width: 600px) {
   input, textarea { font-size: 16px; }
-  /* The label sits above its content, and the buttons below it. */
-  .transfer {
-    flex-direction: column;
-  }
 }
 .posted-amount small { display: none; }
 /* Short of room, the converted amount moves from its own column to under the original. */
@@ -731,12 +702,13 @@ button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--acc
   }
   .transaction-table tr {
     display: grid;
+    position: relative;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px 8px;
+    gap: 2px 12px;
     border: 1px solid var(--border);
     border-radius: var(--panel-radius);
-    padding: 12px;
-    margin-top: 12px;
+    padding: 9px 12px;
+    margin-top: 8px;
   }
   .transaction-table td {
     padding: 0;
@@ -744,16 +716,26 @@ button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--acc
     min-width: 0;
     width: auto;
   }
-  .posted-amount {
-    grid-column: 2;
-    grid-row: 1;
-    font-weight: 600;
-  }
-  .description-cell,
-  .category-cell,
-  .supplemental-amount {
-    grid-column: 1 / -1;
-  }
+  .posted-amount, .transfer-amount { grid-column: 2; grid-row: 1 / span 2; font-weight: 600; }
+  .description-cell { grid-row: 1; font-size: 15px; font-weight: 600; }
+  .description-cell :is(pre, small) { font-weight: 400; }
+  .category-cell { grid-row: 2; }
+  .transaction-table td:first-child { grid-column: 1 / -1; grid-row: 3; color: var(--muted); font-size: 12px; }
+  .transaction-table td:first-child small { display: inline; font-size: inherit; }
+  .transaction-table td:first-child small::before { content: "\a0· "; }
+  .supplemental-amount { grid-column: 1 / -1; }
+  .transaction-table summary { min-height: 0; padding: 0; }
+  /* The whole card opens the editor, which has the statement text too. */
+  .transaction-table tr:has(.annotation-toggle) summary::after, .transaction-table .edit-label { display: none; }
+  .transaction-table .annotation-toggle { min-height: 0; padding: 0; border: 0; background: none; font-weight: 400; }
+  .transaction-table .annotation-toggle::after { content: ""; position: absolute; inset: -1px; border-inline-start: 4px solid var(--category-color); border-radius: var(--panel-radius); }
+  .transaction-table .annotation-toggle:focus-visible { outline: none; }
+  .transaction-table .annotation-toggle:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .transaction-table .annotation-notes { display: inline; }
+  .transaction-table .annotation-notes > span:first-child::before { content: "· "; }
+  /* Without a converted amount under it, the amount leaves the category's line free. */
+  .transaction-table tr:not(:has(.number small)) .category-cell { grid-column: 1 / -1; }
+  .category-cell:has(.transfer-review) { grid-column: 1 / -1; grid-row: 4; margin-top: 6px; }
   .supplemental-amount.counted-whole { display: none; }
   .supplemental-amount::before {
     content: attr(data-label);
@@ -959,8 +941,26 @@ button.danger-button {
   font-size: 12px;
   font-weight: 650;
 }
-.linked-transfer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--muted); }
-.linked-transfer button { min-height: 32px; padding: 2px 10px; font-size: 13px; }
+/* A linked payment opens its own editor. */
+.linked-payment {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-start: -8px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: none;
+  text-align: start;
+  white-space: normal;
+  font-weight: inherit;
+}
+@media (hover: hover) { .linked-payment:hover { background: var(--accent-soft); border-color: var(--accent-border); } }
+.editor-dialog .payment-details { margin-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
+.transfer-review { display: flex; align-items: center; gap: 8px; }
+.transfer-review > span { flex: 1; color: var(--muted); }
 
 /* The payment picker fills most of the window, and all of it on phones. */
 .link-dialog { --dialog-width: 640px; height: min(760px, calc(100dvh - 24px)); }

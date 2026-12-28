@@ -41,10 +41,10 @@ export const canStretch = ({ id, expanded }: Pick<WidgetPlacement, "id" | "expan
 
 // The two flow charts share the first row, then rows of equal chart cards, then the naturally sized lists.
 const defaults: Record<DashboardProfile, DashboardWidget[]> = {
-  desktop: ["summary", "sunburst", "sankey", "monthly", "savings", "recurring", "pace", "history", "trips", "movers", "map", "places", "calendar", "balances", "people", "shared"],
-  mobile: ["summary", "sunburst", "sankey", "monthly", "pace", "movers", "savings", "recurring", "history", "trips", "map", "places", "calendar", "balances", "people"],
+  desktop: ["summary", "sunburst", "sankey", "monthly", "savings", "recurring", "pace", "history", "visits", "trips", "map", "places", "calendar", "movers", "balances", "people", "shared"],
+  mobile: ["summary", "sunburst", "sankey", "monthly", "pace", "movers", "visits", "savings", "recurring", "history", "trips", "map", "places", "calendar", "balances", "people"],
 };
-const defaultWidths: Partial<Record<DashboardWidget, WidgetWidth>> = { summary: "row", sankey: "wide", history: "wide", shared: "wide", map: "wide", calendar: "wide" };
+const defaultWidths: Partial<Record<DashboardWidget, WidgetWidth>> = { summary: "row", sankey: "wide", history: "wide", map: "wide", calendar: "wide" };
 
 export const isDashboardWidget = (value: unknown): value is DashboardWidget =>
   typeof value === "string" && Object.hasOwn(widgetTitles, value);

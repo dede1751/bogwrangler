@@ -119,8 +119,18 @@ function syncCategoryDirection(form: HTMLFormElement) {
 }
 
 let linkQuery = "";
-// Set while unsaved editor changes are saved before the picker opens.
-let linkAfterSave = "";
+// Set while unsaved editor changes are saved before something else opens.
+let openAfterSave: (() => void) | undefined;
+
+/** Leaves the open editor for `open`. Unsaved edits, such as the person a repayment needs, are saved first. */
+function leaveEditor(open: () => void) {
+  const form = root.querySelector<HTMLFormElement>(".editor-dialog form[data-annotation]");
+  if (!form || ![...formControls(form)].some(fieldChanged)) return open();
+  // A form that fails validation submits nothing, so this waits only on this submit.
+  openAfterSave = open;
+  form.requestSubmit();
+  openAfterSave = undefined;
+}
 
 function openLinkPicker(key: string) {
   const transaction = transactionById(state.ledger, key);
@@ -139,10 +149,13 @@ function closeLink() {
   render("[data-open-link]");
 }
 
-/** Closes the open editor, returning the selector of the button that opened it. */
+// The payment whose editor the page opened, while links in it lead to other payments.
+let firstEdited: string | undefined;
+
+/** Closes the open editor, returning the selector of the button that opened it, or the first of several linked ones. */
 function closeEditor() {
-  const key = state.editing;
-  state.editing = undefined;
+  const key = firstEdited ?? state.editing;
+  firstEdited = state.editing = undefined;
   return key === undefined ? undefined : `[data-open-editor="${CSS.escape(key)}"], [id="${CSS.escape(key)}"]`;
 }
 
@@ -601,7 +614,7 @@ root.addEventListener("submit", (event) => {
     }
     render(focus);
   } else {
-    const openAfterSaving = linkAfterSave;
+    const openNext = openAfterSave;
     const original = state.ledger;
     const editState = (ledger: Ledger, transaction: Transaction) => JSON.stringify([
       resolveAnnotation(ledger, transaction).annotation,
@@ -627,7 +640,7 @@ root.addEventListener("submit", (event) => {
       "",
       form,
     ).then((saved) => {
-      if (saved && openAfterSaving) openLinkPicker(openAfterSaving);
+      if (saved) openNext?.();
     });
   }
 });
@@ -652,20 +665,15 @@ root.addEventListener("click", (event) => {
     return render();
   }
   const value = (element as HTMLButtonElement).value;
-  const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, widgetChoice: choice } = element.dataset;
+  const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, openTrip, widgetChoice: choice } = element.dataset;
   if (repayment) return void save((current) => removeRepayment(current, element.dataset.key!, repayment), "Payment unlinked.");
-  if (openLink) {
-    // Unsaved edits, such as the person a repayment needs, are saved first.
-    const form = root.querySelector<HTMLFormElement>(".editor-dialog form[data-annotation]");
-    if (form && [...formControls(form)].some(fieldChanged)) {
-      // A form that fails validation submits nothing, so the link waits only on this submit.
-      linkAfterSave = openLink;
-      form.requestSubmit();
-      linkAfterSave = "";
-      return;
-    }
-    return openLinkPicker(openLink);
-  }
+  if (openLink) return leaveEditor(() => openLinkPicker(openLink));
+  if (openTrip) return leaveEditor(() => {
+    closeEditor();
+    Object.assign(state, { view: "organize", organize: { tab: "trips", item: openTrip }, organizeQuery: "", flowSelection: "", notice: "" });
+    render();
+    scrollTo(0, 0);
+  });
   if (element.hasAttribute("data-close-link")) return closeLink();
   if (state.linking && element.hasAttribute("data-link-dates")) {
     state.linking = { ...state.linking, allDates: !state.linking.allDates };
@@ -685,9 +693,13 @@ root.addEventListener("click", (event) => {
       });
   }
   if (openEditor) {
-    state.editing = openEditor;
-    state.notice = "";
-    return render();
+    const first = element.closest(".editor-dialog") ? firstEdited ?? state.editing : undefined;
+    return leaveEditor(() => {
+      firstEdited = first;
+      state.editing = openEditor;
+      state.notice = "";
+      render();
+    });
   }
   if (element.hasAttribute("data-close-editor")) return cancelEditor();
   if (isDashboardWidget(choice)) return chooseVariant(choice, value);

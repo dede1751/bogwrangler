@@ -1,8 +1,8 @@
-import { isRecord, isTransactionKey, type Business, type BusinessLocation, type Ledger, type Transaction, type TransactionConnection } from "./model";
+import { isRecord, isTransactionKey, type Business, type BusinessLocation, type Ledger, type Repayment, type Transaction, type TransactionConnection } from "./model";
 import { businessFor, businessNamed, paymentLabel, personByName, personFor, personNameKey, personNames, resolveAnnotation, startsPayeeText } from "./categories";
 import { reportingCurrencies, transactionValueIn } from "./fx";
 import { fold, hash, tidy } from "./identity";
-import { getOrAdd, perTransaction } from "./memo";
+import { derived, getOrAdd, perTransaction } from "./memo";
 import { sumKnown } from "./money";
 import { allTransactions, isPayPalFunding, transactionById } from "./ledger";
 import { internalTransactionIds } from "./transfers";
@@ -150,6 +150,14 @@ export function expenseContributions(ledger: Ledger) {
   }
   return contributions;
 }
+
+/** The repayments and refunds linked to each purchase or trip, by its ID, with the receipt each is part of. */
+export const linkedReceipts = (ledger: Ledger) => derived(ledger, "linked receipts", () => {
+  const receipts = new Map<string, { receipt: string; repayment: Repayment }[]>();
+  for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
+    for (const repayment of repayments ?? []) getOrAdd(receipts, (repayment.expense ?? repayment.trip)!, () => []).push({ receipt, repayment });
+  return receipts;
+});
 
 /** Each named trip's outgoing payments, without transfers between your own accounts. */
 export function tripExpenses(ledger: Ledger) {

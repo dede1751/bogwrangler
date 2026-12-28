@@ -516,23 +516,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.PORT ?? 8787), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT.");
   const root = fileURLToPath(new URL("../", import.meta.url)), data = resolve(root, "private"), ledgers = resolve(data, "users");
-  let hostname: string | undefined, signIn: Oidc | undefined;
+  if (publicUrl && !publicUrl.startsWith("https://")) throw new Error("PUBLIC_URL needs to start with https://.");
+  let signIn: Oidc | undefined;
   if (devUser !== undefined) {
-    // Everyone who reaches the server is this user, so nobody else may reach it.
-    if (publicUrl || issuer) throw new Error("--dev-user turns sign-in off, so it works only without PUBLIC_URL and OIDC_ISSUER.");
+    // Everyone who reaches the server is this user. With PUBLIC_URL, the proxy at that address decides who does.
+    if (issuer) throw new Error("--dev-user turns sign-in off, so it works only without OIDC_ISSUER.");
     if (!usernamePattern.test(devUser)) throw new Error("Use lowercase letters, digits, dots, - and _ for --dev-user.");
   } else if (!publicUrl || !issuer || !clientId || !clientSecret) {
     throw new Error("Set PUBLIC_URL, OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or develop with --dev-user <name>.");
   } else {
-    if (!publicUrl.startsWith("https://")) throw new Error("PUBLIC_URL needs to start with https://.");
-    hostname = new URL(publicUrl).hostname;
     signIn = createOidc({ issuer, clientId, clientSecret });
   }
   // Node gives each address 250 ms to connect, too short for banks and exchange rates on a slow network.
   setDefaultAutoSelectFamilyAttemptTimeout(5000);
   const server = createAppServer({
     ledgerPath: (user) => resolve(ledgers, `${user}.sqlite`), staticRoot: resolve(root, "dist"), mapsRoot: resolve(root, "maps"),
-    hostname, loadRates: withRates, auth: openAuth(resolve(data, "auth.sqlite"), devUser), signIn,
+    hostname: publicUrl && new URL(publicUrl).hostname, loadRates: withRates, auth: openAuth(resolve(data, "auth.sqlite"), devUser), signIn,
   }).listen(port, bind, () => console.log(`bogwrangler running at http://${bind}:${port}, ledgers in ${ledgers}`));
   // Finishes open requests and closes the ledgers. As a container's first process, Node would otherwise ignore the signal.
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {

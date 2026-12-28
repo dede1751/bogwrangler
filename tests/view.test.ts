@@ -102,7 +102,7 @@ test("cash-flow drilldown renders the transactions behind a selected ribbon", ()
   assert.match(html, /<td>2026-01-08<small>UBS CHF<\/small>/);
   assert.match(html, /<small>Booking date 2026-01-10<\/small>/);
   // The editor opened from the selection's table is drawn after it, so it opens on top.
-  assert.match(html, /<dialog class="flow-dialog"[\s\S]+<dialog class="editor-dialog"[\s\S]+<small>2026-01-08 · <span class="amount-expense">/);
+  assert.match(html, /<dialog class="flow-dialog"[\s\S]+<dialog class="editor-dialog"[\s\S]+<small>2026-01-08 · [^<]+ · <span class="amount-expense">/);
   assert.doesNotMatch(html, /Rate needed|movements need exchange rates|>In CHF<|Value date/);
   const chart = html.match(/<svg class="sankey[\s\S]+?<\/svg>/)?.[0] ?? "";
   assert.match(chart, /Income category.*Spending group.*Expense category/s);
@@ -267,8 +267,8 @@ test("the transaction editor uses a single trip field for existing holiday marks
 test("every dashboard widget renders before the ledger loads and with synthetic history", () => {
   const all = Object.keys(widgetTitles) as (keyof typeof widgetTitles)[];
   const layout = { dashboard: { desktop: rows(...all), mobile: rows(...all) } };
-  for (const compactChart of [false, true]) {
-    const html = renderApp({ ...state, ledger: { ...emptyLedger(), ...layout }, period: "", compactChart, busy: true });
+  for (const compactChart of [false, true]) for (const period of ["", "2026", "2026-01"]) {
+    const html = renderApp({ ...state, ledger: { ...emptyLedger(), ...layout }, period, compactChart, busy: true });
     for (const id of all) assert.match(html, new RegExp(`data-widget="${id}"`));
   }
   const months = ["2026-01", "2026-02", "2026-03", "2026-04"];
@@ -389,10 +389,10 @@ test("import review shows changed amounts in their own currencies and masks stat
   assert.doesNotMatch(hidden, /3\.21|4\.12|NaN/);
 });
 
-test("unconfirmed PayPal funding keeps its details open across renders", () => {
+test("unconfirmed PayPal funding says no bank payment was found, and keeps its details open across renders", () => {
   const funding = statement("wallet", [{ ...movement("funding", "paypal:CHF", 5000), description: "Versamento generico con carta" }], { source: "paypal" });
   const html = renderApp({ ...state, view: "activity", categoryFilter: "internal", ledger: makeLedger([funding]) });
-  assert.match(html, /Internal PayPal funding[^<]*<\/small><details data-focus="funding:funding">/);
+  assert.match(html, /<details class="payment-details" data-focus="transfer:funding:funding">[\s\S]*No bank payment found/);
 });
 
 test("import review reports details known movements gain, and Sources offers to join a movement two formats name differently", () => {
@@ -424,8 +424,9 @@ test("one editor dialog renders for the edited payment, waits behind the payment
   const linking = renderApp({ ...activity, editing: "lunch", linking: { key: "lunch", type: "refund" } });
   assert.match(linking, /class="flow-dialog link-dialog"/);
   assert.doesNotMatch(linking, /editor-dialog/);
-  // Organize lists the payment without the picker, so its editor offers no links.
-  assert.doesNotMatch(renderApp({ ...activity, view: "organize", editing: "lunch" }), /data-open-link/);
+  // Every page that opens a payment also opens its links.
+  assert.match(renderApp({ ...activity, view: "organize", editing: "lunch" }), /data-open-link="lunch"/);
+  assert.match(renderApp({ ...activity, view: "organize", linking: { key: "lunch", type: "refund" } }), /class="flow-dialog link-dialog"/);
 
   const pending = blob(statement("february", [movement("coffee", "bank", -400, "CHF", "payment")], { month: "2026-02" }));
   const draft = renderApp({ ...activity, pending: [pending], editing: "coffee" });
@@ -440,6 +441,18 @@ test("a repayment whose purchase left the imported files still renders and can b
   } };
   const html = renderApp({ ...state, ledger: data, view: "activity", editing: "receipt" });
   assert.match(html, /Payment no longer available · CHF\s15\.00<\/span>\s*<button type="button" data-remove-repayment="r1"/);
+});
+
+test("each side of a transfer opens the other, and has no category to edit", () => {
+  const data = makeLedger([
+    statement("bank", [movement("sent", "bank", -5000, "CHF", "payment")]), statement("savings", [movement("received", "savings", 5000, "CHF", "payment")]),
+  ]);
+  data.transferLinks = { sent: "received" };
+  const editing = (id: string) => renderApp({ ...state, ledger: data, view: "activity", categoryFilter: "internal", editing: id }).split('<dialog class="editor-dialog"')[1];
+  assert.match(editing("sent"), /Transfer<\/span>To [\s\S]*Unlink/);
+  assert.match(editing("sent"), /class="linked-payment" data-open-editor="received"/);
+  assert.match(editing("received"), /class="linked-payment" data-open-editor="sent"/);
+  assert.doesNotMatch(editing("sent"), /data-annotation/);
 });
 
 test("the layout editor's resize hint follows the edited profile, not the window", () => {
@@ -474,7 +487,7 @@ test("a payment for another month is listed and edited under that month", () => 
   const view = { ...state, ledger: data, view: "activity" as const };
   assert.deepEqual(["2026-08", "2026-09"].map((period) => activityTransactions({ ...view, period }).length), [1, 0]);
   const html = renderApp({ ...view, period: "2026-08", editing: "rent" });
-  assert.match(html, /Monthly<small class="annotation-notes"><span>For Aug 2026<\/span>/);
+  assert.match(html, /Monthly <small class="annotation-notes"><span>For Aug 2026<\/span>/);
   assert.match(html, /<option value="2026-08" data-short="Aug ’26" selected>Aug 2026/);
   assert.match(html, /<option value="2026-09" data-short="Sep ’26">Sep 2026/);
 });

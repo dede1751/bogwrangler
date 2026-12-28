@@ -19,6 +19,9 @@ sign-in, and banks are off. Edits stay in the copy, and are gone at the next sta
 
 After a change, stop it, run it again and reload the page.
 
+`npm run preview -- --persistent` is no preview but the user's live app, on the real ledger
+(`README.md`, "Develop"). Run it only when they ask: `bog-deploy`.
+
 The payments you see are the user's: keep their names and amounts out of code, tests and
 anything you share.
 

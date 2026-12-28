@@ -25,7 +25,7 @@ import type { ImportUndo } from "../core/storage";
 import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
 import { sourcesPage, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
-import { annotationDialog, transactionDetails, annotationToggle, categoryOptions } from "./annotations";
+import { annotationDialog, transactionDetails, annotationToggle, categoryOptions, editorButton } from "./annotations";
 import { organizeDelete, organizePage, type OrganizeSelection } from "./organize";
 import { payeeOptions } from "./people";
 import { linkDialog, type LinkSelection } from "./links";
@@ -148,7 +148,6 @@ export function renderApp(state: AppState, logo: string): string {
     const data = draft?.ledger ?? ledger;
     const rowAccounts = draft ? accountIndex(data) : accounts;
     const internal = draft?.internal ?? confirmed;
-    const linkedTransfers = new Map(candidates.filter(({ link }) => link).flatMap(({ id, debitId, creditId }) => [[debitId, id], [creditId, id]]));
     const showAllocation = rows.some(({ id }) => allocations?.has(id));
     const showConversion = !draft && rows.some(({ amount }) => amount.currency !== currency);
     return `<div class="table-scroll transaction-list" role="region" aria-label="${draft ? "New transactions" : "Transactions"}" tabindex="0"><table class="transaction-table"><thead><tr><th>Date / account</th><th>Description</th><th>Category</th><th class="number">Amount</th>${showConversion ? `<th class="number converted-amount">In ${currency}</th>` : ""}${showAllocation ? `<th class="number">Counted · ${currency}</th>` : ""}</tr></thead><tbody>
@@ -157,13 +156,11 @@ export function renderApp(state: AppState, logo: string): string {
         const converted = value === undefined ? "Rate needed" : moneyLabel(value, currency);
         const counted = showAllocation ? allocations?.get(transaction.id) ?? transactionValueIn(transaction, currency, ledger.quotes) : undefined;
         const paired = internal.has(transaction.id);
-        const link = linkedTransfers.get(transaction.id);
         const account = rowAccounts.get(transaction.accountId)?.label ?? transaction.accountId;
         const category = !paired ? annotationToggle(data, transaction, Boolean(draft))
-          : draft ? "Internal transfer"
-          : link ? `<div class="linked-transfer"><span>Linked transfer</span><button type="button" data-separate="${escape(link)}">Unlink</button></div>` : "—";
+          : draft ? "Internal transfer" : editorButton(transaction, "Internal transfer", [], undefined, "Open");
         return `<tr><td>${displayedDate(transaction)}<small>${escape(account)}</small></td>
-          <td class="description-cell">${transactionDetails(data, transaction, draft ? "import" : paired ? "internal" : "saved")}</td>
+          <td class="description-cell">${transactionDetails(data, transaction, draft ? "import" : "saved")}</td>
           <td class="category-cell">${category}</td>
           <td class="number posted-amount amount-${directionOf(transaction)}">${amountLabel(transaction.amount)}${
             showConversion && transaction.amount.currency !== currency ? `<small>${converted}</small>` : ""}</td>
@@ -214,7 +211,7 @@ export function renderApp(state: AppState, logo: string): string {
         <label>Search new transactions<input id="import-search" type="search" value="${escape(state.importQuery)}"></label>
         <div data-results="import">${rows.length ? `${table(rows.slice(page * pageSize, (page + 1) * pageSize), undefined, { ledger: draft, internal: importInternal })}
         ${pagination(page, pages, "importPage")}` : empty("No matching new transactions.")}</div>` : ""}
-      ${editing ? annotationDialog(draft, editing, true, false) : ""}
+      ${editing ? annotationDialog(draft, editing, true) : ""}
     </section>`;
   }
 
@@ -418,16 +415,17 @@ export function renderApp(state: AppState, logo: string): string {
     const filter = state.categoryFilter ?? "";
     const internal = filter === "internal";
     const filtered = activityTransactions(state);
-    const pages = Math.max(1, Math.ceil(filtered.length / 50));
-    const page = Math.min(state.page, pages - 1);
     const moves = internal ? transfers() : [];
+    const pages = Math.max(1, Math.ceil((internal ? moves : filtered).length / 50));
+    const page = Math.min(state.page, pages - 1);
+    const onPage = <T>(rows: T[]) => rows.slice(page * 50, page * 50 + 50);
     return `<section><div class="transaction-filters"><label><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
       <label><select id="category-filter" aria-label="Category"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
         option("internal", "Internal transfers", internal, 'data-short="Transfers"')}${option("holidays", "Holiday expenses", filter === "holidays", 'data-short="Holidays"')}${categoryOptions(allCategories(ledger), filter)}</select></label>
       <label><select id="person-filter" aria-label="Payee" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>
       <div class="filter-actions"><span data-results="count">${internal ? plural(moves.length, "transfer") : plural(filtered.length, "transaction")}</span><button id="refresh-results" class="quiet-button">Refresh results</button></div></div>
-      <div data-results="list">${internal ? moves.join("") || empty("No matching transfers in this period.")
-        : (filtered.length ? table(filtered.slice(page * 50, page * 50 + 50)) : empty("No matching transactions.")) + pagination(page, pages)}</div>
+      <div data-results="list">${internal ? moves.length ? transferTable(onPage(moves)) : empty("No matching transfers in this period.")
+        : filtered.length ? table(onPage(filtered)) : empty("No matching transactions.")}${pagination(page, pages)}</div>
       ${internal ? transferRules() : ""}
     </section>`;
   }
@@ -443,33 +441,39 @@ export function renderApp(state: AppState, logo: string): string {
     const paired = confirmedTransactionIds(ledger);
     const unmatched = transactions.filter((transaction) => showTransfers && isPayPalFunding(transaction)
       && !paired.has(transaction.id) && selected(transaction) && matchesQuery(transaction, query));
-    const row = (leg: Transaction, title: string, key: string, detail: string, note: string, details: string, actions = "") => ({ date: transactionDate(leg), html: `<article class="transfer">
-      <div><strong>${title}</strong><p>${detail}</p><small>${note}</small><details data-focus="${escape(key)}"><summary>Details</summary>${details}</details></div>${actions}</article>` });
+    // What the statements say about each leg, and why they match.
+    const row = (legs: Transaction[], title: string, status: string, reasons: string[] = []) => {
+      const [sent, received = sent] = legs;
+      const arrived = displayedDate(received) === displayedDate(sent) ? "" : `<small>arrived ${displayedDate(received)}</small>`;
+      const other = received.amount.currency === sent.amount.currency && received.amount.minor === -sent.amount.minor || received === sent ? "" : `<small>→ ${amountLabel(received.amount)}</small>`;
+      return { date: transactionDate(sent), html: `<tr><td>${displayedDate(sent)}${arrived}</td>
+        <td class="description-cell"><details class="payment-details" data-focus="transfer:${escape(sent.id)}:${escape(received.id)}"><summary>${title}</summary>
+          ${legs.map((leg) => `<pre>${statementText(leg.description)}</pre>${bookingDateNote(leg)}`).join("")}${reasons.length ? `<small>${escape(reasons.join(" · "))}</small>` : ""}</details></td>
+        <td class="category-cell">${status}</td>
+        <td class="number transfer-amount">${amountLabel({ ...sent.amount, minor: Math.abs(sent.amount.minor) })}${other}</td></tr>` };
+    };
     const matches = visible.map((candidate) => {
       const debit = transactionById(ledger, candidate.debitId)!, credit = transactionById(ledger, candidate.creditId)!;
       const decision = transferDecision(candidate, ledger.transferDecisions);
-      const automatic = decision === "confirmed" && !ledger.transferDecisions[candidate.id];
-      const separate = (label: string) => `<button data-separate="${escape(candidate.id)}">${label}</button>`;
-      return row(debit, `${accountLabel(debit.accountId)} → ${accountLabel(credit.accountId)}`, `transfer:${candidate.id}`,
-        `${displayedDate(debit)} · ${amountLabel(debit.amount)} → ${amountLabel(credit.amount)} · <time>${displayedDate(credit)}</time>`,
-        candidate.link ? "Linked manually" : automatic ? "Automatically merged" : decision === "confirmed" ? "Merged" : decision === "rejected" ? "Separate" : "Needs review",
-        `<small>${escape(candidate.reasons.join(" · "))}</small>${bookingDateNote(debit, "Debit booking date")}${bookingDateNote(credit, "Credit booking date")}
-          <pre>${statementText(debit.description)}\n\n${statementText(credit.description)}</pre>`,
-        `<div>${decision === "confirmed" ? separate(candidate.link ? "Unlink" : "Separate")
-          : `<button class="primary-button" data-confirm="${escape(candidate.id)}">Merge</button>${decision ? "" : separate("Ignore")}`}</div>`);
+      const status = decision === "confirmed"
+        ? editorButton(debit, candidate.link ? "Linked manually" : ledger.transferDecisions[candidate.id] ? "Merged" : "Automatically merged", [], undefined, "Open")
+        : `<div class="transfer-review"><span>${decision ? "Separate" : "Needs review"}</span>${decision ? "" : `<button type="button" data-separate="${escape(candidate.id)}">Ignore</button>`}
+          <button type="button" class="${decision ? "" : "primary-button"}" data-confirm="${escape(candidate.id)}">Merge</button></div>`;
+      return row([debit, credit], `${accountLabel(debit.accountId)} → ${accountLabel(credit.accountId)}`, status, candidate.reasons);
     });
-    const funding = unmatched.map((transaction) => row(transaction, `Bank / card → ${accountLabel(transaction.accountId)}`, `funding:${transaction.id}`,
-      `${displayedDate(transaction)} · ${amountLabel(transaction.amount)}`, "Internal PayPal funding · bank match not confirmed",
-      `<pre>${statementText(transaction.description)}</pre>${bookingDateNote(transaction)}`));
+    const funding = unmatched.map((transaction) => row([transaction], `Bank / card → ${accountLabel(transaction.accountId)}`,
+      editorButton(transaction, "PayPal funding", ["No bank payment found"], undefined, "Open")));
     const ruled = transactions.flatMap((transaction) => {
       const rule = ruleTransfers(ledger).get(transaction.id);
       return rule && showTransfers && selected(transaction) && matchesQuery(transaction, query)
-        ? [row(transaction, `${accountLabel(transaction.accountId)} → ${sourceLabels[rule.to]}`, `rule:${transaction.id}`,
-          `${displayedDate(transaction)} · ${amountLabel(transaction.amount)}`, "Always a transfer · no matching receipt",
-          `<pre>${statementText(transaction.description)}</pre>${bookingDateNote(transaction)}`)] : [];
+        ? [row([transaction], `${accountLabel(transaction.accountId)} → ${sourceLabels[rule.to]}`,
+          editorButton(transaction, "Always a transfer", ["No receipt found"], undefined, "Open"))] : [];
     });
     return [...matches, ...funding, ...ruled].sort((a, b) => b.date.localeCompare(a.date)).map(({ html }) => html);
   }
+
+  const transferTable = (rows: string[]) => `<div class="table-scroll transaction-list" role="region" aria-label="Transfers" tabindex="0"><table class="transaction-table">
+    <thead><tr><th>Date</th><th>Accounts</th><th>Match</th><th class="number">Amount</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 
   function transferRules() {
     const rules = ledger.transferRules ?? [];
@@ -477,8 +481,8 @@ export function renderApp(state: AppState, logo: string): string {
       sources.map(({ id, label }) => option(id, label, id === selected)).join("")}</select></label>`;
     return `<div class="transfer-rules">${sectionHeading("Always transfers")}
       <p class="panel-note">Payments out that count as transfers even when the other account doesn't list them. Fees still count as spending.</p>
-      ${rules.map((rule) => { const { from, to, text, since } = rule; return `<div class="transfer"><div><strong>${sourceLabels[from]} → ${sourceLabels[to]}</strong>
-        <p>Statement text contains “${escape(text)}”, from ${since}</p></div><div><button type="button" data-remove-transfer-rule="${escape(JSON.stringify(rule))}">Remove</button></div></div>`; }).join("")}
+      ${rules.map((rule) => { const { from, to, text, since } = rule; return `<div class="connection-row"><span><strong>${sourceLabels[from]} → ${sourceLabels[to]}</strong>
+        <small>Statement text contains “${escape(text)}”, from ${since}</small></span><button type="button" class="danger-outline-button" data-remove-transfer-rule="${escape(JSON.stringify(rule))}">Remove</button></div>`; }).join("")}
       <form class="organize-form" data-transfer-rule>
         <div class="field-grid">${source("from", "From", sources[0].id)}${source("to", "To", sources[1].id)}
           <label>Statement text<input name="text" required minlength="3" maxlength="100" placeholder="PayPal" data-focus="transfer-rule:text"></label>
@@ -552,8 +556,8 @@ export function renderApp(state: AppState, logo: string): string {
       ${state.busy && !state.loading ? '<p class="toast" role="status">Processing…</p>' : ""}
       ${view === "statements" ? "" : bankReminder()}
       ${imports()}${content}
-      ${state.linking && reporting ? linkDialog(ledger, state.linking) : ""}
-      ${edited ? annotationDialog(ledger, edited, false, reporting) : ""}</main>`;
+      ${state.linking ? linkDialog(ledger, state.linking) : ""}
+      ${edited ? annotationDialog(ledger, edited, false) : ""}</main>`;
 }
 
 /** Whether only a bank connection has reported a payment and it still needs a category. */
