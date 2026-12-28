@@ -1,6 +1,6 @@
 ---
 name: bog-reports
-description: The rules behind every number bogwrangler shows, and how to change one safely. Covers how a payment gets its category, payee, reporting date and value in CHF or EUR, internal transfers and transfer rules, repayments, refunds and trips, recurring and yearly payments, investments, balances, category movers, spending pace, places and the map, and the report cache (derived, perTransaction). Use when a report or dashboard figure is added or changed, when the user asks why something counts as spending or as a transfer, or when a rule for categories, transfers, repayments, rates or places must change.
+description: The rules behind every number bogwrangler shows, and how to change one safely. Covers how a payment gets its category, payee, date and value, internal transfers and transfer rules, repayments, refunds and trips, recurring and yearly payments, balances and trends, places and the map, and the report cache. Use when a report or dashboard figure is added or changed, when the user asks why something counts as spending or as a transfer, or when a rule for categories, transfers, repayments, rates or places must change.
 ---
 
 # Reports
@@ -91,7 +91,7 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
 | Evidence | Result |
 |---|---|
 | the counterparty's account number is one of the user's; both legs are exchanges; a provider's own text for a top-up or withdrawal (Revolut, Wise, PayPal) | `high`: a transfer at once |
-| two payments of kind `transfer` with equal amounts and nothing more | `possible`: waits on the Internal transfers page |
+| two payments of kind `transfer` with equal amounts and nothing more | `possible`: waits under the Internal transfers filter |
 | a leg that fits more than one pair | `possible`, for each |
 | a leg linked as a repayment or refund | `possible`, whatever the evidence |
 
@@ -178,26 +178,9 @@ return getOrAdd(cache, JSON.stringify([period.from, period.to, currency, source,
 ## Add or change a rule
 
 1. Find every user: `grep -rn '<name>' src scripts`. `scripts/agent-data.ts` often is one.
-2. Write the case as a test first, with invented payments:
-
-   | Area | Test file |
-   |---|---|
-   | income, expenses, yearly bills, transfers in flows, investments | `tests/flows.test.ts` |
-   | transfer matching, categories, validation | `tests/core.test.ts` |
-   | linking, trip repayments | `tests/links.test.ts` |
-   | people, businesses, refunds | `tests/people.test.ts` |
-   | trips, movers, visits, pace, balances, recurring | `tests/dashboard.test.ts` |
-   | exchange rates | `tests/fx.test.ts` |
-   | towns, areas, calendar | `tests/places.test.ts` |
-
+2. Write the case as a test first, with invented payments, beside similar ones in `tests/`.
 3. Change the function. If agents are told about the rule (`instructions` or a
    tool's description in `scripts/mcp.ts`), update that text (`bog-mcp`).
 4. Compare the real totals before and after, if the user agreed to a change that
    moves them: `report` with `report: "months"` of the `bogwrangler` MCP server
    gives the live figures under the deployed rules. After the deploy, run it again.
-
-## Answer with
-
-1. The rule in one plain sentence, and the function and file that hold it.
-2. Which existing totals move and why, with an invented example before and after.
-3. The test that covers it.

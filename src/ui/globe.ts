@@ -58,27 +58,33 @@ const labelPoints = (labels: { text: string; size: number; at: [number, number] 
 
 function buildStyle(dark: boolean, tiles: boolean, countries?: Countries): StyleSpecification {
   const css = getComputedStyle(document.documentElement);
-  const [water, land, border, text] = ["--map-water", "--map-land", "--map-border", "--muted"].map((name) => css.getPropertyValue(name).trim());
+  const [water, land, border, text, forest, grass, bare, ice, town] = ["water", "land", "border", "text", "forest", "grass", "bare", "ice", "town"]
+    .map((name) => css.getPropertyValue(`--map-${name}`).trim());
   const style: LayerSpecification[] = [{ id: "background", type: "background", paint: { "background-color": water } }];
   if (!tiles) return {
     version: 8, projection: { type: "globe" }, sources: { countries: { type: "geojson", data: countries! } },
     layers: [...style, { id: "land", type: "fill", source: "countries", paint: { "fill-color": land } },
       { id: "borders", type: "line", source: "countries", paint: { "line-color": border, "line-width": 0.7 } }],
   };
-  const flavor = { ...namedFlavor(dark ? "dark" : "light"), background: water, earth: land, water, boundaries: border, country_label: text, state_label: text, ocean_label: text };
-  // Place and sea names stay faint, so the bubbles' own labels read first.
+  const flavor = { ...namedFlavor(dark ? "dark" : "light"), background: water, earth: land, water, boundaries: border, country_label: text, state_label: text, state_label_halo: land, ocean_label: text,
+    landcover: { forest, grassland: grass, scrub: grass, farmland: land, barren: bare, glacier: ice, urban_area: town } };
+  const byZoom = (...stops: number[]) => ["interpolate", ["linear"], ["zoom"], ...stops];
+  const paint: Record<string, object> = {
+    landcover: { "fill-opacity": byZoom(8, 1, 11, 0.3) }, // too coarse up close
+    boundaries_country: { "line-width": byZoom(2, 0.8, 5, 1.8, 9, 2.8), "line-dasharray": [1, 0] },
+    boundaries: { "line-width": byZoom(4, 0.5, 6, 1, 9, 1.4) },
+    // Lighter than the bubbles' own labels, which read first, with an outline that keeps borders off the letters.
+    places_country: { "text-opacity": 0.85, "text-halo-width": 1.5 },
+    places_region: { "text-opacity": 0.85, "text-halo-width": 1.5 },
+  };
   style.push(...layers("world", flavor, { lang: "en" }).filter(({ id }) => physical.has(id))
-    .map((layer) => layer.type === "symbol" ? { ...layer, paint: { ...layer.paint, "text-opacity": 0.5 } } : layer));
-  // Relief goes under water so lakes and seas stay flat.
-  style.splice(style.findIndex(({ id }) => id === "water"), 0, { id: "hillshade", type: "hillshade", source: "terrain",
-    paint: { "hillshade-exaggeration": 0.25, "hillshade-shadow-color": dark ? "#0b120e" : "#7d8a78", "hillshade-highlight-color": dark ? "#3a4a3e" : "#ffffff" } });
+    .map((layer) => ({ ...layer, paint: { ...layer.paint, ...layer.type === "symbol" && { "text-opacity": 0.5 }, ...paint[layer.id] } }) as LayerSpecification));
   return {
     version: 8, projection: { type: "globe" }, glyphs: "/maps/assets/fonts/{fontstack}/{range}.pbf",
     sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 0.4, 7, 0] },
     sources: {
       world: { type: "vector", url: "pmtiles:///maps/basemap.pmtiles", attribution: '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>' },
       reserved: { type: "geojson", data: labelPoints([]) },
-      terrain: { type: "raster-dem", url: "pmtiles:///maps/terrain.pmtiles", encoding: "terrarium", tileSize: 512, attribution: '<a href="https://mapterhorn.com/attribution">Mapterhorn</a>' },
     },
     layers: [...style, reservedLabels],
   };

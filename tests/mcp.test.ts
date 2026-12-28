@@ -4,14 +4,12 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentToken, hashPassword } from "../scripts/auth";
+import { openAuth } from "../scripts/auth";
 import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
 import { runSql } from "../scripts/agent-sql";
 import type { Ledger } from "../src/core/model";
 import { fxQuote, labels, ledger, movement, statement, withPlaces } from "./fixtures";
-
-const hashes = Promise.all([hashPassword("correct horse battery"), hashPassword("another long password")]);
 
 /** A card account with purchases and a repayment, and a second bank a transfer goes to. */
 function sample(): Ledger {
@@ -26,13 +24,15 @@ function sample(): Ledger {
 }
 
 async function fixture(t: TestContext, data = sample()) {
-  const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-")), [alice, bob] = await hashes;
-  const openStore = (user: string) => openSqlite(join(directory, `${user}.sqlite`));
-  const seed = openStore("alice");
+  const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-"));
+  const ledgerPath = (user: string) => join(directory, `${user}.sqlite`);
+  const seed = openSqlite(ledgerPath("alice"));
   seed.save(0, data, Object.keys(data) as (keyof Ledger)[]);
   seed.saveBanks({ app: { id: "app", key: "SECRET-BANK-KEY" }, pending: {}, connections: {} });
   seed.close();
-  const server = createAppServer({ openStore, staticRoot: directory, hostname: "finance.example.ts.net", auth: { users: { alice, bob } } });
+  const auth = openAuth(join(directory, "auth.sqlite"));
+  const [aliceToken, bobToken] = ["alice", "bob"].map((user) => { auth.signIn(user); return auth.newAgentToken(user, "claude"); });
+  const server = createAppServer({ ledgerPath, staticRoot: directory, hostname: "finance.example.ts.net", auth });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     server.closeAllConnections();
@@ -40,7 +40,7 @@ async function fixture(t: TestContext, data = sample()) {
     await rm(directory, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const rpc = (method: string, params: unknown = {}, token = agentToken("alice", alice)) => fetch(`${base}/mcp`, {
+  const rpc = (method: string, params: unknown = {}, token = aliceToken) => fetch(`${base}/mcp`, {
     method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...token && { Authorization: `Bearer ${token}` } },
   });
@@ -53,12 +53,12 @@ async function fixture(t: TestContext, data = sample()) {
     return JSON.parse(result.content[0].text);
   }
   const idOf = async (text: string) => (await call("search_payments", { text, transfers: "include" })).payments[0].id as string;
-  return { directory, base, rpc, message, call, idOf, bobToken: agentToken("bob", bob), wrongToken: agentToken("alice", bob) };
+  return { directory, base, rpc, message, call, idOf, bobToken };
 }
 
 test("the MCP endpoint needs an agent token and keeps users apart", async (t) => {
-  const { base, rpc, message, call, bobToken, wrongToken } = await fixture(t);
-  for (const token of ["", "alice.nonsense", wrongToken, "__proto__.x"]) assert.equal((await rpc("tools/list", {}, token)).status, 401);
+  const { base, rpc, message, call, bobToken } = await fixture(t);
+  for (const token of ["", "nonsense", `${bobToken}x`]) assert.equal((await rpc("tools/list", {}, token)).status, 401);
   assert.equal((await fetch(`${base}/mcp`)).status, 405);
   // The token opens the MCP endpoint only.
   assert.equal((await fetch(`${base}/api/ledger`, { headers: { Authorization: `Bearer ${bobToken}` } })).status, 401);

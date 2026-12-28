@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -24,26 +24,79 @@ export interface LedgerStore {
   saveFile(id: string, bytes: Uint8Array): void;
   /** Copies the database, bank connections included, into `backups` beside it and returns the copy's name. */
   backup(): string;
+  /** The same copy as a file to keep elsewhere. */
+  download(): Uint8Array;
   close(): void;
 }
 
-export function openSqlite(path: string): LedgerStore {
+/** Opens a database only this user can read, with `schema` applied. A file that is no database is left as it is. */
+export function openDatabase(path: string, schema: string) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   closeSync(openSync(path, "a", 0o600));
   const db = new DatabaseSync(path, { timeout: 5000 });
   try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
-      INSERT OR IGNORE INTO revision VALUES (1, 0);
-      CREATE TABLE IF NOT EXISTS ledger_sections (name TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
-      CREATE TABLE IF NOT EXISTS sources_history (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
-      CREATE TABLE IF NOT EXISTS banks (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
-      CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, gzip BLOB NOT NULL) STRICT;
-    `);
+    db.exec(schema);
+    return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+const parseSections = (rows: Record<string, unknown>[]) =>
+  validateLedger({ ...emptyLedger(), ...Object.fromEntries(rows.map(({ name, data }) => [name, JSON.parse(String(data))])) });
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
+  INSERT OR IGNORE INTO revision VALUES (1, 0);
+  CREATE TABLE IF NOT EXISTS ledger_sections (name TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+  CREATE TABLE IF NOT EXISTS sources_history (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+  CREATE TABLE IF NOT EXISTS banks (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
+  CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, gzip BLOB NOT NULL) STRICT;
+`;
+
+/** Runs `use` with the path of a file beside the ledger that only lasts as long. */
+function withFile<T>(path: string, use: (path: string) => T) {
+  const directory = mkdtempSync(join(dirname(path), ".copy-"));
+  try {
+    return use(join(directory, "ledger.sqlite"));
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+}
+
+/** The path for a new copy of a ledger, in `backups` beside it. */
+function backupPath(path: string) {
+  const directory = join(dirname(path), "backups");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return join(directory, `${basename(path, ".sqlite")}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+}
+
+/**
+ * Puts a downloaded copy in the place of a ledger, which may be damaged, and keeps the old file in `backups`.
+ * Throws and changes nothing if the copy isn't one. A store opened before still reads the old file, so close it.
+ */
+export function restoreSqlite(path: string, bytes: Uint8Array) {
+  withFile(path, (copy) => {
+    const restored = `${copy}-restored`;
+    writeFileSync(copy, bytes);
+    const db = openDatabase(restored, schema);
+    try {
+      db.prepare("ATTACH ? AS copy").run(copy);
+      parseSections(db.prepare("SELECT name, data FROM copy.ledger_sections").all());
+      for (const table of ["ledger_sections", "sources_history", "banks", "files"]) db.exec(`INSERT INTO main.${table} SELECT * FROM copy.${table}`);
+    } finally {
+      db.close();
+    }
+    if (existsSync(path)) copyFileSync(path, backupPath(path));
+    // What an interrupted write left would be applied to the new file.
+    rmSync(`${path}-journal`, { force: true });
+    renameSync(restored, path);
+  });
+}
+
+export function openSqlite(path: string): LedgerStore {
+  const db = openDatabase(path, schema);
   const revision = db.prepare("SELECT value FROM revision WHERE id = 1");
   const bump = db.prepare("UPDATE revision SET value = value + 1 WHERE id = 1 AND value = ?");
   const sections = db.prepare("SELECT name, data FROM ledger_sections");
@@ -77,13 +130,20 @@ export function openSqlite(path: string): LedgerStore {
     }
   }
 
+  function backup() {
+    const copy = backupPath(path);
+    // VACUUM INTO writes to an empty file, which keeps the permissions it was made with.
+    closeSync(openSync(copy, "wx", 0o600));
+    db.prepare("VACUUM INTO ?").run(copy);
+    return basename(copy);
+  }
+
   return {
     read(known) {
       return transaction("BEGIN", () => {
         const current = Number(revision.get()!.value);
         if (current === known) return;
-        const stored = Object.fromEntries(sections.all().map(({ name, data }) => [name, JSON.parse(String(data))]));
-        return { revision: current, ledger: validateLedger({ ...emptyLedger(), ...stored }) };
+        return { revision: current, ledger: parseSections(sections.all()) };
       });
     },
     save(expected, ledger, fields, history) {
@@ -114,14 +174,11 @@ export function openSqlite(path: string): LedgerStore {
       return row ? gunzipSync(row.gzip as Uint8Array) : undefined;
     },
     saveFile: (id, bytes) => void saveFile.run(id, gzipSync(bytes)),
-    backup() {
-      const directory = join(dirname(path), "backups"), name = `${basename(path, ".sqlite")}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`;
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      // VACUUM INTO writes to an empty file, which keeps the permissions it was made with.
-      closeSync(openSync(join(directory, name), "wx", 0o600));
-      db.prepare("VACUUM INTO ?").run(join(directory, name));
-      return name;
-    },
+    backup,
+    download: () => withFile(path, (copy) => {
+      db.prepare("VACUUM INTO ?").run(copy);
+      return readFileSync(copy);
+    }),
     close() { db.close(); },
   };
 }

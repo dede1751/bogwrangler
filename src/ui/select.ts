@@ -44,7 +44,7 @@ const placements = new WeakMap<Element, () => void>();
  * field left the screen closes, unless it is being searched.
  */
 function pageMoved(root: ParentNode) {
-  root.querySelectorAll<HTMLElement>(".select-menu:popover-open").forEach((menu) => {
+  root.querySelectorAll<HTMLElement>("[popover]:popover-open").forEach((menu) => {
     const trigger = menu.previousElementSibling as HTMLElement, { top, bottom } = trigger.getBoundingClientRect();
     if (document.activeElement instanceof HTMLInputElement && menu.contains(document.activeElement) || bottom > 0 && top < innerHeight)
       return placements.get(menu)!();
@@ -59,7 +59,12 @@ export function attachSelectMenus(root: ParentNode) {
   // Some keyboards only shrink the visible part of the page.
   for (const type of ["resize", "scroll"]) visualViewport?.addEventListener(type, () => pageMoved(root));
   window.addEventListener("scroll", (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest(".select-menu")) pageMoved(root);
+    if (!(event.target instanceof Element) || !event.target.closest("[popover]")) pageMoved(root);
+  }, true);
+  // A menu of actions follows its button, and is placed just before it shows.
+  root.addEventListener("beforetoggle", (event) => {
+    const menu = event.target as HTMLElement;
+    if (menu.matches(".actions") && (event as ToggleEvent).newState === "open") anchorMenu(menu.previousElementSibling as HTMLElement, menu, 180)();
   }, true);
 }
 
@@ -153,13 +158,13 @@ export function enhanceSelects(root: HTMLElement) {
       menu.hidePopover();
       trigger.focus({ preventScroll: true });
     };
-    // At least wide enough for full option labels under a compact trigger.
-    const place = anchorMenu(trigger, menu, 184);
     const open = () => {
       typed = "";
       if (!list.childElementCount) {
         let previousGroup = "";
+        // A hidden option only names the field.
         list.innerHTML = [...select.options].map((option, optionIndex) => {
+          if (option.hidden) return "";
           const group = option.parentElement instanceof HTMLOptGroupElement ? option.parentElement : undefined;
           const heading = group && group.label !== previousGroup
             ? `<div class="select-group" aria-hidden="true" data-search-heading>${escape(group.label)}</div>` : "";
@@ -171,7 +176,9 @@ export function enhanceSelects(root: HTMLElement) {
       if (search) { search.value = ""; filterOptions(); }
       syncSelect(select);
       menu.showPopover();
-      place();
+      // As wide as its field, or as its longest option where a compact field is narrower.
+      menu.style.width = "max-content";
+      anchorMenu(trigger, menu, Math.min(menu.offsetWidth, 320))();
       const selected = options.find((option) => Number(option.dataset.option) === select.selectedIndex);
       if (!search) return focusOption(selected ?? options[0], "center");
       search.focus({ preventScroll: true });

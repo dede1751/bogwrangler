@@ -7,7 +7,7 @@ import { addFeed, type ApiBalance, type ApiTransaction, type Feed } from "../src
 
 interface App { id: string; key: string }
 interface Connection extends Omit<BankLogin, "fetching"> { session: string; accounts: { uid: string; iban?: string }[]; failures: number }
-/** What the server keeps to fetch from banks. It holds the app's private key, so it stays out of the ledger and its export. */
+/** What the server keeps to fetch from banks. It holds the app's private key, so only the server and a backup file have it. */
 export interface BankState { app?: App; pending: Record<string, { bank: Bank; expires: number }>; connections: Partial<Record<Bank, Connection>> }
 
 export const callbackPath = "/api/banks/callback";
@@ -54,7 +54,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
   store: (state: BankState) => void;
   /** Saves changed sources to the ledger and returns how many payments that added. */
   save: (change: (sources: Blob) => Blob) => Promise<number>;
-  /** Where banks send you back, which must be HTTPS; without it no bank can be connected. */
+  /** Where banks send you back, which must be HTTPS. Without it, as on a development copy, no bank is contacted. */
   callback?: string;
   call?: typeof request;
   now?: () => number;
@@ -90,7 +90,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
 
   async function run(bank: Bank, browser?: string) {
     const { app, connections: { [bank]: connection } } = read();
-    if (!app || !connection) return;
+    if (!app || !connection || !callback) return;
     // A login made or dropped meanwhile leaves this fetch without a connection to report on.
     const current = () => read().connections[bank]?.session === connection.session;
     const report = (change: Partial<Connection>) => { if (current()) edit(({ connections }) => void Object.assign(connections[bank]!, change)); };
@@ -185,7 +185,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
       const { app, connections: { [bank]: connection } } = read();
       edit(({ connections }) => { delete connections[bank]; });
       // The bank forgets the login on its own in time, so a failure here changes nothing.
-      if (app && connection) await call(app, "DELETE", `/sessions/${connection.session}`).catch(() => {});
+      if (app && connection && callback) await call(app, "DELETE", `/sessions/${connection.session}`).catch(() => {});
     },
     /** Fetches every bank whose time has come. */
     async tick() {

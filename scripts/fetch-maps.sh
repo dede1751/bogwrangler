@@ -1,6 +1,6 @@
 #!/bin/sh
-# Downloads the globe's physical map into maps/: land, water and borders from Protomaps (OpenStreetMap), relief from
-# Mapterhorn, and the label fonts. Every area is fetched at the same detail, so the download reveals no location.
+# Downloads the globe's map into maps/: land cover, water, borders and names from Protomaps (OpenStreetMap), and the
+# label fonts. Every area is fetched at the same detail, so the download reveals no location.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -18,15 +18,9 @@ for font in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do
   done
 done
 
-# Each map goes to a temporary file first, so the running app never reads half of one.
-extract() {
-  pmtiles extract "$1" "maps/$2.tmp" --maxzoom="$3"
-  mv "maps/$2.tmp" "maps/$2"
-}
 build=$(curl -fsS https://build-metadata.protomaps.dev/builds.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).at(-1).key))')
 echo "Basemap from Protomaps build $build (about 190 MB)"
-extract "https://build.protomaps.com/$build" basemap.pmtiles 7
-# Relief tiles are 512 pixels wide, so zoom 6 matches the basemap's detail (about 280 MB).
-echo "Relief from Mapterhorn (about 280 MB)"
-extract https://download.mapterhorn.com/planet.pmtiles terrain.pmtiles 6
-echo "Done. Restart the app if it was running without maps: docker compose up -d"
+# Through a temporary file, so the running app never reads half of one.
+pmtiles extract "https://build.protomaps.com/$build" maps/basemap.pmtiles.tmp --maxzoom=7
+mv maps/basemap.pmtiles.tmp maps/basemap.pmtiles
+echo "Done. Reload the app if it is open."

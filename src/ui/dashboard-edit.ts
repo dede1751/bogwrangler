@@ -25,7 +25,7 @@ export function dashboardEditing(root: HTMLElement, state: AppState, render: (fo
   const resizeFocus = (id: DashboardWidget) => `[data-widget-resize="${id}"]:not([hidden])`;
   const cancel = () => {
     state.dashboardEdit = undefined;
-    render("[data-dashboard-edit]");
+    render("#menu-button");
   };
   const cancelGesture = widgetGestures(root, (layout, id, edge) => {
     if (state.dashboardEdit) change(layout, edge ? resizeFocus(id) : `[data-widget-grab="${id}"]`);

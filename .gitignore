@@ -7,7 +7,6 @@ private/
 maps/
 tmp/
 .env*
-!.env.example
 *.tsbuildinfo
 bogwrangler-*.json
 *.pdf

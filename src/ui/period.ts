@@ -46,7 +46,7 @@ export function attachPeriodPicker(root: HTMLElement) {
   const show = (menu: HTMLElement, year: string, focus: string) => {
     menu.innerHTML = yearMenu(year, menu.dataset);
     if (!menu.matches(":popover-open")) menu.showPopover();
-    anchorMenu(menu.parentElement!, menu, 256)();
+    anchorMenu(menu.parentElement!, menu, 220)();
     menu.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
   };
   root.addEventListener("click", (event) => {

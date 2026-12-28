@@ -7,9 +7,12 @@ import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, identifyPeople, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { labelImport } from "./core/imports";
+import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
-import { bankAction, exportLedger, loadBanks, loadFileIds, loadLedger, saveFile, signedInUser, signOut, undoImport, updateLedger } from "./core/storage";
+import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, loadUndo, newAgentToken, restoreBackup, saveFile, signedInUser, signOut, undoImport, updateLedger } from "./core/storage";
+import { replaceToken, restoreLedger } from "./ui/settings";
+import { undoLastImport } from "./ui/sources";
 import { applyImportDraft, previewImport } from "./core/ledger-state";
 import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "./core/ledger";
 import { addTransferRule, decideTransfer, removeTransferRule } from "./core/transfers";
@@ -140,7 +143,7 @@ function closeLink() {
 function closeEditor() {
   const key = state.editing;
   state.editing = undefined;
-  return key === undefined ? undefined : `[data-open-editor="${CSS.escape(key)}"]`;
+  return key === undefined ? undefined : `[data-open-editor="${CSS.escape(key)}"], [id="${CSS.escape(key)}"]`;
 }
 
 function cancelEditor() {
@@ -314,14 +317,39 @@ const actOnBank = (action: string, body: Record<string, string>, notice = "") =>
   if (notice) showToast(notice);
 });
 
-function chooseBankKey() {
-  const input = Object.assign(document.createElement("input"), { type: "file", accept: ".pem" });
-  input.addEventListener("change", async () => {
-    const [file] = input.files!;
-    void actOnBank("setup", { name: file.name, key: await file.text() }, "Enable Banking is set up.");
-  });
+function pickFile(accept: string, use: (file: File) => void) {
+  const input = Object.assign(document.createElement("input"), { type: "file", accept });
+  input.addEventListener("change", () => use(input.files![0]));
   input.click();
 }
+const chooseBankKey = () => pickFile(".pem", async (file) => void actOnBank("setup", { name: file.name, key: await file.text() }, "Enable Banking is set up."));
+/** An empty ledger takes a backup at once; one with payments, or that didn't load, asks first. */
+const chooseBackup = () => pickFile(".sqlite", (file) => {
+  state.backup = file;
+  if (!state.loading && !allTransactions(state.ledger).length) return void restore();
+  state.editing = restoreLedger;
+  render();
+});
+const restore = (form?: HTMLFormElement) => act(async () => {
+  state.ledger = await restoreBackup(state.backup!);
+  disconnected = false;
+  [state.banks, state.files, state.agents] = await loadSources();
+  state.transactionResults = undefined;
+  selectDefaultMonth();
+  showToast("Ledger restored.");
+}, form);
+
+const undo = (form: HTMLFormElement) => act(async () => {
+  state.ledger = await undoImport(state.ledger);
+  state.transactionResults = undefined;
+  showToast("Import undone.");
+}, form);
+
+const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
+  const command = connectCommand(agent, `${location.origin}/mcp`, await newAgentToken(agent));
+  state.agentCommand = { agent, command };
+  state.agents = await loadAgents();
+}, form);
 
 async function importFiles(files: File[]) {
   const { parseAll, sha256 } = await import("./sources");
@@ -408,19 +436,12 @@ const actions: Record<string, () => void> = {
     render();
   },
   "remove-orphans": () => void save((current) => removeOrphanedEdits(current, sourceIssues(current).orphans), "Deleted the edits of missing payments."),
-  "undo-import": () =>
-    void act(async () => {
-      const before = Object.values(state.ledger.sources.documents);
-      state.ledger = await undoImport(state.ledger);
-      const removed = before.filter(({ id }) => !state.ledger.sources.documents[id]).map(({ filename }) => filename);
-      state.transactionResults = undefined;
-      showToast(removed.length ? `Removed ${removed.join(", ")}.` : "Last import undone.");
-    }),
-  export: () => void act(async () => {
-    const url = URL.createObjectURL(await exportLedger());
-    Object.assign(document.createElement("a"), { href: url, download: "bogwrangler-ledger.json" }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  [undoLastImport]: () => void act(async () => {
+    state.undo = await loadUndo();
+    state.editing = undoLastImport;
   }),
+  "download-backup": () => Object.assign(document.createElement("a"), { href: "/api/backup", download: "" }).click(),
+  [restoreLedger]: chooseBackup,
   "sign-out": () => void act(async () => {
     await signOut();
     state.user = undefined;
@@ -510,6 +531,10 @@ root.addEventListener("submit", (event) => {
       // One listed on its own; those inside a business stay with it.
       () => state.organize?.item === rule ? organizeSaved(category === "remove" ? undefined : rule) : undefined);
   }
+  const { confirmed } = form.dataset;
+  if (confirmed === undoLastImport) return void undo(form);
+  if (confirmed === restoreLedger) return void restore(form);
+  if (confirmed?.startsWith(replaceToken)) return void connectAgent(confirmed.slice(replaceToken.length) as Agent, form);
   const removed = form.dataset.organizeDelete;
   if (removed && state.organize) {
     const { tab } = state.organize;
@@ -616,8 +641,16 @@ function chooseVariant(id: DashboardWidget, value: string) {
 
 root.addEventListener("click", (event) => {
   const element = (event.target as Element).closest<HTMLElement>("button, [data-flow]");
-  element?.closest<HTMLElement>("#data-actions:popover-open")?.hidePopover();
+  // The browser handles the menu's own button.
+  if (!element?.matches("[popovertarget]")) root.querySelector<HTMLElement>(".actions:popover-open")?.hidePopover();
   if (!element || state.busy || element.hasAttribute("disabled")) return;
+  const agent = element.dataset.agent as Agent | undefined;
+  if (agent) {
+    // Only a token that exists can stop working.
+    if (!state.agents?.includes(agent)) return void connectAgent(agent);
+    state.editing = replaceToken + agent;
+    return render();
+  }
   const value = (element as HTMLButtonElement).value;
   const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, widgetChoice: choice } = element.dataset;
   if (repayment) return void save((current) => removeRepayment(current, element.dataset.key!, repayment), "Payment unlinked.");
@@ -681,6 +714,7 @@ root.addEventListener("click", (event) => {
     state.transactionResults = undefined;
     state.page = 0;
     state.notice = "";
+    state.agentCommand = undefined;
     render();
     void refreshSharedLedger();
   } else if (organizeTab && organizeTab in organizeTabs) {
@@ -808,13 +842,13 @@ compactChart.addEventListener("change", ({ matches }) => {
 let refreshing = false;
 let refreshedAt = 0;
 let disconnected = false;
-const loadSources = () => Promise.all([loadBanks(), loadFileIds()]);
+const loadSources = () => Promise.all([loadBanks(), loadFileIds(), loadAgents()]);
 render();
 // The ledger shows even if the banks or files fail to load; the next refresh gets those.
 Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger, sources]) => {
   state.ledger = ledger;
   state.user = signedInUser;
-  if (sources) [state.banks, state.files] = sources;
+  if (sources) [state.banks, state.files, state.agents] = sources;
   selectDefaultMonth();
   try {
     const saved = sessionStorage.getItem(filterKey());
@@ -823,6 +857,7 @@ Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger,
   } catch {}
 }).catch((error) => {
   disconnected = true;
+  state.user = signedInUser;
   state.notice = errorMessage(error);
 }).finally(() => {
   state.busy = false;
@@ -837,7 +872,7 @@ Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger,
 
 function deferSharedRefresh() {
   return state.busy || document.hidden || (state.view === "flow" && Boolean(state.dashboardEdit)) || state.pending.length > 0
-    // A refresh replaces the page under an open menu, such as a searchable select or the data menu.
+    // A refresh replaces the page under an open menu, such as a searchable select or the main one.
     || Boolean(root.querySelector(".editor-dialog, .link-dialog, :popover-open")) || [...formControls(root)].some(fieldChanged);
 }
 async function refreshSharedLedger() {
@@ -848,12 +883,13 @@ async function refreshSharedLedger() {
   try {
     const ledger = await loadLedger(), shown = state.banks;
     // The bank connections change with the ledger, or while you look at them.
-    const [banks, files] = !shown || ledger !== previous ? await loadSources()
-      : [state.view === "statements" ? await loadBanks() : shown, state.files];
+    const [banks, files, agents] = !shown || ledger !== previous ? await loadSources()
+      : [state.view === "statements" ? await loadBanks() : shown, state.files, state.agents];
     if (!deferSharedRefresh() && state.ledger === previous && state.banks === shown) {
       const changed = ledger !== previous || JSON.stringify(banks) !== JSON.stringify(shown);
       state.banks = banks;
       state.files = files;
+      state.agents = agents;
       state.ledger = ledger;
       // Payments that arrive in an empty ledger, from another device or after a failed first load.
       if (!allTransactions(previous).length) {

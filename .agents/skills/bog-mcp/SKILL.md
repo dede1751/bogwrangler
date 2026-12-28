@@ -1,6 +1,6 @@
 ---
 name: bog-mcp
-description: Bogwrangler's MCP endpoint at /mcp, through which an agent reads and edits the ledger. Covers how the tools in scripts/mcp.ts are built and saved, the reports and searches in agent-data.ts, the SQL tables behind the query tool, statement uploads, tokens, what agents must never see or do, adding or changing a tool with code to copy, and testing it. Use when an agent tool is added, changed or answers wrongly, when a feature of the app should also work for agents, or when a client can't connect ("An agent token is required").
+description: Bogwrangler's MCP endpoint at /mcp, through which an agent reads and edits the ledger. Covers how its tools are written, the SQL tables behind the query tool, statement uploads, what agents must never see or do, and testing a tool. Use when an agent tool is added, changed or answers wrongly, when a feature of the app should also work for agents, or when a client can't connect ("An agent token is required").
 ---
 
 # The agent endpoint
@@ -9,13 +9,9 @@ description: Bogwrangler's MCP endpoint at /mcp, through which an agent reads an
 open. An agent's edit takes the same path as one from the browser and shows up
 in the app at once. How the user connects a client is in `README.md`, "Agents (MCP)".
 
-| File | What it holds |
-|---|---|
-| `scripts/mcp.ts` | every tool with its inputs, and `instructions`, which each client gets when it connects |
-| `scripts/agent-data.ts` | searches, reports and lists, shaped for agents |
-| `scripts/agent-sql.ts` | runs one `SELECT` in a process of its own |
-| `scripts/auth.ts` | `agentToken` |
-| `scripts/server.ts` | `serveAgent`, and the upload address |
+The tools and the `instructions` each client gets are in `scripts/mcp.ts`, their searches and
+reports in `scripts/agent-data.ts`. `src/core/agents.ts` has the agents that Settings
+connects, with the command for each; a new one also needs a logo in `src/ui/settings.ts`.
 
 List the tools: `grep -oE '\b(read|write|remove)\("[a-z_]+"' scripts/mcp.ts`
 
@@ -26,19 +22,12 @@ List the tools: `grep -oE '\b(read|write|remove)\("[a-z_]+"' scripts/mcp.ts`
 | only reads | `read(...)` | usually runs it without asking | `search_payments` |
 | adds or changes something | `write(...)` | asks, if set to | `label_payments` |
 | deletes, or can't be taken back | `remove(...)` | warns | `delete_item` |
-| shows a key, a session, a password hash or a file path | **never** | | |
+| shows a key, a session, a token or a file path | **never** | | |
 | connects a bank, arranges the dashboard, downloads an original | **not a tool**: it needs the user at a screen | | |
 
 ## How a tool is written
 
-One that reads, from `scripts/mcp.ts`:
-
-```ts
-read("get_payment", "Everything about one payment: labels, repayment and refund links, transfer pairs, and every field each statement printed.",
-  { payment: id("payment"), currency }, ({ payment, currency }) => paymentDetails(access.ledger(), payment, currency));
-```
-
-One that edits:
+From `scripts/mcp.ts`:
 
 ```ts
 write("review_transfer", "Confirms a pair from list_transfers as an internal transfer, or rejects it so both count as ordinary payments.",
@@ -96,9 +85,7 @@ memory, so a restart loses them.
    better among few tools.
 2. Put the reading into `scripts/agent-data.ts` and the registration into `scripts/mcp.ts`.
 3. If agents have to know something for all tools, add it to `instructions`, in a line.
-4. A new file for the server goes into `.dockerignore` as `!scripts/<file>.ts`.
-   Without it the image build fails with `Cannot find module`.
-5. Test it in `tests/mcp.test.ts`. `fixture(t)` starts a server on an invented ledger:
+4. Test it in `tests/mcp.test.ts`. `fixture(t)` starts a server on an invented ledger:
    ```ts
    test("agents ...", async (t) => {
      const { call, idOf } = await fixture(t);
@@ -108,20 +95,13 @@ memory, so a restart loses them.
      await assert.rejects(call("label_payments", { payments: [{ payment: id, category: "Nope" }] }), /None of the categories/);
    });
    ```
-6. If agents can now do something new, say so in `README.md`, "Agents (MCP)".
 
 ## Check the result
 
-```sh
-node --import tsx --test tests/mcp.test.ts
-npm run build                      # the bundle must build with the new imports too
-```
-
-To call the tools by hand, start `bog-preview` and, in its folder:
+To call the tools by hand, start `bog-preview`, which needs no token:
 
 ```sh
-token=$(node --env-file=.env --import tsx scripts/server.ts agent-token demo)
-curl -s http://localhost:8789/mcp -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+curl -s http://localhost:8789/mcp -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"overview","arguments":{}}}'
 ```
@@ -132,13 +112,6 @@ change, and an edit there is real. Never test on it.
 
 | A client gets | Cause |
 |---|---|
-| 401 `An agent token is required.` | no token, or one from before the password was changed. Get a new one (`bog-deploy`) |
-| 403 `Host is not allowed.` | the address isn't localhost or `BOGWRANGLER_HOST` |
+| 401 `An agent token is required.` | no token, one that a newer token ended, or over 30 days after the last sign-in. The user signs in, or creates one in Settings |
 | the old tools, after a deploy | it read the list when it connected. Reconnect it |
 | 404 `This upload address has expired.` | over an hour, or the server restarted. Call `start_import` again |
-
-## Answer with
-
-1. What an agent can now ask or do, with an example call on invented data.
-2. Whether it reads, changes or deletes, and how to take it back.
-3. That clients see it only after a deploy and a reconnect.

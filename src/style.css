@@ -5,6 +5,9 @@
   color-scheme: light;
   font-size: 15px;
   font-synthesis: none;
+  /* Safari enlarges some of the text when a phone is turned sideways. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   font-variant-numeric: tabular-nums;
   --text: #29372a;
   --logo-green: #416b52;
@@ -30,7 +33,13 @@
   --trip-destination: #c98a3a;
   --map-water: #dce8e4;
   --map-land: #f7f9f2;
-  --map-border: #b7c4b1;
+  --map-border: #7d9476;
+  --map-text: var(--muted);
+  --map-forest: #d3e3cd;
+  --map-grass: #e8efdc;
+  --map-bare: #efe8d6;
+  --map-ice: #f4f8fb;
+  --map-town: #e2e1da;
   --map-home: #2f7d5b;
   --map-trip: #d0782f;
   --investment: #347668;
@@ -68,7 +77,12 @@
   --trip-destination: #dfb36f;
   --map-water: #17221d;
   --map-land: #2a362c;
-  --map-border: #4d5f4e;
+  --map-border: #869c84;
+  --map-forest: #22382b;
+  --map-grass: #303f2e;
+  --map-bare: #3b3a2e;
+  --map-ice: #4b5a57;
+  --map-town: #3a413c;
   --map-home: #6fbf95;
   --map-trip: #e39a52;
   --investment: #6fb3a3;
@@ -139,9 +153,11 @@ header,
 main {
   max-width: 1600px;
   margin: auto;
-  padding: 10px var(--gutter);
+  padding: 10px max(var(--gutter), env(safe-area-inset-right)) 10px max(var(--gutter), env(safe-area-inset-left));
 }
+/* The page reaches under a phone's status bar, notch and home line, so what sits at an edge adds their size. */
 header {
+  padding-top: calc(10px + env(safe-area-inset-top));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -155,22 +171,17 @@ header {
   overflow: hidden;
   clip-path: inset(50%);
 }
-/* Every page starts with its title, then the filters and actions that apply to it. */
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 18px 0 14px;
-}
-.page-hint { flex-basis: 100%; margin-top: -4px; }
+main { padding-top: 12px; }
+main > section { margin-top: 0; }
+.page-hint { margin-bottom: 8px; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .filters label { display: block; }
 .filters .select-control { width: auto; }
-.filters .select-trigger { max-width: 190px; }
-/* Where the dashboard's filters don't fit beside its title, they take their own row and its action stays with the title. */
-@media (min-width: 900px) and (max-width: 1179px) {
-  .page-header .filters:has(.switch) { order: 1; flex-basis: 100%; }
+/* Room for the longest bank, so the bar stays still and the menu is as wide as its field. */
+@media (min-width: 900px) { .filters :has(> #source) > .select-trigger { width: 166px; } }
+/* What a page reports on sits in the bar, so its content starts right below. Short of room, it gets a row there. */
+@media (max-width: 1279px) {
+  header .filters { order: 1; flex-basis: 100%; }
 }
 /* A switch reads as a setting, apart from the bordered dropdowns beside it. Smaller switches set the track's size, the knob's, and where the track starts. */
 .switch {
@@ -215,14 +226,11 @@ header {
 @media (prefers-reduced-motion: no-preference) {
   .switch::before, .switch::after { transition: left 140ms ease-out, background-color 140ms; }
 }
-.text-icon-button { display: inline-flex; align-items: center; gap: 6px; }
-.quiet-button.text-icon-button { font-weight: 500; }
 .select-trigger .compact-label { display: none; }
 
 .wordmark {
   display: block;
-  width: 150px;
-  height: 48px;
+  height: 44px;
   margin-inline-end: 12px;
 }
 nav {
@@ -238,10 +246,12 @@ nav button {
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
-  padding-inline: 18px;
+  padding-inline: 14px;
 }
+nav svg { display: none; }
 @media (hover: hover) { nav button:not([aria-current]):hover { background: var(--surface-soft); border-color: transparent; } }
 nav button[aria-current],
+.icon-button[aria-current],
 .segmented-control [aria-pressed="true"],
 .payee-row[aria-pressed="true"],
 .trend-month[aria-pressed="true"] {
@@ -258,8 +268,8 @@ section {
 }
 h1 {
   font-size: clamp(19px, 2.4vw, 24px);
-  margin: 0 auto 0 0;
-  line-height: 44px;
+  margin: 4px 0 12px;
+  line-height: 1.3;
   font-weight: 600;
 }
 h2 {
@@ -382,29 +392,28 @@ input[type="search"] {
 .transaction-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) max-content;
-  align-items: end;
   gap: 12px;
   margin: 0 0 14px;
 }
 .transaction-filters > label { min-width: 0; }
 .transaction-filters input { width: 100%; }
 .filter-actions {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 13px;
 }
+/* Its label ends where the list below does. */
+.filter-actions button { margin-inline-end: -13px; font-size: inherit; }
 @media (max-width: 600px) {
   .transaction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .transaction-filters > label:first-child,
   .filter-actions { grid-column: 1 / -1; }
+  .filter-actions { margin-block: -10px; }
   .transaction-filters .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 4px; padding-inline-start: 8px; font-size: 14px; }
   .transaction-filters .select-trigger .full-label { display: none; }
   .transaction-filters .select-trigger .compact-label { display: block; }
-  .filter-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
 }
 table {
   width: 100%;
@@ -520,14 +529,26 @@ pre {
   margin-top: 16px;
 }
 /* Sources reuses Organize's list and detail. */
-.source-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.organize-list .source-item { flex-direction: row; justify-content: space-between; gap: 12px; padding-block: 9px; }
+.source-item > span { display: grid; align-content: start; justify-items: start; gap: 3px; }
+.source-item small { white-space: nowrap; }
+.source-item > .source-amounts { flex: none; justify-items: end; }
+/* What a confirmation is about, with the files it names right below the line that says what happens to them. */
+.annotation-form > :is(p, ul) { margin: 0; }
+.annotation-form > ul { display: grid; gap: 4px; margin-top: -8px; padding: 0; list-style: none; font-weight: 600; overflow-wrap: anywhere; }
+/* An action on the whole list, set apart from its rows by a line across the panel. */
+.list-footer { margin: 4px -4px 0; padding: 4px 4px 0; border-top: 1px solid var(--border); }
+.organize-list .list-footer button { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); }
+@media (hover: hover) { .organize-list .list-footer button:hover { background: var(--surface-soft); } }
 .source-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Level with the bank's name, which is not as tall. */
+.organize-heading .link-button { margin-block: -11px; }
 .source-dialog .organize-heading { flex-wrap: wrap; }
 .source-dialog .organize-heading > div:first-child:not(:only-child):has(small) { flex-basis: 100%; }
 .tag-warn { color: var(--expense); background: color-mix(in srgb, var(--expense) 12%, var(--surface)); border-color: color-mix(in srgb, var(--expense) 40%, var(--surface)); }
 .organize-payments.statement-list { grid-template-columns: minmax(0, 1fr) auto; }
 .statement-list > li { min-height: 56px; }
-.file-links { display: flex; gap: 8px; }
+.file-links { display: flex; justify-content: end; gap: 8px; }
 .file-link { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--control-radius); color: var(--muted); font-size: 13px; font-weight: 600; text-decoration: none; }
 span.file-link { border-color: transparent; }
 a.file-link { color: var(--accent); }
@@ -535,10 +556,21 @@ a.file-link { color: var(--accent); }
 .setup-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 0; padding-left: 20px; }
 .setup-steps p { margin: 0; }
 .setup-steps p + * { margin-top: 8px; }
-.setup-steps .copy-field { width: min(560px, 100%); }
-.copy-field { display: flex; gap: 8px; margin-top: 8px; }
-.copy-field input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; }
-.bank-reminder { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: 0 0 12px; font-weight: 600; }
+/* Settings: one row for each subject, its buttons where every list has them and its fields below. */
+.settings { padding-block: 0; }
+.setting { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 76px; padding-block: 16px; }
+.setting + .setting { border-top: 1px solid var(--border); }
+.setting > div:first-child { flex: 1 1 88px; }
+.setting h2 { margin: 0; }
+.setting-body { flex-basis: 100%; min-width: 0; }
+.agents { margin: 0; padding: 0; list-style: none; }
+.agents li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding-block: 6px; }
+.agents .copy-field { grid-column: 1 / -1; padding-bottom: 6px; }
+.copy-field { display: flex; align-items: end; gap: 8px; }
+.copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
+.copy-field input { font-family: ui-monospace, monospace; font-size: 14px; }
+/* Its link's height makes most of the space around it. */
+.bank-reminder { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -8px 0 4px; font-weight: 600; }
 main a { color: var(--accent); }
 .source-issues { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
 .source-issues li > button { display: block; margin-top: 6px; }
@@ -575,6 +607,7 @@ main a { color: var(--accent); }
   overflow-wrap: anywhere;
 }
 .notice {
+  margin: 0 0 12px;
   padding: 10px 12px;
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, var(--surface));
@@ -585,66 +618,84 @@ main a { color: var(--accent); }
   color: var(--danger);
   white-space: pre-line;
 }
+/* Every menu looks the same: dropdowns, the period and the main menu. An item's corners follow the menu's, and its text
+   starts below its field's. */
 .actions,
 .select-menu {
   position: fixed;
+  inset: auto;
   margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   color: var(--text);
   background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: calc(var(--control-radius) + 4px);
   box-shadow: var(--popover-shadow);
 }
-.actions {
-  display: grid;
-  gap: 8px;
-  inset: 64px max(var(--gutter), calc((100% - 1600px) / 2 + var(--gutter))) auto auto;
-  width: min(260px, calc(100vw - 24px));
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
+:where(.actions, .period-menu) button,
+.select-option {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
 }
-.actions:not(:popover-open) { display: none; }
-.actions button {
-  text-align: left;
-  font-size: 14px;
-  border-color: transparent;
-  padding-inline: 10px;
-}
+.select-option { display: block; width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+@media (hover: hover) { :where(.actions, .period-menu) button:where(:not([aria-disabled], :disabled)):hover, .select-option:hover { background: var(--surface-soft); } }
+:where(.actions, .period-menu) button:focus-visible, .select-option:focus-visible { outline-offset: -2px; }
+.actions [aria-current], .period-menu [aria-pressed="true"], .select-option[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+/* Its button stays marked while a menu is open. */
+button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--accent-border); background-color: var(--accent-soft); }
+.actions:popover-open { display: grid; }
+.actions strong { padding: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.actions hr { width: calc(100% + 8px); margin: 4px -4px; border: 0; border-top: 1px solid var(--border); }
+.actions button { display: flex; align-items: center; gap: 10px; }
 @media (max-width: 899px) {
+  :where(.actions, .period-menu) button, .select-option { min-height: 44px; }
   header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
-    padding-block: 8px 6px;
+    gap: 6px;
+    padding-block: calc(6px + env(safe-area-inset-top)) 6px;
   }
-  .actions { top: 70px; }
-  .wordmark { width: min(196px, 100%); height: auto; margin: 0; }
+  .wordmark { margin-inline-end: auto; }
+  /* A bar in reach of the thumb. What scrolls or pops up at the bottom stays clear of it. */
+  :root { --nav-height: calc(56px + env(safe-area-inset-bottom)); scroll-padding-bottom: var(--nav-height); }
   nav {
-    order: 1;
-    grid-column: 1 / -1;
-    grid-auto-columns: minmax(0, 1fr);
-    gap: 2px;
+    position: fixed;
+    z-index: 20;
+    inset: auto 0 0;
+    height: var(--nav-height);
+    box-sizing: border-box;
+    grid-auto-columns: minmax(0, 120px);
+    justify-content: center;
+    gap: 0;
     margin: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    background: var(--surface);
   }
-  nav button { padding-inline: 1px; }
-  .page-header { margin-block: 12px 10px; }
-  .page-header .filters {
-    order: 1;
-    flex-basis: 100%;
+  /* The current page is marked as in Organize's tabs, with a line on the bar's edge. */
+  nav button, nav button[aria-current] { display: grid; justify-items: center; align-content: center; gap: 4px; margin-top: -1px; padding: 0; border: 0; border-top: 2px solid transparent; border-radius: 0; background: none; font-size: 11px; line-height: 1.2; font-weight: 500; }
+  nav button[aria-current] { border-top-color: var(--accent); font-weight: 600; }
+  nav button:focus-visible { outline-offset: -4px; }
+  nav svg { display: block; }
+  main { padding-block: 10px calc(var(--nav-height) + 16px); }
+  header .filters {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
   }
-  /* A lone picker, such as Organize's currency, stays beside the title. */
-  .page-header .title-filters { order: 0; flex-basis: auto; display: flex; }
-  .page-header .title-filters .select-control { width: auto; }
   .filters .select-control { width: 100%; }
-  /* The dashboard's two settings share a row under the dropdowns. */
-  .filters .switch { --switch-start: 0px; grid-column: span 2; justify-self: start; gap: 6px; padding-inline-end: 4px; font-size: 13px; white-space: normal; text-align: start; }
   .filters .select-trigger { --chevron-inset: 7px; --chevron-size: 12px; --chevron-gap: 3px; padding-block: 8px; padding-inline-start: 8px; font-size: 14px; }
   .filters .period-control { grid-column: span 2; }
   .filters .period-control > .select-trigger { flex: 1; width: 0; }
   .filters .period-arrow { width: 38px; }
   .filters .select-trigger .full-label { display: none; }
   .filters .select-trigger .compact-label { display: block; }
+}
+/* A phone on its side has the room beside the logo, and little height. */
+@media (min-width: 700px) and (max-width: 899px) {
+  header .filters { order: 0; flex: 1 1 0; }
 }
 @media (max-width: 600px) {
   input, textarea { font-size: 16px; }
@@ -840,44 +891,16 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.select-menu {
-  inset: auto;
-  padding: 4px;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  border: 1px solid var(--control-border);
-  border-radius: var(--control-radius);
-}
-.select-option {
-  display: block;
-  width: 100%;
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.select-option[aria-selected="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-weight: 600;
-}
-.select-menu:has(input) { scroll-padding-top: 48px; }
+.select-menu:has(input) { scroll-padding-top: 52px; }
 .select-menu input[type="search"] {
   position: sticky;
   top: 0;
   width: 100%;
+  margin-bottom: 4px;
+  padding-inline: 7px;
   z-index: 1;
   /* Covers the menu's padding, where options would show above the field. */
   box-shadow: 0 0 0 4px var(--surface);
-}
-@media (hover: hover) { .select-option:hover { color: var(--on-accent); background: var(--accent); outline: none; } }
-.select-option:focus-visible {
-  color: var(--on-accent);
-  background: var(--accent);
-  outline: none;
 }
 /* The period reads as one control: its menu in the middle, an arrow to the neighbouring months on each side. */
 .period-control { display: flex; }
@@ -886,22 +909,18 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
 .period-control > .period-arrow:first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
 .period-control > .period-arrow:last-child { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
 /* Centred between the arrows, so without the chevron that would push it aside. */
-.filters .period-control > .select-trigger { position: relative; width: 178px; margin-inline: -1px; padding-inline: 4px; background-image: none; text-align: center; }
+.filters .period-control > .select-trigger { position: relative; width: 142px; margin-inline: -1px; padding-inline: 4px; background-image: none; text-align: center; }
 .period-arrow { display: grid; place-items: center; flex: none; width: 40px; padding: 0; color: var(--muted); }
 .period-arrow[aria-disabled] { cursor: default; }
 @media (hover: hover) { .period-control > [aria-disabled]:hover { background: var(--surface); border-color: var(--control-border); } }
 .period-arrow[aria-disabled] svg { opacity: 0.35; }
-.period-menu { padding: 8px; }
-.period-menu button { border-color: transparent; background: transparent; }
 .period-year { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .period-months { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.period-spans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.period-spans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 4px -4px 0; padding: 4px 4px 0; border-top: 1px solid var(--border); }
 :is(.period-months, .period-spans) button { padding-inline: 4px; }
-.period-months [aria-current] { border-color: var(--accent-border); }
-@media (hover: hover) { .period-menu button:not([aria-disabled], :disabled):hover { background: var(--surface-soft); } }
-.period-menu [aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.period-months [aria-current] { box-shadow: inset 0 0 0 1px var(--accent-border); }
 .select-group {
-  padding: 8px 10px 4px;
+  padding: 8px 8px 4px;
   font-size: 12px;
   color: var(--muted);
   font-weight: 600;
@@ -973,7 +992,7 @@ button.danger-button {
 .link-list small { margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }
 .link-list button > span:last-child { font-weight: 650; }
 @media (max-width: 600px) {
-  .link-dialog { width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .link-dialog { width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; padding-top: max(var(--dialog-padding), env(safe-area-inset-top)); padding-bottom: max(var(--dialog-padding), env(safe-area-inset-bottom)); }
 }
 
 .totals:is(.person-amounts, .trip-amounts) { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 420px; margin-bottom: 14px; }
@@ -1020,6 +1039,7 @@ button.danger-button {
   border-color: var(--accent-border);
 }
 .organize-list { display: grid; gap: 8px; }
+.organize-filters { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 8px; }
 .organize-list ul {
   margin: 0;
   padding: 4px;
@@ -1102,9 +1122,12 @@ button.danger-button {
 @media (max-width: 359px) {
   .organize-tabs button { flex-basis: 33%; }
 }
+.flow-tooltip:not(:popover-open) { display: none; }
 .flow-tooltip {
   position: fixed;
-  z-index: 100;
+  inset: auto;
+  margin: 0;
+  color: var(--text);
   display: grid;
   gap: 2px;
   /* Its own width at the window's edge too, where the default would shrink it to what is left. */
@@ -1144,6 +1167,7 @@ button.danger-button {
   font-weight: 600;
   pointer-events: none;
 }
+@media (max-width: 899px) { .toast { bottom: calc(var(--nav-height) + 12px); } }
 
 .dashboard {
   display: grid;
@@ -1160,14 +1184,22 @@ button.danger-button {
 }
 /* On desktop a full-width summary becomes a slim strip of totals. */
 @media (min-width: 900px) {
-  [data-widget="summary"][data-width="row"] { padding-block: 10px; }
-  [data-widget="summary"][data-width="row"]:not([data-widget-edit]) .widget-heading { display: none; }
-  /* While editing, the strip keeps its height: its move and remove buttons sit at its right end instead of a heading. */
-  [data-widget="summary"][data-width="row"][data-widget-edit] .widget-heading { position: absolute; inset: 50% 12px auto auto; margin: 0; transform: translateY(-50%); }
-  [data-widget="summary"][data-width="row"][data-widget-edit] .widget-heading h2 { display: none; }
-  [data-widget="summary"][data-width="row"][data-widget-edit] .totals { margin-inline-end: 84px; }
-  [data-widget="summary"][data-width="row"] .totals div { padding-block: 4px; background: none; }
-  [data-widget="summary"][data-width="row"] .totals div:nth-child(even) { border-inline-start: 1px solid var(--border); border-radius: 0; }
+  :where(:not(.layout-phone) > .dashboard-grid) > [data-widget="summary"][data-width="row"] {
+    padding-block: 10px;
+    &:not([data-widget-edit]) { display: flex; align-items: center; gap: 12px; }
+    .totals { flex: 1; }
+    /* An amount stays on one line beside the switches. */
+    .totals dd { font-size: clamp(16px, 2cqw, 22px); }
+    .totals div { padding-block: 4px; background: none; }
+    .totals div:nth-child(even) { border-inline-start: 1px solid var(--border); border-radius: 0; }
+    .counting { grid-template-columns: auto; margin: 0; }
+    /* While editing, the strip keeps its height: its move and remove buttons sit at its right end instead of a heading. */
+    &[data-widget-edit] {
+      .widget-heading { position: absolute; inset: 50% 12px auto auto; margin: 0; transform: translateY(-50%); }
+      .widget-heading h2 { display: none; }
+      .totals { margin-inline-end: 84px; }
+    }
+  }
 }
 /* Cards get their position and width from the layout script. */
 .dashboard-grid { --widget-gap: 12px; position: relative; overflow-anchor: none; }
@@ -1194,11 +1226,21 @@ button.danger-button {
 .dashboard-widget .totals div:nth-child(3) { background: var(--accent-soft); }
 .dashboard-widget .totals div:nth-child(3):has(.amount-expense) { background: color-mix(in srgb, var(--expense) 10%, var(--surface)); }
 @media (min-width: 900px) {
-  .widget-heading :is(.switch, .select-trigger), .widget-heading .segmented-control button { min-height: 28px; padding-block: 2px; }
+  :is(.widget-heading, .counting) .switch, .widget-heading .select-trigger, .widget-heading .segmented-control button { min-height: 28px; padding-block: 2px; }
   .widget-heading .segmented-control { margin-block: -4px; }
 }
-:is(.widget-heading, .dashboard-edit-bar) .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 8px; padding-inline-start: 10px; font-size: 13px; }
-.widget-heading .switch { font-size: 13px; --switch-width: 30px; --switch-height: 18px; --switch-knob: 12px; --switch-start: 4px; padding-inline-end: 6px; gap: 8px; }
+:is(.widget-heading, .dashboard-edit-bar) .select-option { font-size: 13px; }
+:is(.widget-heading, .dashboard-edit-bar) .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 8px; padding-inline-start: 12px; font-size: 13px; }
+:is(.widget-heading, .counting) .switch { font-size: 13px; --switch-width: 30px; --switch-height: 18px; --switch-knob: 12px; --switch-start: 4px; padding-inline-end: 6px; gap: 8px; }
+/* Its label ends where the card's content does. */
+.widget-heading .switch { margin-inline-end: -7px; }
+/* The totals speak for themselves, so their card shows no title. */
+[data-widget="summary"]:not([data-widget-edit]) .widget-heading { position: absolute; clip-path: inset(50%); }
+/* Two halves, so each switch starts at the edge of the total above it. */
+.counting { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; margin-block: 8px -6px; }
+.counting .switch { justify-self: start; margin-inline-start: calc(-1px - var(--switch-start)); padding-inline-end: 0; gap: 6px; text-align: left; white-space: normal; line-height: 1.2; }
+@media (max-width: 899px) { .counting { margin-block: 0 -14px; } }
+.dashboard > .counting { grid-template-columns: auto auto; justify-content: start; column-gap: 16px; margin: 0; }
 .widget-empty { margin: 0; padding: 16px; border-radius: var(--control-radius); background: var(--surface-soft); color: var(--muted); font-size: 14px; }
 .totals {
   display: grid;
@@ -1340,7 +1382,7 @@ button.danger-button {
   font-size: 11px;
   white-space: nowrap;
 }
-.widget-heading .select-control { flex: 0 1 170px; width: auto; max-width: 52%; }
+.widget-heading .select-control { flex: 0 1 176px; width: auto; max-width: 54%; }
 .pace-chart { padding-bottom: 24px; }
 .pace-plot {
   position: relative;
@@ -1461,7 +1503,7 @@ button.danger-button {
 }
 .dashboard-edit-bar {
   position: sticky;
-  top: 8px;
+  top: calc(8px + env(safe-area-inset-top));
   z-index: 10;
   display: flex;
   flex-wrap: wrap;
@@ -1549,6 +1591,9 @@ button.danger-button {
 
 @container widget (max-width: 520px) {
   .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container widget (max-width: 320px) {
+  .counting .switch { font-size: 12px; }
 }
 @container widget (max-width: 400px) {
   .trend-chart { --axis: 28px; }

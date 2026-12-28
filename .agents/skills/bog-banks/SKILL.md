@@ -1,6 +1,6 @@
 ---
 name: bog-banks
-description: Bogwrangler's bank connections through Enable Banking, for Intesa, PayPal and Revolut. Covers setting up the app key and logging in, when and how far back the server fetches, retries, rate limits and ended logins, how a feed's rows become payments, what each bank's feed leaves out, every connection error with its fix, adding a bank, and testing with invented rows instead of calling a bank. Use when a connection fails, stops, or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or when the user wants another bank or more frequent updates.
+description: Bogwrangler's bank connections through Enable Banking, for Intesa, PayPal and Revolut. Covers setting up and logging in, when the server fetches, how a feed's rows become payments, what each bank's feed leaves out, every connection error with its fix, adding a bank, and testing with invented rows. Use when a connection fails, stops, or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or when the user wants another bank or more frequent updates.
 ---
 
 # Bank connections
@@ -10,22 +10,17 @@ stay the record**: when one covers a day, it replaces what the connection said
 about it (`bog-imports`, "Merging"). So a small inaccuracy in a feed is
 acceptable; a feed that changes payments a statement already has isn't.
 
-| File | What it does |
-|---|---|
-| `scripts/banks.ts` | requests to Enable Banking, login, schedule, stored state |
-| `src/sources/enablebanking.ts` | `addFeed`: one fetch's rows to observations, with one reader per bank in `readers` |
-| `src/core/banks.ts` | the types that the browser and the server share |
-| `src/ui/sources.ts` | setup steps, status and buttons on the Sources page |
+`scripts/banks.ts` has the requests, logins and schedule, `src/sources/enablebanking.ts` the
+reading of rows (`addFeed`, with one reader per bank in `readers`).
 
-The key, sessions and pending logins are in the SQLite table `banks`. They never
-enter the ledger, its API, the export or the agent tools. A database **backup
-does contain them**. Never print that table.
+The key, sessions and pending logins are in the SQLite table `banks`, never in the
+ledger or the agent tools. A **backup does contain them**. Never print that table.
 
 ## Setting up and logging in
 
-What the user does, once, following the steps on the Sources page:
+What the user does, once, following the steps in Settings:
 1. Register a production app at Enable Banking with the redirect URL
-   `https://<BOGWRANGLER_HOST>/api/banks/callback`, and link their bank accounts to it.
+   `<PUBLIC_URL>/api/banks/callback`, and link their bank accounts to it.
 2. Choose the key file it downloads. The file is named after the app's ID, which
    is why it must keep its name.
 3. Press Connect for a bank and log in there. This is valid for 180 days. Sources
@@ -35,7 +30,7 @@ What happens at a login:
 
 ```
 connect  ─ /auth ─► the bank's address, with a random state valid once, for 30 minutes
-bank     ─ redirect ─► /api/banks/callback     needs no session: a strict cookie isn't sent from another site
+bank     ─ redirect ─► /api/banks/callback     needs no session, which may have ended meanwhile
 app      ─ POST ─► /api/banks/finish ─ /sessions ─► stores the session, starts the first fetch at once
 ```
 
@@ -96,15 +91,15 @@ login. If you meet one, compare it with the statement and add it to the table ab
 
 Look at the error per bank on the Sources page, or `bank_connections` in
 `list_sources` of the `bogwrangler` MCP server. Causes outside Enable Banking are
-in `docker compose logs bogwrangler`.
+in the server's log.
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Set up Enable Banking first.` | no key stored, or no `BOGWRANGLER_HOST` | the user chooses the key file; check the HTTPS address |
+| `Set up Enable Banking first.` | no key stored | the user chooses the key file |
 | `Keep the key file's name, which is the app's ID.` | renamed download | the user downloads it again, or renames it back |
 | `That file is not an Enable Banking key.` | another file | |
-| `The redirect URL is missing from your Enable Banking app.` | the callback was removed there, or the host changed | the user adds `https://<BOGWRANGLER_HOST>/api/banks/callback` |
-| `This server has no HTTPS address yet.` | `BOGWRANGLER_HOST` is empty | `bog-deploy`, "Users, access and maps" |
+| `The redirect URL is missing from your Enable Banking app.` | the callback was removed there, or the host changed | the user adds `<PUBLIC_URL>/api/banks/callback` |
+| `This server has no HTTPS address yet.` | the server runs with `--dev-user`, where banks are off | |
 | `That app is for the sandbox. Register one for production.` | wrong kind of app | the user registers a new one |
 | `Add ... to the app's redirect URLs, then choose the file again.` | the callback isn't registered, or the host changed | the user adds the address shown |
 | `The app is not active yet. ...`, `No accounts are linked to your Enable Banking app yet.` | no account linked | the user links one at Enable Banking |
@@ -154,9 +149,3 @@ statement then feed. All three must give one payment with one ID.
    uses for that bank, fill them the same way, and the IDs match by themselves.
    Otherwise put its reference in `ids` and rely on `matchFeed`.
 4. Compare a fetch with a statement of the same days before calling it done.
-
-## Answer with
-
-1. What the bank sent and what the app made of it, in masked or invented terms.
-2. Whether existing payments change their ID or label.
-3. What the user has to do: log in, link an account, or import a statement.

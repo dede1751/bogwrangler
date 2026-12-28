@@ -148,6 +148,13 @@ test("nothing shows as zero before the ledger has loaded", () => {
   }
 });
 
+test("a backup can be restored while the ledger can't load, and asks first", () => {
+  const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, view: "settings", busy: false, loading: true, ...extra }).split("<main>")[1];
+  assert.match(page(), /id="settings:restore"/);
+  assert.doesNotMatch(page(), /0 payments|Connect<|Download</);
+  assert.match(page({ editing: "settings:restore", backup: new File([], "old.sqlite") }), /old\.sqlite takes the place of the ledger on the server\./);
+});
+
 test("chart details page through a large selection, apart from the Transactions page", () => {
   const payments = Array.from({ length: 51 }, (_, i) => movement(`coffee-${i}`, "bank", -100, "CHF", "payment"));
   const ledger = makeLedger([statement("statement", payments)]);
@@ -215,7 +222,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   assert.match(retainedPage, /Custom &lt;gift&gt;/);
   assert.match(retainedPage, /<pre>Unlabeled payment<\/pre>/);
   assert.deepEqual(ids({ ledger: edited, query: "custom <gift>" }), transactionResults);
-  assert.match(retainedPage, /id="refresh-results">Refresh results/);
+  assert.match(retainedPage, /id="refresh-results"[^>]*>Refresh results/);
   assert.deepEqual(ids({ ...filteredState, ledger: edited }), []);
   assert.deepEqual(ids({ ...filteredState, transactionResults: [] }), []);
   const removed = structuredClone(edited);
@@ -300,7 +307,7 @@ test("every dashboard widget renders before the ledger loads and with synthetic 
   for (const html of [hiddenApril, hiddenFebruary, dashboard("2026", true), dashboard("", true)]) {
     const amounts = html.match(/CHF\s?-?[\d’',]+(?:\.\d+)?(?![\d%.’',])/g)?.filter((amount) => !amount.endsWith("888.88")) ?? [];
     assert.deepEqual(amounts, []);
-    assert.match(html, /id="hide-amounts"[^>]+aria-pressed="true"/);
+    assert.match(html, /id="hide-amounts"[\s\S]*?Show amounts/);
   }
   assert.match(hiddenApril, /<dt>Expenses<\/dt><dd class="amount-expense">30%<\/dd>/);
   assert.match(hiddenApril, /class="hidden-amount"/);
@@ -362,6 +369,8 @@ test("import review shows on every page with only the new transactions, and a fi
     assert.match(html, /<h2>Import review<\/h2>[\s\S]*<small>2026-02-01 to 2026-03-31<\/small>[\s\S]*1 new transaction\./, view);
   }
   assert.match(renderApp({ ...state, view: "statements", ledger: data }), /id="undo-import"/);
+  const asking = renderApp({ ...state, view: "statements", ledger: data, editing: "undo-import", undo: { removes: ["<new>.csv"], restores: ["old.csv"] } });
+  assert.match(asking, /<dialog[\s\S]*Undo last import\?[\s\S]*this file and the payments only it has[\s\S]*&lt;new&gt;\.csv[\s\S]*old\.csv[\s\S]*Undo import</);
 });
 
 test("import review shows changed amounts in their own currencies and masks statement lines", () => {
@@ -479,6 +488,8 @@ test("Sources shows each bank's login, and other pages say when one is about to 
   const pages = ["revolut", "intesa", "paypal"].map((sourceItem) => renderApp({ ...state, view: "statements", banks, sourceItem }));
   const html = pages.join("");
   assert.match(pages[1], /Updated [^<]+ · login until/);
+  assert.match(html, /data-source-item="intesa"[^>]*><span>Intesa Sanpaolo<small>Updated \d{4}-\d\d-\d\d<\/small>/);
+  assert.match(html, /data-source-item="paypal"[^>]*><span>PayPal<span class="tag tag-warn">Not updating<\/span>/);
   assert.match(html, /&lt;b&gt;No answer/);
   const actions = [...html.matchAll(/data-bank-action="(\w+)" value="(\w+)"/g)].map(([, action, bank]) => `${bank} ${action}`);
   assert.deepEqual(actions, ["revolut connect", "intesa refresh", "intesa disconnect", "paypal connect", "paypal refresh", "paypal disconnect"]);
@@ -486,8 +497,6 @@ test("Sources shows each bank's login, and other pages say when one is about to 
   assert.match(renderApp({ ...state, view: "activity", banks }), /Bank login for PayPal ends in 3 days/);
   const ended = renderApp({ ...state, view: "activity", banks: { ...banks, logins: { intesa: { ...banks.logins.intesa!, ended: true } } } });
   assert.match(ended, /Bank login for Intesa Sanpaolo has ended/);
-  assert.match(renderApp({ ...state, view: "statements", banks: { ...banks, ready: false }, sourceItem: "enable-banking" }), /Redirect URL[\s\S]+Choose key file/);
-  assert.match(renderApp({ ...state, view: "statements", banks: { ready: false, logins: {} }, sourceItem: "enable-banking" }), /BOGWRANGLER_HOST/);
 });
 
 test("hidden amounts also hide in statement text, and transfers list newest first with their count", () => {
@@ -536,4 +545,40 @@ test("reporting a whole year doesn't offer its months before the first statement
   const ledger = makeLedger([statement("spring", [{ ...movement("lunch", "a", -1000), bookedOn: "2025-03-10" }], { period: { from: "2025-03-01", to: "2025-04-30" } })]);
   for (const period of ["2025", "2025-04", ""])
     assert.match(renderApp({ ...state, ledger, view: "activity", period }), /data-first="2025-03"/);
+});
+
+test("the menu holds the display choices, Settings and the sign-out, and Settings asks before a token or a ledger is replaced", () => {
+  const ledger = makeLedger([statement("a", [movement("coffee", "account", -350)])]);
+  const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, view: "settings", user: "<alice>", ledger, ...extra });
+  assert.match(page({ view: "flow" }), /id="menu"[\s\S]*&lt;alice&gt;[\s\S]*Hide amounts[\s\S]*(?:Light|Dark) mode[\s\S]*data-view="settings"[\s\S]*id="sign-out"/);
+  assert.match(page(), /Claude Code<[\s\S]*Connect<[\s\S]*Codex<[\s\S]*Connect<[\s\S]*OpenCode<[\s\S]*Connect<[\s\S]*1 payment/);
+  assert.doesNotMatch(page(), /shown once|<dialog/);
+  // Closing a dialog focuses the button whose ID is its editor key.
+  for (const id of ["settings:token:codex", "settings:restore"]) assert.ok(page().includes(`<button id="${id}"`), id);
+  assert.match(page({ agents: ["codex"] }), /data-agent="claude"[^>]*>Connect<[\s\S]*data-agent="codex"[^>]*>Replace token…</);
+  assert.match(page({ editing: "settings:token:codex" }), /<dialog[\s\S]*Replace the token of Codex\?/);
+  assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
+  assert.match(page({ agentCommand: { agent: "claude", command: 'claude --header "Bearer SECRET"' } }), /shown once[\s\S]*value="claude --header &quot;Bearer SECRET&quot;"/);
+});
+test("a page that the bar names keeps its title for screen readers only, and only the dashboard offers its layout and how to count", () => {
+  const page = (view: AppState["view"], extra: Partial<AppState> = {}) => renderApp({ ...state, view, ledger: makeLedger([statement("a", [movement("coffee", "account", -350)])]), ...extra });
+  for (const [view, title] of [["flow", "Dashboard"], ["activity", "Transactions"], ["organize", "Organize"], ["statements", "Sources"]] as const)
+    assert.match(page(view), new RegExp(`<h1 class="visually-hidden">${title}</h1>`));
+  assert.match(page("settings"), /<h1>Settings<\/h1>/);
+  assert.match(page("flow"), /id="menu"[\s\S]*Edit layout[\s\S]*data-widget="summary"[\s\S]*Spread yearly bills[\s\S]*Net out repayments/);
+  assert.doesNotMatch(page("activity"), /Edit layout|id="basis"/);
+  const withoutSummary = page("flow", { dashboardEdit: undefined, ledger: { ...makeLedger([statement("a", [movement("coffee", "account", -350)])]), dashboard: { desktop: [{ id: "pace", width: "column" }], mobile: [{ id: "pace", width: "column" }] } } });
+  assert.equal(withoutSummary.match(/id="basis"/g)?.length, 1);
+  assert.doesNotMatch(withoutSummary, /data-widget="summary"/);
+});
+test("Settings shows how to set up bank access only until it is, and Sources leads there", () => {
+  const callback = "https://ledger.example/api/banks/callback";
+  const page = (view: AppState["view"], banks: AppState["banks"]) => renderApp({ ...state, view, banks, sourceItem: "revolut" });
+  assert.match(page("settings", { ready: false, logins: {} }), /Needs an HTTPS address/);
+  assert.match(page("settings", { callback, ready: false, logins: {} }), /Not set up[\s\S]*Register a Production app[\s\S]*Choose key file/);
+  const ready = page("settings", { callback, ready: true, logins: {} });
+  assert.match(ready, /No bank connected[\s\S]*Replace key file[\s\S]*Redirect URL/);
+  assert.doesNotMatch(ready, /Register a Production app/);
+  assert.match(page("statements", { callback, ready: false, logins: {} }), /Connect in Settings/);
+  assert.doesNotMatch(page("statements", { ready: false, logins: {} }), /Connect/);
 });

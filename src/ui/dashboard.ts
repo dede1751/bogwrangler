@@ -348,7 +348,7 @@ export function dashboardEditBar(profile: DashboardProfile, layout: WidgetPlacem
       <button type="button" class="primary-button" data-dashboard-save data-focus="layout:save">Save</button>
     </div>
     ${available.length ? `<select id="dashboard-add" aria-label="Add widget">
-      ${option("", "+ Add widget")}${available.map(id => option(id, widgetTitles[id])).join("")}
+      ${option("", "+ Add widget", true, "hidden")}${available.map(id => option(id, widgetTitles[id])).join("")}
     </select>` : ""}
     ${notice ? `<small class="layout-status" role="status">${escape(notice)}</small>` : ""}
   </div>`;

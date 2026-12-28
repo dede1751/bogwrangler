@@ -1,17 +1,14 @@
 import type { Tip } from "./html";
 
-/** A hidden element over the page, outside the re-rendered app. */
+/** An element over the page and its open menus and dialogs, outside the re-rendered app. */
 function overlay(tag: string, className: string, role: string) {
-  const element = Object.assign(document.createElement(tag), { className, hidden: true });
+  const element = Object.assign(document.createElement(tag), { className, popover: "manual" });
   element.setAttribute("role", role);
   return document.body.appendChild(element);
 }
 
 // Confirmations fade on their own over the page; errors stay in the page until the next action.
-// A popover, so it also shows over an open dialog.
 const toast = overlay("p", "toast", "status");
-toast.popover = "manual";
-toast.hidden = false;
 let toastTimer = 0;
 export function showToast(message: string) {
   if (!message) return;
@@ -40,11 +37,11 @@ function renderTip(element: HTMLElement, { title, sub, rows = [], total, note }:
 /** Shows the hover card of the element under the pointer or focus, from its `data-tooltip`. */
 export function attachTooltips(root: HTMLElement) {
   const tooltip = overlay("div", "flow-tooltip", "tooltip");
-  const hide = () => { tooltip.hidden = true; };
+  const hide = () => tooltip.hidePopover();
   const show = (event: MouseEvent | FocusEvent) => {
     const target = (event.target as Element).closest<HTMLElement | SVGElement>("[data-tooltip]");
-    tooltip.hidden = !target;
-    if (!target) return;
+    if (!target) return hide();
+    if (!tooltip.matches(":popover-open")) tooltip.showPopover();
     renderTip(tooltip, JSON.parse(target.dataset.tooltip!));
     const { x, y } = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : target.getBoundingClientRect();
     tooltip.style.left = `${Math.max(8, Math.min(x + 12, document.documentElement.clientWidth - tooltip.offsetWidth - 8))}px`;

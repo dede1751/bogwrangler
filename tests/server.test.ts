@@ -1,17 +1,18 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { ratesOrigin } from "../src/core/fx";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { get, type Server } from "node:http";
-import { spawn } from "node:child_process";
+import { createServer, get, type Server } from "node:http";
+import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { once } from "node:events";
+import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { createAppServer } from "../scripts/server";
-import { createAuth, hashPassword, parseUsers } from "../scripts/auth";
+import { openAuth } from "../scripts/auth";
+import { createOidc, type Oidc } from "../scripts/oidc";
 import { emptyLedger, type Ledger } from "../src/core/model";
 import { categories, saveCategory } from "../src/core/categories";
 import { saveDashboard } from "../src/core/dashboard";
@@ -24,11 +25,6 @@ import { loadLedger, undoImport, updateLedger } from "../src/core/storage";
 import { saveBusiness, savePerson } from "../src/core/people";
 
 const username = "alice";
-const password = "correct horse battery";
-const passwordHash = hashPassword(password);
-const bobPassword = "another long password";
-const bobHash = hashPassword(bobPassword);
-const users = async () => ({ [username]: await passwordHash });
 const realFetch = globalThis.fetch;
 const equipment = saveCategory(emptyLedger(), { name: "Equipment", icon: "🔧", direction: "expense", spendingGroup: "essential" });
 
@@ -45,36 +41,30 @@ async function listen(t: TestContext, server: Server) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-async function signIn(base: string, user = username, secret = password) {
-  const response = await realFetch(base + "/api/login", {
-    method: "POST", redirect: "manual", body: new URLSearchParams({ username: user, password: secret }),
-  });
-  return response.headers.get("Set-Cookie")!.split(";")[0];
-}
-
-/** Signs in, then sends the session cookie with every global fetch, resolving app paths against the test server. */
-async function signedIn(t: TestContext, base: string) {
-  const cookie = await signIn(base);
+/** Sends a session cookie with every global fetch, resolving app paths against the test server. */
+function signedIn(t: TestContext, base: string, cookie: string) {
   const send = (input: string | URL | Request, init: RequestInit = {}) =>
     realFetch(new URL(String(input), base), { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), cookie } });
   return { cookie, send, fetch: t.mock.method(globalThis, "fetch", send) };
 }
 
-async function fixture(t: TestContext, { signIn = true, loadRates, accounts }: { signIn?: boolean; loadRates?: (ledger: Ledger) => Promise<Ledger>; accounts?: Record<string, string> } = {}) {
+async function fixture(t: TestContext, { signIn = true, loadRates, provider, devUser }: { signIn?: boolean; devUser?: string; loadRates?: (ledger: Ledger) => Promise<Ledger>; provider?: Oidc } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-server-"));
   const staticRoot = join(directory, "public");
   const databasePath = join(directory, "private", `${username}.sqlite`);
-  const openStore = (user: string) => openSqlite(join(directory, "private", `${user}.sqlite`));
+  const ledgerPath = (user: string) => join(directory, "private", `${user}.sqlite`), openStore = (user: string) => openSqlite(ledgerPath(user));
   await mkdir(staticRoot);
   await writeFile(join(staticRoot, "index.html"), "<h1>bogwrangler</h1>");
   await writeFile(join(staticRoot, "manifest.webmanifest"), "{}");
   const mapsRoot = join(directory, "maps");
   await mkdir(mapsRoot);
   await writeFile(join(mapsRoot, "basemap.pmtiles"), Buffer.from(Array.from({ length: 1000 }, (_, index) => index % 256)));
-  const base = await listen(t, createAppServer({ openStore, staticRoot, mapsRoot, hostname: "finance.example.ts.net", loadRates, auth: { users: accounts ?? await users() } }));
+  const authPath = join(directory, "private", "auth.sqlite"), auth = openAuth(authPath, devUser);
+  const base = await listen(t, createAppServer({ ledgerPath, staticRoot, mapsRoot, hostname: "finance.example.ts.net", loadRates, auth, signIn: provider }));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const url = base + "/api/ledger";
-  const signed = signIn ? await signedIn(t, base) : undefined;
+  const cookieOf = (user: string) => auth.signIn(user).split(";")[0];
+  const signed = signIn ? signedIn(t, base, cookieOf(username)) : undefined;
   const revision = async () => {
     const response = await fetch(url);
     await response.arrayBuffer();
@@ -82,11 +72,11 @@ async function fixture(t: TestContext, { signIn = true, loadRates, accounts }: {
   };
   const patch = async (body: unknown, ifMatch?: string) =>
     fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": ifMatch ?? await revision() }, body: JSON.stringify(body) });
-  return { staticRoot, databasePath, openStore, base, url, cookie: signed?.cookie ?? "", signed, revision, patch };
+  return { staticRoot, databasePath, ledgerPath, openStore, authPath, auth, cookieOf, base, url, cookie: signed?.cookie ?? "", signed, revision, patch };
 }
 
 test("shared ledger validates writes, rejects stale revisions, and persists across restarts", async (t) => {
-  const { url, openStore, staticRoot, patch } = await fixture(t);
+  const { url, ledgerPath, staticRoot, authPath, patch } = await fixture(t);
   const initial = await fetch(url, { headers: { "Accept-Encoding": "gzip" } });
   const revision = initial.headers.get("ETag")!;
   assert.deepEqual(await initial.json(), emptyLedger());
@@ -104,8 +94,8 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   assert.notEqual(latestRevision, revision);
   assert.equal((await patch({ annotations: null }, revision)).status, 412);
   assert.equal((await patch({ schemaVersion: 2 }, latestRevision)).status, 422);
-  // Sessions survive a restart with the same password.
-  const restarted = await listen(t, createAppServer({ openStore, staticRoot, auth: { users: await users() } }));
+  // Sessions survive a restart.
+  const restarted = await listen(t, createAppServer({ ledgerPath, staticRoot, auth: openAuth(authPath) }));
   const restored = await fetch(restarted + "/api/ledger");
   assert.equal(restored.headers.get("ETag"), latestRevision);
   assert.deepEqual(await restored.json(), equipment);
@@ -141,8 +131,8 @@ test("shared backend restricts hosts, cross-origin writes, methods, and static p
   assert.equal((await fetch(base)).status, 200);
   for (const path of ["/private/ledger.sqlite", "/..%2fprivate/ledger.sqlite", "/%E0%A4%A", "/%00", "/assets"])
     assert.equal((await fetch(base + path)).status, 404, path);
-  const hostStatus = (host: string) => new Promise<number>((resolve, reject) => {
-    get(url, { headers: { Host: host, cookie } }, (response) => {
+  const hostStatus = (host: string, address = url) => new Promise<number>((resolve, reject) => {
+    get(address, { headers: { Host: host, cookie } }, (response) => {
       response.resume();
       response.once("end", () => resolve(response.statusCode!));
     }).once("error", reject);
@@ -150,6 +140,8 @@ test("shared backend restricts hosts, cross-origin writes, methods, and static p
   assert.equal(await hostStatus("untrusted.example"), 403);
   assert.equal(await hostStatus("bad host"), 403);
   assert.equal(await hostStatus("finance.example.ts.net"), 200);
+  // A cluster's probe names the server by its IP address.
+  assert.equal(await hostStatus("10.0.0.7:8787", base + "/api/health"), 204);
   assert.equal((await fetch(url, { method: "POST" })).status, 405);
   assert.equal((await fetch(url, { method: "PATCH", headers: { ...headers, Origin: "https://untrusted.example" }, body: "{}" })).status, 403);
   assert.equal((await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 428);
@@ -327,8 +319,8 @@ test("failed SQLite writes leave the shared ledger and revision unchanged", asyn
   assert.deepEqual(await unchanged.json(), emptyLedger());
 });
 
-test("another SQLite connection keeps its edits and the export includes resolved labels", async (t) => {
-  const { databasePath, base, url, revision, patch } = await fixture(t);
+test("another SQLite connection keeps its edits", async (t) => {
+  const { databasePath, url, revision, patch } = await fixture(t);
   const oldTag = await revision();
 
   const purchase = { ...movement("purchase", "ubs", -500, "CHF", "payment"), counterparty: "Example Store" };
@@ -354,21 +346,6 @@ test("another SQLite connection keeps its edits and the export includes resolved
 
   assert.equal((await patch({}, oldTag)).status, 412);
   assert.deepEqual(await (await fetch(url)).json(), data);
-  const response = await fetch(base + "/api/export");
-  assert.match(response.headers.get("Content-Disposition")!, /bogwrangler-ledger.json/);
-  assert.equal(response.headers.get("Content-Encoding"), "gzip");
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
-  const exported = await response.json();
-  assert.deepEqual(exported.connections, data.connections);
-  // The same purchase in two overlapping files is one transaction.
-  assert.equal(exported.transactions.length, 1);
-  for (const row of exported.transactions) {
-    assert.equal(row.id, key);
-    assert.equal(row.person, "Example Person");
-    assert.equal(row.business, undefined);
-    assert.equal(row.category, "Eating out");
-    assert.deepEqual(row.annotation, data.annotations.transactions[key]);
-  }
 });
 
 test("a backup restored under a running server, with an older revision, is served and accepts writes", async (t) => {
@@ -383,74 +360,124 @@ test("a backup restored under a running server, with an older revision, is serve
 
 test("only the sign-in page, health check, and install files are reachable without a session", async (t) => {
   const { base, url, patch } = await fixture(t, { signIn: false });
-  for (const path of ["/api/ledger", "/api/export", "/assets/index.js", "/index.html"]) assert.equal((await fetch(base + path)).status, 401, path);
+  for (const path of ["/api/ledger", "/api/backup", "/assets/index.js", "/index.html"]) assert.equal((await fetch(base + path)).status, 401, path);
   assert.equal((await patch({}, "x")).status, 401);
   const page = await fetch(base + "/", { headers: { Accept: "text/html" }, redirect: "manual" });
   assert.equal(page.status, 303);
   assert.equal(page.headers.get("Location"), "/login");
   const login = await fetch(base + "/login");
-  assert.match(await login.text(), /type="password"/);
+  assert.match(await login.text(), /href="\/api\/login"/);
   assert.match(login.headers.get("Content-Security-Policy")!, /default-src 'none'/);
   assert.equal(login.headers.get("X-Frame-Options"), "DENY");
-  // "no-referrer" would make browsers send Origin: null with the sign-in form, which the origin check refuses.
-  assert.equal(login.headers.get("Referrer-Policy"), "same-origin");
   assert.equal((await fetch(base + "/manifest.webmanifest")).status, 200);
   assert.equal((await fetch(base + "/api/health")).status, 204);
-  // A forged or altered cookie is refused.
-  const forged = `__Host-bogwrangler=v1.${Math.floor(Date.now() / 1000) + 3600}.${"A".repeat(43)}`;
-  assert.equal((await fetch(url, { headers: { cookie: forged } })).status, 401);
+  for (const cookie of ["__Host-bogwrangler=", `__Host-bogwrangler=${"A".repeat(43)}`]) assert.equal((await fetch(url, { headers: { cookie } })).status, 401);
 });
 
-test("signing in sets a long-lived HttpOnly cookie, and signing out clears it", async (t) => {
-  const { base, url } = await fixture(t, { signIn: false });
-  const post = (path: string, body: Record<string, string>, headers: Record<string, string> = {}) =>
-    fetch(base + path, { method: "POST", redirect: "manual", headers, body: new URLSearchParams(body) });
-  const wrong = await post("/api/login", { username, password: "not the password" });
-  assert.equal(wrong.headers.get("Location"), "/login?error=password");
-  assert.equal(wrong.headers.get("Set-Cookie"), null);
-  assert.equal((await post("/api/login", { password }, { Origin: "https://untrusted.example" })).status, 403);
-  assert.equal((await post("/api/login", { password }, { Origin: "null" })).status, 403);
-  assert.equal((await fetch(base + "/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) })).status, 415);
-  const right = await post("/api/login", { username, password });
-  assert.equal(right.status, 303);
-  assert.equal(right.headers.get("Location"), "/");
-  const cookie = right.headers.get("Set-Cookie")!;
-  assert.match(cookie, /^__Host-bogwrangler=v2\.alice\.\d{10}\.[\w-]{43}; Max-Age=7776000; Path=\/; HttpOnly; SameSite=Strict; Secure$/);
-  const session = cookie.split(";")[0];
-  assert.equal((await fetch(url, { headers: { cookie: session } })).status, 200);
+/** An OpenID Connect provider that signs in whoever `claims` says, and checks what the app sends it. */
+async function provider(t: TestContext, claims: Record<string, unknown> = {}) {
+  const challenges = new Map<string, URLSearchParams>();
+  const issuer: string = await listen(t, createServer(async (request, response) => {
+    const answer = (status: number, body: unknown) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+    if (request.url === "/.well-known/openid-configuration") return answer(200, { issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` });
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const form = new URLSearchParams(Buffer.concat(chunks).toString()), asked = challenges.get(form.get("code")!);
+    challenges.delete(form.get("code")!);
+    if (request.headers.authorization !== `Basic ${Buffer.from("bogwrangler:s%2Fcret").toString("base64")}` || form.get("grant_type") !== "authorization_code" ||
+      form.get("redirect_uri") !== asked?.get("redirect_uri") || createHash("sha256").update(form.get("code_verifier")!).digest("base64url") !== asked?.get("code_challenge"))
+      return answer(400, { error: "invalid_grant" });
+    const token = { iss: issuer, aud: "bogwrangler", sub: "CgVhbGljZRIEbGRhcA", preferred_username: username, exp: Date.now() / 1000 + 300, ...claims };
+    answer(200, { id_token: `e30.${Buffer.from(JSON.stringify(token)).toString("base64url")}.` });
+  }));
+  /** Follows the app's redirect as a browser would, and returns the query the provider sends it back with. */
+  function authorize(address: string) {
+    const { searchParams } = new URL(address), code = `code-${challenges.size}`;
+    challenges.set(code, searchParams);
+    return new URLSearchParams({ code, state: searchParams.get("state")! });
+  }
+  return { authorize, oidc: createOidc({ issuer, clientId: "bogwrangler", clientSecret: "s/cret" }) };
+}
+
+test("signing in goes through the provider, opens the user's ledger, and signing out ends the session", async (t) => {
+  const { oidc, authorize } = await provider(t);
+  const { base, url } = await fixture(t, { signIn: false, provider: oidc });
+  const start = await fetch(base + "/api/login", { redirect: "manual" });
+  assert.equal(start.status, 303);
+  const address = new URL(start.headers.get("Location")!), pending = start.headers.get("Set-Cookie")!;
+  assert.equal(address.pathname, "/authorize");
+  assert.deepEqual(["response_type", "client_id", "scope", "code_challenge_method", "redirect_uri"].map((name) => address.searchParams.get(name)),
+    ["code", "bogwrangler", "openid profile", "S256", `${base}/api/login/callback`]);
+  assert.match(pending, /^__Host-bogwrangler-login=[\w-]{43}\.[\w-]{43}; Max-Age=600; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  const callback = `${base}/api/login/callback?${authorize(address.href)}`;
+  const back = (headers: Record<string, string>, to = callback) => fetch(to, { headers, redirect: "manual" });
+  // Only the browser that started the sign-in can finish it.
+  t.mock.method(console, "error", () => {});
+  assert.equal((await back({})).headers.get("Location"), "/login?failed");
+  const cookie = pending.split(";")[0];
+  assert.equal((await back({ cookie }, `${base}/api/login/callback?code=x&state=other`)).headers.get("Location"), "/login?failed");
+  const finished = await back({ cookie });
+  assert.deepEqual([finished.status, finished.headers.get("Location")], [303, "/"]);
+  const issued = finished.headers.get("Set-Cookie")!;
+  assert.match(issued, /^__Host-bogwrangler=[\w-]{43}; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  const session = issued.split(";")[0];
+  assert.deepEqual(await (await fetch(base + "/api/session", { headers: { cookie: session } })).json(), { user: username, agents: [] });
   // Linking payments in different currencies fetches exchange rates, which the app's policy must allow.
   const policy = (await fetch(base + "/", { headers: { cookie: session } })).headers.get("Content-Security-Policy")!;
   assert.ok(policy.split(";").find((part) => part.trim().startsWith("connect-src"))!.includes(ratesOrigin), policy);
   assert.equal((await fetch(base + "/login", { headers: { cookie: session }, redirect: "manual" })).status, 303);
-  const signedOut = await post("/api/logout", {}, { cookie: session });
+  const signOut = (headers: Record<string, string>) => fetch(base + "/api/logout", { method: "POST", redirect: "manual", headers: { cookie: session, ...headers } });
+  assert.equal((await signOut({ Origin: "https://untrusted.example" })).status, 403);
+  const signedOut = await signOut({});
   assert.equal(signedOut.headers.get("Location"), "/login");
   assert.match(signedOut.headers.get("Set-Cookie")!, /^__Host-bogwrangler=; Max-Age=0;/);
+  // A copy of the cookie is worthless too.
+  assert.equal((await fetch(url, { headers: { cookie: session } })).status, 401);
   // The browser follows the redirect with the tab's header and no longer has the cookie.
   assert.equal((await fetch(base + "/login", { headers: { "X-Bogwrangler-User": username } })).status, 200);
 });
 
-test("repeated wrong passwords lock sign-in for that user only, without affecting existing sessions", async (t) => {
-  const { base, url, cookie } = await fixture(t, { accounts: { ...await users(), bob: await bobHash } });
-  const attempt = (user: string, value: string) =>
-    realFetch(base + "/api/login", { method: "POST", redirect: "manual", body: new URLSearchParams({ username: user, password: value }) });
-  const results = await Promise.all(Array.from({ length: 12 }, () => attempt(username, "wrong password!")));
-  assert.equal(results.filter((response) => response.headers.get("Location") === "/login?error=limited").length, 2);
-  assert.equal((await attempt(username, password)).headers.get("Location"), "/login?error=limited");
-  assert.equal((await attempt("bob", bobPassword)).headers.get("Location"), "/");
-  assert.equal((await attempt("nobody", password)).headers.get("Location"), "/login?error=password");
+test("a refused or foreign sign-in opens nothing, and can be repeated", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const attempt = async (claims: Record<string, unknown>, change: (query: URLSearchParams) => void = () => {}) => {
+    const { oidc, authorize } = await provider(t, claims);
+    const { base } = await fixture(t, { signIn: false, provider: oidc });
+    const start = await fetch(base + "/api/login", { redirect: "manual" });
+    const query = authorize(start.headers.get("Location")!);
+    change(query);
+    const answer = await fetch(`${base}/api/login/callback?${query}`, { redirect: "manual", headers: { cookie: start.headers.get("Set-Cookie")!.split(";")[0] } });
+    assert.ok(!answer.headers.getSetCookie().some((cookie) => cookie.startsWith("__Host-bogwrangler=")));
+    return answer.headers.get("Location");
+  };
+  assert.equal(await attempt({}, (query) => { query.delete("code"); query.set("error", "access_denied"); }), "/login?failed");
+  const { base } = await fixture(t, { signIn: false });
+  assert.match(await (await fetch(`${base}/login?failed`)).text(), /Try again\.<\/p>\s*<a href="\/api\/login">/);
+  for (const claims of [{ aud: "another-app" }, { iss: "https://evil.example" }, { exp: 1 }, { preferred_username: "../alice" }, { preferred_username: "" }, { preferred_username: undefined }])
+    assert.equal(await attempt(claims), "/login?failed", JSON.stringify(claims));
+  assert.equal(await attempt({}, (query) => query.set("code", "guessed")), "/login?failed");
+  assert.throws(() => createOidc({ issuer: "http://login.example", clientId: "a", clientSecret: "b" }), /HTTPS/);
+});
+
+test("an unreachable provider fails the sign-in and nothing else, and is asked again", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { oidc } = await provider(t);
+  const { base, url, cookie, signed } = await fixture(t, { provider: oidc });
+  let online = false;
+  signed!.fetch.mock.mockImplementation(async (input, init) => { if (!online) throw new TypeError("offline"); return realFetch(input, init); });
+  const signIn = async () => (await realFetch(base + "/api/login", { redirect: "manual" })).headers.get("Location")!;
+  assert.equal(await signIn(), "/login?failed");
   assert.equal((await realFetch(url, { headers: { cookie } })).status, 200);
+  online = true;
+  assert.match(await signIn(), /\/authorize\?/);
 });
 
 test("each user signs in to their own ledger", async (t) => {
-  const { base, url, patch, signed } = await fixture(t, { accounts: { ...await users(), bob: await bobHash } });
+  const { base, url, patch, signed, cookieOf } = await fixture(t);
   assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
-  assert.deepEqual(await (await fetch(base + "/api/session")).json(), { user: username });
-  const bob = await signIn(base, "BOB ", bobPassword);
+  assert.deepEqual(await (await fetch(base + "/api/session")).json(), { user: username, agents: [] });
+  const bob = cookieOf("bob");
   assert.deepEqual(await (await realFetch(url, { headers: { cookie: bob } })).json(), emptyLedger());
-  assert.deepEqual(await (await realFetch(base + "/api/session", { headers: { cookie: bob } })).json(), { user: "bob" });
-  // A session names its user, and is signed with that user's key.
-  const forged = bob.replace(".bob.", ".alice.");
-  assert.equal((await realFetch(url, { headers: { cookie: forged } })).status, 401);
+  assert.deepEqual(await (await realFetch(base + "/api/session", { headers: { cookie: bob } })).json(), { user: "bob", agents: [] });
 
   // Another tab signs in while the first has an unsaved edit. A 412 retry must never apply it to Bob.
   await loadLedger();
@@ -463,37 +490,134 @@ test("each user signs in to their own ledger", async (t) => {
   assert.deepEqual(await (await realFetch(url, { headers: { cookie: bob } })).json(), emptyLedger());
 });
 
-test("sessions last 90 days, renew when used in their last 60, and end when the password changes", async (t) => {
-  const auth = createAuth({ users: await users() });
-  const cookie = (await auth.signIn(username, password))!;
-  const header = cookie.split(";")[0];
+test("sessions and agent tokens end 30 days after the last sign-in, and the database holds neither", async (t) => {
+  const { auth, authPath } = await fixture(t, { signIn: false });
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const session = auth.session(header)!;
-  assert.equal(session.user, username);
-  assert.equal(auth.renewal(session), undefined);
-  t.mock.timers.tick(31 * 86400 * 1000);
-  assert.ok(auth.session(header));
-  assert.match(auth.renewal(session)!, /Max-Age=7776000/);
-  t.mock.timers.tick(60 * 86400 * 1000);
-  assert.equal(auth.session(header), undefined);
-  t.mock.timers.reset();
-  assert.equal(createAuth({ users: { [username]: await bobHash } }).session(header), undefined);
-  assert.equal(createAuth({ users: { bob: await passwordHash } }).session(header), undefined);
-  assert.throws(() => createAuth({ users: { [username]: "plain text" } }), /Invalid user entry/);
-  assert.throws(() => createAuth({ users: {} }), /No users/);
-  assert.deepEqual(parseUsers(` alice:${await passwordHash},\nbob:${await passwordHash} `), { alice: await passwordHash, bob: await passwordHash });
-  const entry = `../alice:${await passwordHash}`;
-  assert.throws(() => parseUsers(entry), /Invalid user entry/);
-  await assert.rejects(hashPassword("short"), /at least 12/);
-  const local = createAuth({ users: await users(), secureCookie: false });
-  assert.match((await local.signIn(username, password))!, /^bogwrangler=.*SameSite=Strict$/);
+  const days = (count: number) => t.mock.timers.tick(count * 86400 * 1000);
+  const cookie = () => auth.signIn(username).split(";")[0];
+  const first = cookie(), token = auth.newAgentToken(username, "claude"), bearer = `Bearer ${token}`;
+  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.users()], [username, username, [username]]);
+  for (const wrong of ["", "Bearer ", `Bearer ${token}x`, `Basic ${token}`, `Bearer ${first.split("=")[1]}`]) assert.equal(auth.agent(wrong), undefined, wrong);
+  assert.equal(auth.session(`__Host-bogwrangler=${token}`), undefined);
+  days(29);
+  assert.equal(auth.session(first), username);
+  days(2);
+  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.users()], [undefined, undefined, []]);
+  // Signing in again brings the agent back, but not the old session.
+  const second = cookie();
+  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.session(second)], [undefined, username, username]);
+  const stored = await readFile(authPath, "latin1");
+  for (const secret of [token, second.split("=")[1]]) assert.ok(!stored.includes(secret));
+});
+
+test("each agent has its own token, a new one ends that agent's before, and it opens the MCP endpoint only", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { base } = await fixture(t);
+  const create = async (agent: string) => (await (await fetch(`${base}/api/agents/${agent}`, { method: "POST" })).json()).token as string;
+  const asAgent = async (token: string, path = "/mcp", method = "POST") => (await realFetch(base + path, { method, headers: { Authorization: `Bearer ${token}` } })).status;
+  const first = await create("claude"), codex = await create("codex");
+  assert.notEqual(await asAgent(first), 401);
+  assert.deepEqual((await (await fetch(base + "/api/session")).json()).agents, ["claude", "codex"]);
+  const second = await create("claude");
+  assert.equal(await asAgent(first), 401);
+  for (const token of [second, codex]) assert.notEqual(await asAgent(token), 401);
+  assert.equal((await fetch(base + "/api/agents/other", { method: "POST" })).status, 404);
+  for (const [path, method] of [["/api/ledger", "GET"], ["/api/backup", "GET"], ["/api/agents/claude", "POST"]]) assert.equal(await asAgent(second, path, method), 401, path);
+});
+
+test("a development server belongs to one user without a sign-in, and still refuses other sites", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { base, url } = await fixture(t, { signIn: false, devUser: "demo" });
+  assert.deepEqual(await (await fetch(base + "/api/session")).json(), { user: "demo", agents: [] });
+  assert.equal((await fetch(url)).status, 200);
+  assert.notEqual((await fetch(base + "/mcp", { method: "POST" })).status, 401);
+  assert.equal((await fetch(base + "/mcp", { method: "POST", headers: { Origin: "https://evil.example" } })).status, 403);
+  assert.equal((await fetch(base + "/login", { redirect: "manual" })).headers.get("Location"), "/");
+});
+
+test("the server starts only with a provider, or as a development server nobody else can reach", async () => {
+  const provider = { PUBLIC_URL: "https://finance.example", OIDC_ISSUER: "https://login.example", OIDC_CLIENT_ID: "a", OIDC_CLIENT_SECRET: "b" };
+  const { OIDC_CLIENT_SECRET: _, ...incomplete } = provider;
+  const refused = (stderr: RegExp, args: string[], env: Record<string, string>) =>
+    assert.rejects(promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/server.ts", ...args], { env: { PATH: process.env.PATH, ...env } }), { code: 1, stderr });
+  await Promise.all([
+    refused(/Set PUBLIC_URL/, [], {}),
+    refused(/Set PUBLIC_URL/, [], incomplete),
+    refused(/turns sign-in off/, ["--dev-user", "demo"], provider),
+    refused(/start with https/, [], { ...provider, PUBLIC_URL: "finance.example" }),
+    refused(/Use lowercase letters/, ["--dev-user", "../demo"], {}),
+  ]);
+});
+
+test("a downloaded backup restores the whole ledger into another account, and a wrong file changes nothing", async (t) => {
+  const { base, url, databasePath, authPath, openStore, cookieOf, patch, revision } = await fixture(t);
+  const bytes = Buffer.from("Date;Amount\n"), id = createHash("sha256").update(bytes).digest("hex");
+  assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100)])]).sources })).status, 204);
+  assert.equal((await fetch(base + "/api/files", { method: "POST", body: bytes })).status, 204);
+  assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200)])]).sources, annotations: equipment.annotations })).status, 204);
+  const store = openStore(username);
+  store.saveBanks({ app: { id: "app", key: "SECRET" }, pending: {}, connections: {} });
+  const previous = store.previousSources();
+  store.close();
+  const saved = await (await fetch(url)).json();
+  const download = await fetch(base + "/api/backup");
+  assert.match(download.headers.get("Content-Disposition")!, /^attachment; filename="bogwrangler-\d{4}-\d\d-\d\d\.sqlite"$/);
+  const backup = Buffer.from(await download.arrayBuffer());
+
+  assert.equal((await realFetch(base + "/api/backup")).status, 401);
+  const asBob = (path: string, init: RequestInit = {}) => realFetch(base + path, { ...init, headers: { cookie: bob } });
+  const bob = cookieOf("bob");
+  assert.deepEqual(await (await asBob("/api/ledger")).json(), emptyLedger());
+  assert.equal((await asBob("/api/backup", { method: "PUT", body: backup })).status, 204);
+  assert.deepEqual(await (await asBob("/api/ledger")).json(), saved);
+  assert.deepEqual(Buffer.from(await (await asBob(`/api/files/${id}`)).arrayBuffer()), bytes);
+  const copy = openStore("bob");
+  t.after(() => copy.close());
+  assert.equal(copy.banks()!.app!.key, "SECRET");
+  assert.deepEqual(copy.previousSources(), previous);
+
+  t.mock.method(console, "error", () => {});
+  const before = await revision();
+  for (const body of [Buffer.from("not a database"), Buffer.alloc(0), await readFile(authPath), backup.subarray(0, backup.length / 2)])
+    assert.equal((await fetch(base + "/api/backup", { method: "PUT", body: new Uint8Array(body) })).status, 422);
+  assert.equal(await revision(), before);
+  // The ledger a restore replaces stays on the server, and nothing else is left behind.
+  assert.deepEqual((await readdir(join(databasePath, "..", "backups"))).map((name) => name.split("-")[0]), ["bob"]);
+  assert.deepEqual((await readdir(join(databasePath, ".."))).filter((name) => name.startsWith(".")), []);
+});
+
+test("a backup replaces a ledger that the server can't read or open, and the old file is kept", async (t) => {
+  const { base, url, databasePath, ledgerPath, staticRoot, authPath, cookieOf, patch } = await fixture(t);
+  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  const saved = await (await fetch(url)).json(), backup = new Uint8Array(await (await fetch(base + "/api/backup")).arrayBuffer());
+  const bob = { cookie: cookieOf("bob") };
+  t.mock.method(console, "error", () => {});
+  const db = new DatabaseSync(databasePath);
+  db.exec("UPDATE ledger_sections SET data = '[]' WHERE name = 'annotations'");
+  db.close();
+  const unreadable = await readFile(databasePath), damaged = Buffer.from(unreadable).fill(0xff, 4096);
+  for (const file of [unreadable, damaged, Buffer.from("not a database".repeat(100))]) {
+    await writeFile(databasePath, file);
+    const server = await listen(t, createAppServer({ ledgerPath, staticRoot, auth: openAuth(authPath) }));
+    const answer = await fetch(server + "/api/ledger");
+    assert.equal(answer.status, 500);
+    assert.match((await answer.json()).error, /^Your ledger can't be read\. Restore a backup under Settings/);
+    assert.equal((await realFetch(server + "/api/ledger", { headers: bob })).status, 200, "the other ledgers still open");
+    assert.equal((await fetch(server + "/api/backup", { method: "PUT", body: "not a backup" })).status, 422);
+    assert.deepEqual(await readFile(databasePath), file, "a wrong file changes nothing");
+    assert.equal((await fetch(server + "/api/backup", { method: "PUT", body: backup })).status, 204);
+    assert.deepEqual(await (await fetch(server + "/api/ledger")).json(), saved);
+    const backups = join(databasePath, "..", "backups"), [kept] = (await readdir(backups)).sort().slice(-1);
+    assert.deepEqual(await readFile(join(backups, kept)), file);
+    assert.equal((await stat(databasePath)).mode & 0o777, 0o600);
+  }
 });
 
 test("map files are served in byte ranges to signed-in clients only", async (t) => {
-  const { base } = await fixture(t, { signIn: false });
+  const { base, cookieOf } = await fixture(t, { signIn: false });
   const file = base + "/maps/basemap.pmtiles";
   assert.equal((await fetch(file)).status, 401);
-  await signedIn(t, base);
+  signedIn(t, base, cookieOf(username));
   const get = (range?: string, method = "GET") => fetch(file, { method, headers: range ? { Range: range } : {} });
   const part = await get("bytes=10-19");
   assert.equal(part.status, 206);
@@ -521,9 +645,11 @@ test("map files are served in byte ranges to signed-in clients only", async (t) 
 test("undo restores the sources from before the last import and refuses to orphan a linked transfer", async (t) => {
   const { url, base, revision, patch } = await fixture(t);
   const undo = async () => fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } });
+  const asked = () => fetch(base + "/api/sources/undo");
   const first = statement("first", [movement("out", "bank", -100)]);
   const second = statement("second", [movement("in", "savings", 100)]);
   assert.equal((await undo()).status, 409);
+  assert.equal((await asked()).status, 409);
   assert.equal((await patch({ sources: ledger([first]).sources })).status, 204);
   // The first import keeps no snapshot, so undo can never empty the ledger.
   assert.equal((await undo()).status, 409);
@@ -532,6 +658,8 @@ test("undo restores the sources from before the last import and refuses to orpha
   // Joining movements, or resending unchanged sources alongside another edit, keeps no extra snapshot.
   assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } } })).status, 204);
   assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } }, transferLinks: { out: "in" } })).status, 204);
+  // Asking names the file that would go, and changes nothing.
+  assert.deepEqual(await (await asked()).json(), { removes: Object.values(both.documents).filter(({ id }) => !ledger([first]).sources.documents[id]).map(({ filename }) => filename), restores: [] });
   const refused = await undo();
   assert.equal(refused.status, 422);
   assert.match((await refused.json()).error, /Undoing the last import/);
@@ -599,22 +727,6 @@ test("undo rejects stale tabs and keeps originals for exactly five earlier impor
   for (let n = 4; n >= 1; n--) restored = await undoImport(restored);
   assert.deepEqual(await files(), [id(1)]);
   assert.equal(await (await fetch(`${base}/api/files/${id(1)}`)).text(), "1");
-});
-
-test("add-user prints a user entry and never echoes the password, even when readline redraws the line after a backspace", async () => {
-  const child = spawn(process.execPath, ["--import", "tsx", "scripts/add-user.ts"], { stdio: ["pipe", "pipe", "inherit"] });
-  let output = "";
-  let asked = 0;
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    output += chunk;
-    if (asked === 0 && output.includes("Username: ")) { asked++; child.stdin.write("carol\r"); }
-    if (asked === 1 && output.includes("characters): ")) { asked++; child.stdin.write("secret passwordX\x7f\r"); }
-    if (asked === 2 && output.includes("Repeat password: ")) { asked++; child.stdin.end("secret password\r"); }
-  });
-  assert.deepEqual(await once(child, "close"), [0, null]);
-  assert.doesNotMatch(output, /secret/);
-  const users = parseUsers(output.match(/^carol:\S+$/m)![0]);
-  assert.ok(await createAuth({ users }).signIn("carol", "secret password"));
 });
 
 test("rates that failed to load are tried again without another import", async (t) => {
@@ -686,13 +798,13 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   let status;
   do status = await (await fetch(base + "/api/banks")).json(); while (status.logins.paypal.fetching);
   assert.equal(status.logins.paypal.added, 1);
-  const saved = await (await fetch(url)).text(), exported = await (await fetch(base + "/api/export")).text();
+  const saved = await (await fetch(url)).text();
   // New payments get the known people they name and the rates they need, as an import's do.
   const fetched: Ledger = JSON.parse(saved);
   assert.equal(allTransactions(fetched).length, 1);
   assert.deepEqual(fetched.quotes, [quote]);
   assert.deepEqual(Object.values(fetched.connections!.transactions), [{ personId }]);
-  for (const text of [saved, exported, JSON.stringify(status)]) assert.doesNotMatch(text, /PRIVATE KEY|session-secret/);
+  for (const text of [saved, JSON.stringify(status)]) assert.doesNotMatch(text, /PRIVATE KEY|session-secret/);
   // A fetch is no import to undo.
   const store = openStore(username);
   t.after(() => store.close());

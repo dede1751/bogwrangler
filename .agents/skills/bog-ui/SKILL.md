@@ -1,6 +1,6 @@
 ---
 name: bog-ui
-description: Bogwrangler's interface and how to change it so it still looks like one app. Covers how pages are rendered from strings, app state, delegated events, keeping focus, scroll and unsaved fields, the shared markup helpers in html.ts, escaping and hiding amounts, colours, phone and desktop layouts, the pages, dashboard cards and the layout editor, adding a card, and the design rules the user has set. Use for any visible change (a page, dialog, form, button, chart, dashboard card, style, colour, wording or touch gesture) and for UI bugs such as lost focus, a jumping scroll position or a control that does nothing.
+description: Bogwrangler's interface and how to change it so it still looks like one app. Covers the design rules the user has set, how pages are rendered from strings, delegated events, keeping focus and unsaved fields, the shared markup helpers, hiding amounts, phone and desktop layouts, and adding a dashboard card. Use for any visible change (a page, dialog, form, button, chart, dashboard card, style, colour, wording or touch gesture) and for UI bugs such as lost focus, a jumping scroll position or a control that does nothing.
 ---
 
 # Interface
@@ -15,21 +15,15 @@ The user has rejected designs that broke these, so they come before your own ide
 | Let the layout explain itself | captions, subtitles, or sentences on what a control does | a tag that appears only when something needs doing |
 | Keep fields that are used often in view, two to a row | a "More" fold, or an odd control that saves a few pixels | Category beside Repeats in the payment editor |
 | Use the usual controls: labelled selects and inputs | custom pickers; the month picker (`src/ui/period.ts`) is the one the user asked for | `field-grid` in `src/ui/organize.ts` |
-| Fill the width with content | a lone button in an empty box | |
+| Fill the width with content | a lone button in an empty box | Settings: one panel with a row for each subject, its state on the left and its buttons on the right |
+| Say what is true now, in the user's words | a server's variable name, or steps that are already done | "Needs an HTTPS address" in Settings |
 | Make it work with a thumb and with a mouse | a hover that is the only way to something | a click opens what the hover card sums up |
 
 ## How a page is drawn
 
 `src/main.ts` holds the state. After every change, `render` calls
 `renderApp(state, logo)` in `src/ui/view.ts`, which returns the whole page as a
-string, and replaces the page with it. Views are plain functions from data to
-HTML. This is a complete one:
-
-```ts
-/** A widget's caption: what it covers on the left and, as markup, its headline amount on the right. */
-export const caption = (left: string, right = "") =>
-  `<div class="trend-caption"><span>${left}</span>${right && `<span>${right}</span>`}</div>`;
-```
+string, and replaces the page with it.
 
 Since every element is new after a render, `render` finds things again by attribute:
 
@@ -77,7 +71,7 @@ Use the helpers of `src/ui/html.ts`:
 | a panel's heading with its buttons | `sectionHeading(title, actions)` |
 | nothing to show | `empty("No payments yet.")` |
 
-**The hidden amounts trap.** The eye button hides amounts so the user can show
+**The hidden amounts trap.** **Hide amounts** in the menu is for when the user shows
 the app to someone. An amount written with `format` or `toFixed` stays readable.
 The helpers show a share of `base` instead, or a blur without `base`. Check
 tooltips, `aria-label`s and chart axes too (`scaleLabels`). Print a statement's own
@@ -96,12 +90,25 @@ under `[data-theme="dark"]`: use `var(--accent)`, `var(--expense)`,
 | Transactions | `activity` | `src/ui/view.ts`; editor in `src/ui/annotations.ts`, link picker in `src/ui/links.ts` |
 | Organize | `organize` | `src/ui/organize.ts`, `src/ui/people.ts` |
 | Sources | `statements` | `src/ui/sources.ts` |
+| Settings, in the menu | `settings` | `src/ui/settings.ts` |
 
 | Width | Layout |
 |---|---|
-| up to 899 px | phone: `state.compactChart` is true, cards are full width, a detail opens as a dialog. The dashboard uses the phone profile |
+| up to 899 px | phone: `state.compactChart` is true, cards are full width, a detail opens as a dialog, the navigation is a fixed bar at the bottom (`--nav-height`) that must fit 320 px. The dashboard uses the phone profile |
 | from 900 px | desktop: two dashboard columns, a list beside its detail |
 | a dashboard of 1100 px or more | three dashboard columns (`src/ui/widget-layout.ts`) |
+
+Height is what a page is short of, so the content starts right under the bar:
+
+- The navigation names the page. Its `h1` is only for screen readers, except on Settings, which has no tab.
+- The period, source and currency (`periodControls`) are in the bar. Below 1280 px they get a row there, except on a phone on its side.
+- What is set once and then left goes in the main menu (`#menu` in `src/ui/view.ts`). What changes a card's numbers goes on that card. A new button in the bar must fit 320 px.
+- All menus share one block in `src/style.css` (`.actions, .select-menu`): never style one alone. A menu is as wide as its field, or as its longest option. After a change, open every menu beside its field in both themes, with each switch on and off.
+- A filter that says what it filters ("All payees") has an `aria-label` and no visible label.
+
+The page reaches under a phone's status bar, notch and home line (`viewport-fit=cover`). Whatever
+sits at an edge of the screen adds `env(safe-area-inset-*)`. A desktop browser shows none of this:
+check it in the iOS Simulator, in Safari and as an app on the Home Screen, upright and sideways.
 
 The phone width is in the CSS (`max-width: 899px`) and in `src/main.ts`
 (`compactChart`). If only one changes, the phone gets half of each layout.
@@ -141,17 +148,10 @@ cards on screen, which are moving.
 
 ## Check the result
 
-1. `node --import tsx --test tests/view.test.ts tests/dashboard.test.ts`. These
-   render pages to strings. Test what the user reads, like
+1. `tests/view.test.ts` and `tests/dashboard.test.ts` render pages to strings. Test what the user reads, like
    `assert.match(html, /<dt>Income<\/dt>/)`, not class names.
 2. The preview at both widths, in both themes, and with amounts hidden
    (`bog-preview`, "What to check").
 3. With the keyboard: open your control, save, and see that focus is where it was.
 4. For the layout editor: drag and resize with cards of unequal height, and
    while scrolled down.
-
-## Answer with
-
-1. What looks different, with a screenshot at each width it affects.
-2. Which existing page or card it follows, or why none fitted.
-3. What you didn't check, such as a real phone.

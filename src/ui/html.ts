@@ -103,6 +103,11 @@ export function bookingDateNote(transaction: Transaction, label = "Booking date"
 
 export const option = (value: string, label: string, selected = false, attributes = "") =>
   `<option value="${escape(value)}"${attributes && ` ${attributes}`}${selected ? " selected" : ""}>${escape(label)}</option>`;
+/** Asks before something that can't be taken back. `attribute` tells the submit listener what was confirmed. */
+export const confirmDialog = (attribute: string, title: string, body: string, button: string) => `<dialog class="editor-dialog" aria-labelledby="confirm-title">
+    <div class="editor-heading"><h2 id="confirm-title">${title}</h2></div>
+    <form class="annotation-form" ${attribute} data-close-on-save>${body}
+      <div class="dialog-actions"><button type="button" data-close-editor>Cancel</button><button type="submit" class="danger-button" data-focus="confirm">${button}</button></div></form></dialog>`;
 /** A page header's filter, whose ID is its label in lower case. */
 export const filterSelect = (label: string, options: string, attributes = "") =>
   `<label><span class="visually-hidden">${label}</span><select id="${label.toLowerCase()}" aria-label="${label}"${attributes}>${options}</select></label>`;

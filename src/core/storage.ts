@@ -1,3 +1,4 @@
+import type { Agent } from "./agents";
 import type { BankStatus } from "./banks";
 import { validateLedger } from "./ledger-state";
 import { reuseReports } from "./memo";
@@ -106,6 +107,9 @@ export async function updateLedger(change: (current: Ledger) => Ledger | Promise
   throw new Error("Another device is editing the ledger. Please try saving again.");
 }
 
+/** The names of the files that undoing the last import removes, and of those it brings back. */
+export interface ImportUndo { removes: string[]; restores: string[] }
+export const loadUndo = async (): Promise<ImportUndo> => (await request(undefined, "/api/sources/undo")).json();
 /** Undo only the import the user saw, even if a refresh has already fetched another one. */
 export async function undoImport(current: Ledger): Promise<Ledger> {
   const response = await request({ method: "POST", headers: { "If-Match": revisions.get(current)! } }, "/api/sources/undo");
@@ -113,8 +117,15 @@ export async function undoImport(current: Ledger): Promise<Ledger> {
   return loadLedger();
 }
 
-export const exportLedger = async () => (await request(undefined, "/api/export")).blob();
 export const signOut = async () => void await request({ method: "POST" }, "/api/logout");
+/** Replaces the ledger with a downloaded backup. */
+export async function restoreBackup(file: Blob): Promise<Ledger> {
+  await request({ method: "PUT", body: file }, "/api/backup");
+  return loadLedger();
+}
+/** The agents that have a token. */
+export const loadAgents = async (): Promise<Agent[]> => (await (await request(undefined, "/api/session")).json()).agents;
+export const newAgentToken = async (agent: Agent): Promise<string> => (await (await request({ method: "POST" }, `/api/agents/${agent}`)).json()).token;
 /** The bank connections. An action answers with the new status, and `connect` with the bank's address to go to. */
 export const loadBanks = async (): Promise<BankStatus> => (await request(undefined, "/api/banks")).json();
 export const bankAction = async (action: string, body: Record<string, string>): Promise<BankStatus & { url?: string }> =>

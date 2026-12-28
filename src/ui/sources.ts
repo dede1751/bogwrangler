@@ -1,10 +1,11 @@
 import { daysLeft, isBank, type BankStatus } from "../core/banks";
 import { accountIndex, allTransactions, latestBalances, sourceIssues } from "../core/ledger";
 import { daysBetween } from "../core/dates";
+import type { ImportUndo } from "../core/storage";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, empty, escape, moneyLabel, plural, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, empty, escape, icon, moneyLabel, plural, sectionHeading, statementText } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -12,7 +13,16 @@ const formatLabels: Record<Format, string> = {
   "intesa-api": "Intesa bank connection", "paypal-api": "PayPal bank connection", "revolut-api": "Revolut bank connection",
 };
 const time = (value: string) => new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-const enableBanking = "enable-banking";
+
+/** The editor key of the dialog that undoes the last import, which is its button's ID. */
+export const undoLastImport = "undo-import";
+/** Names the files before they go. */
+export function undoDialog({ removes, restores }: ImportUndo) {
+  const list = (names: string[]) => `<ul>${names.map((name) => `<li>${escape(name)}</li>`).join("")}</ul>`;
+  return confirmDialog(`data-confirmed="${undoLastImport}"`, "Undo last import?", `<p>Removes ${removes.length === 1 ? "this file and the payments only it has" : "these files and the payments only they have"}:</p>${list(removes)}
+    ${restores.length ? `<p>Brings back what the import replaced:</p>${list(restores)}` : ""}
+    <p>Your labels stay, in case you import the payments again.</p>`, "Undo import");
+}
 
 /** What is wrong with the sources, one list item each. */
 function attention(ledger: Ledger) {
@@ -68,48 +78,40 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
     const login = isBank(source) ? banks?.logins[source] : undefined, left = login ? daysLeft(login) : 0;
     const balances = latestBalances(ledger).filter(({ accountId }) => ledger.sources.accounts[accountId].institution === source);
     const nonzero = balances.filter(({ amount }) => amount.minor);
-    return { id: source as string, source, name: sourceLabels[source], plan, rows, login, left,
-      note: (nonzero.length ? nonzero : balances.slice(0, 1)).map(({ amount }) => amountLabel(amount)).join(" · "),
+    const covered = Object.values(ledger.sources.documents).filter((document) => !isFeed(document)).flatMap(({ coverage }) => coverage)
+      .filter(({ account }) => ledger.sources.accounts[account].institution === source).map(({ to }) => to).sort().at(-1);
+    return { source, name: sourceLabels[source], plan, rows, login, left,
+      amounts: (nonzero.length ? nonzero : balances.slice(0, 1)).map(({ amount }) => amountLabel(amount)),
+      recent: login?.fetched ? `Updated ${time(login.fetched).slice(0, 10)}` : covered ? `Up to ${covered}` : "No statements yet",
       tag: login && !left ? "Login ended" : login?.error ? "Not updating" : plan?.due && rows.length ? "Import due" : "" };
   }).filter(({ plan, rows }) => plan || rows.length).sort((a, b) => Number(!a.plan) - Number(!b.plan));
   type Item = typeof items[number];
 
-  const bankDetail = ({ source, plan, rows, login, left }: Item) => {
+  const bankDetail = ({ source, name, plan, rows, login, left }: Item) => {
     const button = (action: string, label: string, style = "") =>
       `<button data-bank-action="${action}" value="${source}" data-focus="bank:${source}:${action}" class="${style}" ${login?.fetching ? "disabled" : ""}>${label}</button>`;
-    const buttons = !isBank(source) || !banks ? "" : !banks.ready ? `<button data-source-item="${enableBanking}">Connect</button>`
+    const buttons = !isBank(source) || !banks ? "" : !banks.ready ? banks.callback ? '<button class="link-button" data-view="settings">Connect in Settings <span aria-hidden="true">›</span></button>' : ""
       : !login ? button("connect", "Connect", "primary-button")
       : `${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${left ? button("refresh", "Refresh") : ""}${button("disconnect", "Disconnect", "danger-outline-button")}`;
     const note = !login ? "" : login.fetching ? "Updating…" : [login.fetched && `Updated ${time(login.fetched)}`, left && `login until ${login.validUntil.slice(0, 10)}`].filter(Boolean).join(" · ");
-    return { note, buttons, body: `${login?.error && left && !login.fetching ? `<p class="error">${escape(login.error)}</p>` : ""}
+    return `<div class="organize-detail"><div class="editor-heading organize-heading"><div><h2 id="source-title">${name}</h2>${note && `<small>${note}</small>`}</div>
+      ${buttons && `<div class="source-actions">${buttons}</div>`}</div>
+      ${login?.error && left && !login.fetching ? `<p class="error">${escape(login.error)}</p>` : ""}
       <h3 class="section-label">Statements</h3>
       ${plan?.due || rows.length ? `<ul class="organize-payments statement-list">
         ${plan?.due ? `<li><div>${plan.files.map(escape).join(" and ")}<small>${plan.from ? `${plan.from} to ${plan.to}` : `Up to ${plan.to}`}</small></div>
           <button data-import data-focus="import-due">Import</button></li>` : ""}
-        ${rows.join("")}</ul>` : empty("No statements yet.")}` };
+        ${rows.join("")}</ul>` : empty("No statements yet.")}</div>`;
   };
-  const setupDetail = () => ({
-    note: "", buttons: '<a href="https://enablebanking.com/cp/applications" target="_blank" rel="noreferrer">enablebanking.com</a>',
-    body: !banks?.callback ? "<p>Set <code>BOGWRANGLER_HOST</code> to this app’s HTTPS address first.</p>" : `<ol class="setup-steps">
-      <li><p>Register a Production app with this redirect URL</p>
-        <div class="copy-field"><input readonly value="${escape(banks.callback)}" aria-label="Redirect URL" data-focus="bank-callback"><button data-copy="${escape(banks.callback)}" data-focus="copy-callback">Copy</button></div></li>
-      <li><p>Activate it by linking your accounts</p></li>
-      <li><p>Add the key file it downloaded</p><button class="${banks.ready ? "" : "primary-button"}" data-bank-key data-focus="bank-key">${banks.ready ? "Replace" : "Choose"} key file</button></li>
-    </ol>`,
-  });
-
-  const service = selection === enableBanking && banks;
-  const item = service ? undefined : items.find(({ id }) => id === selection) ?? (compact ? undefined : items.find(({ tag }) => tag) ?? items[0]);
-  const entry = (id: string, name: string, note: string, tag: string, pressed: boolean) => `<li><button type="button" data-source-item="${id}" aria-pressed="${pressed}">
-    <span class="source-name">${name}${tag && `<span class="tag tag-warn">${tag}</span>`}</span>${note && `<small>${note}</small>`}</button></li>`;
-  const list = `<div class="organize-list"><ul>${items.map(({ id, name, note, tag }) => entry(id, name, note, tag, id === item?.id)).join("")}
-    ${banks ? entry(enableBanking, "Enable Banking", banks.ready ? "" : "Not set up", "", Boolean(service)) : ""}</ul></div>`;
-  const { note, buttons, body } = service ? setupDetail() : item ? bankDetail(item) : { note: "", buttons: "", body: "" };
-  const detail = `<div class="organize-detail"><div class="editor-heading organize-heading"><div><h2 id="source-title">${service ? "Enable Banking" : item?.name}</h2>${note && `<small>${note}</small>`}</div>
-    ${buttons && `<div class="source-actions">${buttons}</div>`}</div>${body}</div>`;
+  const item = items.find(({ source }) => source === selection) ?? (compact ? undefined : items.find(({ tag }) => tag) ?? items[0]);
+  const list = `<div class="organize-list"><ul>${items.map(({ source, name, amounts, recent, tag }) => `<li>
+    <button type="button" class="source-item" data-source-item="${source}" aria-pressed="${source === item?.source}"><span>${name}${tag ? `<span class="tag tag-warn">${tag}</span>` : `<small>${recent}</small>`}</span>
+      <span class="source-amounts">${amounts.map((amount) => `<span>${amount}</span>`).join("")}</span></button></li>`).join("")}
+    ${Object.values(ledger.sources.documents).every(isFeed) ? ""
+      : `<li class="list-footer"><button type="button" id="undo-import">${icon('<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 18)}Undo last import…</button></li>`}</ul></div>`;
   return `${unlabelled ? `<p class="bank-reminder">${plural(unlabelled, "new payment")} without a category. <button class="link-button" data-organize-show="category:new" data-focus="label-payments">Label ${unlabelled === 1 ? "it" : "them"}</button></p>` : ""}
     ${problems.length ? `<section>${sectionHeading("Needs a look")}<ul class="source-issues">${problems.join("")}</ul></section>` : ""}
-    <section class="organize">${list}${!service && !item ? "" : !compact ? detail
-      : `<dialog class="flow-dialog source-dialog" aria-labelledby="source-title"><div class="flow-dialog-body">${detail}</div>
+    <section class="organize">${list}${!item ? "" : !compact ? bankDetail(item)
+      : `<dialog class="flow-dialog source-dialog" aria-labelledby="source-title"><div class="flow-dialog-body">${bankDetail(item)}</div>
       <div class="dialog-actions"><button type="button" id="close-source" autofocus>Close</button></div></dialog>`}</section>`;
 }

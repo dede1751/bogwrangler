@@ -20,7 +20,10 @@ import { sumKnown } from "../core/money";
 import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, sectionHeading, segmented, statementText, tip, totals } from "./html";
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
-import { sourcesPage } from "./sources";
+import type { Agent } from "../core/agents";
+import type { ImportUndo } from "../core/storage";
+import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
+import { sourcesPage, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
 import { annotationDialog, transactionDetails, annotationToggle, categoryOptions } from "./annotations";
 import { organizeDelete, organizePage, type OrganizeSelection } from "./organize";
@@ -36,7 +39,7 @@ const sources = Object.entries(sourceLabels).map(([id, label]) => ({ id: id as S
 
 export interface AppState {
   ledger: Ledger;
-  view: "flow" | "activity" | "statements" | "organize";
+  view: "flow" | "activity" | "statements" | "organize" | "settings";
   currency: string;
   source: SourceId | "";
   query: string;
@@ -79,6 +82,13 @@ export interface AppState {
   /** Amounts show as shares of a total, or blurred, for showing the app to others. */
   hideAmounts: boolean;
   user?: string;
+  /** The agents that have a token. */
+  agents?: Agent[];
+  agentCommand?: AgentCommand;
+  /** A backup waiting for a yes to replace the ledger. */
+  backup?: File;
+  /** What undoing the last import would change, asked before its dialog opens. */
+  undo?: ImportUndo;
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -309,7 +319,7 @@ export function renderApp(state: AppState, logo: string): string {
     const unavailable = empty("Exchange rates needed.");
     const widgets = {
       summary: () => totals(summary.map(([label, value, kind, complete]) =>
-        [label, complete ? moneyLabel(value, currency, flows.missingIncomeRates ? undefined : flows.income) : "—", kind])),
+        [label, complete ? moneyLabel(value, currency, flows.missingIncomeRates ? undefined : flows.income) : "—", kind])) + (editor ? "" : countingSwitches()),
       expenses: (width: WidgetWidth) => expenseComplete
         ? expenseTreemap(flows, currency, selectedIn("expenses"),
           compact ? 360 : { column: 550, wide: 900, row: 1300 }[width])
@@ -359,6 +369,12 @@ export function renderApp(state: AppState, logo: string): string {
     const choiceSelect = (id: DashboardWidget, label: string, options: readonly (readonly [string, string])[], current: string) =>
       `<select data-widget-choice="${id}" data-focus="choice:${id}" aria-label="${escape(label)}">${options.map(([value, text]) =>
         option(value, text, value === current)).join("")}</select>`;
+    // They change every card, but the totals most of all. Without a Summary they stay above the cards.
+    const countingSwitches = () => `<div class="counting">
+      <button type="button" id="basis" class="switch" role="switch" aria-checked="${state.basis !== "booked"}"
+        ${tip({ note: "A bill marked yearly counts a twelfth in each month it covers, instead of all on the day you paid." }, false)}>Spread yearly bills</button>
+      <button type="button" id="net-repayments" class="switch" role="switch" aria-checked="${Boolean(state.netRepayments)}"
+        ${tip({ note: "Repayments and refunds lower the purchase they paid back, instead of counting as income." }, false)}>Net out repayments</button></div>`;
     const chartControls: Partial<Record<DashboardWidget, () => string>> = {
       sankey: () => `<button type="button" class="switch" role="switch" data-widget-choice="sankey" value="${condensed ? "detailed" : "condensed"}"
         data-focus="choice:sankey" aria-checked="${!condensed}">Detailed view</button>`,
@@ -390,6 +406,7 @@ export function renderApp(state: AppState, logo: string): string {
     return `<div class="dashboard${editor ? " dashboard-editing" : ""}">
       ${!editor && missing ? `<small>${plural(missing, "movement")} without an exchange rate yet.</small>` : ""}
       ${editor ? dashboardEditBar(profile, layout, state.notice) : ""}
+      ${editor || layout.some(({ id }) => id === "summary") ? "" : countingSwitches()}
       <div class="dashboard-workspace${editor ? compact ? " layout-phone" : " layout-desktop" : ""}">
         <div class="dashboard-grid">${cards || `<section class="dashboard-widget">${empty("No widgets selected.")}</section>`}</div>
       </div>
@@ -404,11 +421,11 @@ export function renderApp(state: AppState, logo: string): string {
     const pages = Math.max(1, Math.ceil(filtered.length / 50));
     const page = Math.min(state.page, pages - 1);
     const moves = internal ? transfers() : [];
-    return `<section><div class="transaction-filters"><label>Search<input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
-      <label>Category<select id="category-filter"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
+    return `<section><div class="transaction-filters"><label><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
+      <label><select id="category-filter" aria-label="Category"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
         option("internal", "Internal transfers", internal, 'data-short="Transfers"')}${option("holidays", "Holiday expenses", filter === "holidays", 'data-short="Holidays"')}${categoryOptions(allCategories(ledger), filter)}</select></label>
-      <label>Payee<select id="person-filter" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>
-      <div class="filter-actions"><span data-results="count">${internal ? plural(moves.length, "transfer") : plural(filtered.length, "transaction")}</span><button id="refresh-results">Refresh results</button></div></div>
+      <label><select id="person-filter" aria-label="Payee" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>
+      <div class="filter-actions"><span data-results="count">${internal ? plural(moves.length, "transfer") : plural(filtered.length, "transaction")}</span><button id="refresh-results" class="quiet-button">Refresh results</button></div></div>
       <div data-results="list">${internal ? moves.join("") || empty("No matching transfers in this period.")
         : (filtered.length ? table(filtered.slice(page * 50, page * 50 + 50)) : empty("No matching transactions.")) + pagination(page, pages)}</div>
       ${internal ? transferRules() : ""}
@@ -480,7 +497,9 @@ export function renderApp(state: AppState, logo: string): string {
   }
 
   const statements = () => sourcesPage(ledger, state.banks, state.files,
-    transactions.filter((t) => !internalTransactionIds(ledger).has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart);
+    transactions.filter((t) => !internalTransactionIds(ledger).has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport && state.undo ? undoDialog(state.undo) : "");
+  const payments = state.loading ? undefined : transactions.length;
+  const settings = () => settingsPage(payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
 
   const today = new Date().toLocaleDateString("sv").slice(0, 7);
   const covered = coverage(ledger);
@@ -495,41 +514,40 @@ export function renderApp(state: AppState, logo: string): string {
     ${filterSelect("Source", `<option value="" data-short="Source">All sources</option>${sources.map(({ id, label }) =>
       option(id, label, state.source === id, `data-short="${shortSources[id]}"`)).join("")}`)}
     ${currencySelector(currency)}
-    ${view === "flow" ? `<button type="button" id="basis" class="switch" role="switch" aria-checked="${state.basis !== "booked"}"
-      ${tip({ note: "A bill marked yearly counts a twelfth in each month it covers, instead of all on the day you paid." }, false)}>Spread yearly bills</button>
-    <button type="button" id="net-repayments" class="switch" role="switch" aria-checked="${Boolean(state.netRepayments)}"
-      ${tip({ note: "Repayments and refunds lower the purchase they paid back, instead of counting as income." }, false)}>Net out repayments</button>` : ""}
   </div>`;
   const editor = view === "flow" ? state.dashboardEdit : undefined;
   const hint = `<small class="page-hint"><span class="layout-drag-hint">Drag a widget to move it${editor?.profile === "desktop" ? " and drag a side handle to resize it" : ""}.</span><span class="layout-touch-hint">Touch and hold a widget to move it.</span></small>`;
-  const [title, controls, action] = {
-    flow: editor ? ["Edit dashboard", hint, ""] : ["Dashboard", periodControls,
-      `<button type="button" class="quiet-button text-icon-button" data-dashboard-edit data-focus="layout:save">${
-        icon('<path d="m16 3 5 5M4 16 16 4a3.5 3.5 0 0 1 5 5L9 21l-6 1z"/>', 18)}Edit layout</button>`],
-    activity: ["Transactions", periodControls, ""],
-    organize: ["Organize", `<div class="filters title-filters">${currencySelector(currency)}</div>`, ""],
-    statements: ["Sources", "", Object.values(ledger.sources.documents).every(isFeed) ? "" : `<button type="button" id="undo-import" class="quiet-button text-icon-button">${
-      icon('<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 18)}Undo last import</button>`],
-  }[view];
-  const content = state.loading ? state.busy ? empty("Loading…") : "" : view === "organize" ? organizePage(ledger, currency, state.organize ?? { tab: "trips" }, state.compactChart, state.organizeQuery,
-    state.editing === organizeDelete) : { flow, activity, statements }[view]();
+  const controls = view === "activity" || view === "flow" && !editor ? periodControls : "";
+  const content = state.loading && (state.busy || view !== "settings") ? state.busy ? empty("Loading…") : "" : view === "organize" ? organizePage(ledger, currency, state.organize ?? { tab: "trips" }, state.compactChart, state.organizeQuery,
+    state.editing === organizeDelete) : { flow, activity, statements, settings }[view]();
   const edited = state.editing && !state.linking ? transactionById(ledger, state.editing) : undefined;
-  const nav = `<nav aria-label="Views">${Object.entries({ flow: "Dashboard", activity: "Transactions", organize: "Organize" })
-    .map(([id, label]) => `<button data-view="${id}" ${view === id ? 'aria-current="page"' : ""}>${label}</button>`).join("")}</nav>`;
-  const themeLabel = `Switch to ${state.dark ? "light" : "dark"} mode`;
-  return `<header>${logo}${nav}
-      <div id="data-actions" popover class="actions" role="group" aria-label="Data actions">
-        <button data-view="statements">Sources</button><button id="export">Export ledger</button><button id="sign-out">Sign out ${escape(state.user)}</button>
-      </div>
+  // The icons show on a phone, where this is the bar at the bottom.
+  const views = [
+    ["flow", "Dashboard", '<rect x="4" y="4" width="6.5" height="9" rx="1.5"/><rect x="4" y="16" width="6.5" height="4" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="4" rx="1.5"/><rect x="13.5" y="11" width="6.5" height="9" rx="1.5"/>'],
+    ["activity", "Transactions", '<path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4"/>'],
+    ["organize", "Organize", '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11l8.5 8.5a1.5 1.5 0 0 1 0 2l-5 5a1.5 1.5 0 0 1-2 0L4 11Z"/><path d="M8 8h.01"/>'],
+    ["statements", "Sources", '<path d="M4 9.5 12 4l8 5.5ZM7 13v3.5m5-3.5v3.5m5-3.5v3.5M4 20h16"/>'],
+  ];
+  const nav = `<nav aria-label="Views">${views.map(([id, label, shapes]) => `<button data-view="${id}" ${view === id ? 'aria-current="page"' : ""}>${icon(shapes, 22)}${label}</button>`).join("")}</nav>`;
+  const item = (attributes: string, label: string, shapes: string) => `<button ${attributes}>${icon(shapes, 18)}${label}</button>`;
+  const settingsOpen = view === "settings" ? 'aria-current="page"' : "";
+  const mainMenu = `<button id="menu-button" class="icon-button" popovertarget="menu" aria-label="Menu" title="Menu" ${settingsOpen}>${icon('<path d="M4 6h16M4 12h16M4 18h16"/>')}</button>
+    <div id="menu" popover class="actions" role="group" aria-label="Menu"><strong>${escape(state.user)}</strong><hr>
+    ${item('id="hide-amounts"', state.hideAmounts ? "Show amounts" : "Hide amounts",
+      `<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${state.hideAmounts ? "" : '<path d="M3 3l18 18"/>'}`)}
+    ${item('id="dark-mode"', state.dark ? "Light mode" : "Dark mode", state.dark
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'
+      : '<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>')}
+    ${view === "flow" && !editor ? item("data-dashboard-edit", "Edit layout", '<path d="m16 3 5 5M4 16 16 4a3.5 3.5 0 0 1 5 5L9 21l-6 1z"/>') : ""}
+    ${item(`data-view="settings" ${settingsOpen}`, "Settings", '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>')}<hr>
+    ${item('id="sign-out" class="danger-outline-button"', "Sign out", '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m5-4 4-4-4-4m4 4H10"/>')}</div>`;
+  // The bar already names the current page, so only one that isn't in it shows its title.
+  const title = views.find(([id]) => id === view)?.[1];
+  return `<header>${logo}${nav}${controls}
       <button class="icon-button primary-button" data-import data-focus="import" aria-label="Import files" title="Import files">${icon('<path d="M12 4v16M4 12h16"/>')}</button>
-      <button id="hide-amounts" class="icon-button" aria-pressed="${state.hideAmounts}" aria-label="Hide amounts" title="${state.hideAmounts ? "Show" : "Hide"} amounts">${
-        icon(`<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${state.hideAmounts ? '<path d="M3 3l18 18"/>' : ""}`)}</button>
-      <button id="dark-mode" class="icon-button" aria-label="${themeLabel}" title="${themeLabel}">${icon(state.dark
-        ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'
-        : '<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>')}</button>
-      <button id="data-menu" class="icon-button" popovertarget="data-actions" aria-label="Data actions">${icon('<path d="M4 6h16M4 12h16M4 18h16"/>')}</button>
+      ${mainMenu}
     </header>
-    <main><div class="page-header"><h1>${title}</h1>${controls}${action}</div>
+    <main>${title ? `<h1 class="visually-hidden">${title}</h1>` : "<h1>Settings</h1>"}${editor ? hint : ""}
       ${state.notice && !editor ? `<p class="notice" role="alert">${escape(state.notice)}</p>` : ""}
       ${state.busy && !state.loading ? '<p class="toast" role="status">Processing…</p>' : ""}
       ${view === "statements" ? "" : bankReminder()}

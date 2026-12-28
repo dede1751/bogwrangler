@@ -35,7 +35,7 @@ if (described > allDescriptions) problems.push(`All descriptions: ${described} c
 const scripts: Record<string, string> = JSON.parse(read(join(repo, "package.json"))).scripts;
 const code = [
   ...["src", "scripts", "tests"].flatMap((folder) => files(join(repo, folder))).filter((path) => /\.(ts|js|css|sh)$/.test(path)),
-  ...["vite.config.ts", "Dockerfile", "compose.yaml", ".env.example"].map((name) => join(repo, name)),
+  ...["vite.config.ts", "Dockerfile"].map((name) => join(repo, name)),
 ].map(read).join("\n");
 const words = new Set(code.match(/[A-Za-z_$][\w$]*/g));
 const topFolders = /^(?:src|scripts|tests|public|\.agents|\.claude|\.github)\//;
@@ -48,7 +48,7 @@ for (const path of guides) {
     if (!/^[a-z]+:/.test(link) && !existsSync(resolve(dirname(path), link))) report(`broken link ${link}`);
   for (const [, script] of text.matchAll(/npm run ([\w:-]+)/g)) if (!scripts[script]) report(`no npm script "${script}"`);
   for (const [name] of text.matchAll(/\bbog-[a-z][a-z-]*[a-z]\b/g)) if (!skills.includes(name)) report(`no skill "${name}"`);
-  for (const [name] of text.matchAll(/\bBOGWRANGLER_[A-Z_]+/g)) if (!words.has(name)) report(`${name} is not in the code`);
+  for (const [name] of text.matchAll(/\b(?:OIDC|PUBLIC)_[A-Z_]+/g)) if (!words.has(name)) report(`${name} is not in the code`);
   for (const [name] of text.matchAll(/(?<![\w./-])(?:src|scripts|tests)\/[\w./-]*\w/g)) if (!known(name) && !existsSync(resolve(dirname(path), name))) report(`no file ${name}`);
   // Tables of error messages quote them as the code has them; "..." stands for a value.
   for (const [, rows] of text.matchAll(/^\| (?:Status and message|Message) \|.*\n\|[-|]+\n((?:\|.*\n)+)/gm))

@@ -1,6 +1,6 @@
 ---
 name: bog-imports
-description: Statement imports in bogwrangler, from a bank's file to merged payments. Covers the parsers in src/sources and their shared helpers, the source blob, entry IDs and why changing one orphans labels, merging and precedence between formats, statements against bank feeds, the checks under "Needs a look" on the Sources page (gaps, twins, balance mismatches, orphaned edits), which statements are due, adding a file format or a bank, and npm run check:statements. Use when a file must be read that isn't yet or is read wrongly, when "Unknown columns", "Statement format not recognized", "does not reconcile" or another parser error appears, or when merging, coverage or due dates change.
+description: Statement imports in bogwrangler, from a bank's file to merged payments. Covers the parsers, entry IDs and why changing one orphans labels, merging and precedence between formats and bank feeds, the checks under "Needs a look" on the Sources page, which statements are due, adding a file format or a bank, and npm run check:statements. Use when a file must be read that isn't yet or is read wrongly, when "Unknown columns", "Statement format not recognized", "does not reconcile" or another parser error appears, or when merging, coverage or due dates change.
 ---
 
 # Imports
@@ -55,13 +55,7 @@ export function wiseCsv(input: Input) {
 }
 ```
 
-| Helper (`src/sources/common.ts`) | Does | Throws |
-|---|---|---|
-| `csv(input, separator, encoding)` | splits quoted text; UBS cards need `";"` and `"windows-1252"` | `Unclosed quoted cell` |
-| `records(rows, columns)` | finds the header row, returns cells by name; a listed column the file lacks reads as `""` | `Unknown columns: ...`, `Header row not found`, `A row has values beyond its header` |
-| `minor(text, decimal)` | `"1.234,50"` with `","` → `123450` | `Invalid amount: ...` |
-| `isoDate(text)` | `02.10.2026`, `Oct 2, 2026` and Excel day numbers → `2026-10-02` | `Invalid date: ...` |
-| `document(...)`, `listing(...)` | names the file by bank, kind and days. `listing` is for exports that don't print their period | `This file lists no movements, so there is nothing to import` |
+The helpers are in `src/sources/common.ts`.
 
 Rules:
 - **Read every column and line, and throw on the rest.** When a bank adds a
@@ -177,15 +171,12 @@ A new **bank** also needs:
 ## Check the result
 
 ```sh
-node --import tsx --test tests/parsers.test.ts tests/sources.test.ts tests/statements.test.ts
 npm run check:statements                 # reads statements/, changes nothing
 npm run check:statements -- <folder>     # or another folder
 ```
 
 | `check:statements` prints | Meaning |
 |---|---|
-| `12 files, 3480 movements, 18 balances` | the totals, always printed |
-| `<file> <message>` | that file couldn't be parsed |
 | `Only in revolut-csv ...` | a gap: the other format covers that day and lacks it |
 | `Twins given one ID: ...` | a collision |
 | `Balance: <account> <from> to <to> off by <x>` | movements missing or misread between two balances |
@@ -194,10 +185,3 @@ npm run check:statements -- <folder>     # or another folder
 Compare with its output before your change (`git stash` would also hide other
 sessions' work, so run it first): old files can have known findings. It names
 real payments, so don't copy its output into tests, skills or commits.
-
-## Answer with
-
-1. Which row, column or rule was wrong, in which format, and the file you changed.
-2. Whether any entry ID changes, and what you compared to know.
-3. `check:statements` before and after, or that there was no real file to try.
-4. Which files the user has to import again, if any.

@@ -6,10 +6,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "start": "node --env-file-if-exists=.env --import tsx scripts/server.ts",
-    "add-user": "node --import tsx scripts/add-user.ts",
+    "start": "node --import tsx scripts/server.ts",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && esbuild scripts/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=build/server.mjs '--external:*?url'",
+    "preview": "sh scripts/preview.sh",
     "test": "node --import tsx --test tests/*.test.ts",
     "check:statements": "node --import tsx scripts/check-statements.ts",
     "check:skills": "node .agents/skills/check-skills.ts",

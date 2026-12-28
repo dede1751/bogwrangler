@@ -14,7 +14,7 @@ import { derived, getOrAdd } from "../core/memo";
 import { fold } from "../core/identity";
 import { annotationToggle, transactionDetails, categoryForm, categoryOptions, repeatsField } from "./annotations";
 import { namesFields, payeeForm } from "./people";
-import { addIcon, amountLabel, amountsHidden, empty, escape, moneyLabel, option, plain, plural, totals } from "./html";
+import { addIcon, amountLabel, amountsHidden, confirmDialog, currencySelector, empty, escape, moneyLabel, option, plain, plural, totals } from "./html";
 
 export const organizeTabs = { trips: "Trips", categories: "Categories", people: "People", businesses: "Businesses", places: "Places" };
 export type OrganizeTab = keyof typeof organizeTabs;
@@ -139,7 +139,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   };
   const list = `<div class="organize-list">
     <button type="button" class="add-button organize-new" data-organize-item="new" aria-pressed="${item?.id === "new"}">${addIcon}New ${singular[tab]}</button>
-    <input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">
+    <div class="organize-filters"><input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">${currencySelector(currency)}</div>
     ${standalone.length ? `<details class="statement-defaults" data-focus="statement-defaults" data-search-group ${item?.statement ? "open" : ""}>
       <summary>Statement-only defaults <small>${standalone.length}</small></summary>${listRows(standalone)}
     </details>` : ""}
@@ -227,13 +227,10 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   const removable = id && !item.fixed && !item.statement;
   // A place's payments are matched by name, so they follow whichever place matches next.
   const moving = tab === "places" ? 0 : rows.length;
-  const deleteDialog = removable && deleting ? `<dialog class="editor-dialog" aria-labelledby="organize-delete-title">
-    <div class="editor-heading"><h2 id="organize-delete-title">${holiday ? "Move unnamed holidays" : `Delete ${escape(item.name)}?`}</h2></div>
-    <form class="annotation-form" data-organize-delete="${escape(item.id)}" data-close-on-save>
-      ${moving ? `<label>Move ${moving === 1 ? "its payment" : `its ${moving} payments`} to<select name="into" data-focus="organize-into">${targets.map(({ id, name }) => option(id, name)).join("")}</select></label>` : tab === "places" ? "<p>Its payments lose this place.</p>" : "<p>No payments use it.</p>"}
-      <div class="dialog-actions"><button type="button" data-close-editor>Cancel</button><button type="submit" class="danger-button" data-focus="organize-confirm">${holiday ? "Move payments" : "Delete"}</button></div>
-    </form>
-  </dialog>` : "";
+  const deleteDialog = removable && deleting ? confirmDialog(`data-organize-delete="${escape(item.id)}"`, holiday ? "Move unnamed holidays" : `Delete ${escape(item.name)}?`,
+    moving ? `<label>Move ${moving === 1 ? "its payment" : `its ${moving} payments`} to<select name="into" data-focus="organize-into">${targets.map(({ id, name }) => option(id, name)).join("")}</select></label>`
+      : tab === "places" ? "<p>Its payments lose this place.</p>" : "<p>No payments use it.</p>",
+    holiday ? "Move payments" : "Delete") : "";
   const shown = rows.slice(0, shownPayments);
   const filter = item.statement ? "" : tab === "categories" ? "category" : tab === "people" || tab === "businesses" ? "person" : "";
   const detail = `<div class="organize-detail">
