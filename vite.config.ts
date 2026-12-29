@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
-import { installFiles } from "./scripts/auth";
+import { installFiles } from "./scripts/install-files.ts";
 
 function offline(): Plugin {
   return {

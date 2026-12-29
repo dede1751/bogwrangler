@@ -12,6 +12,7 @@
 !scripts/server.ts
 !scripts/ledger-store.ts
 !scripts/auth.ts
+!scripts/install-files.ts
 !scripts/oidc.ts
 !scripts/banks.ts
 !scripts/mcp.ts
