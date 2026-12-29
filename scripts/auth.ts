@@ -7,9 +7,6 @@ import { openDatabase } from "./ledger-store";
 // Usernames also name the ledger file, so they have no slashes and don't start with a dot.
 export const usernamePattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-/** The install manifest and its icons, which load without a session; the service worker precaches them too. */
-export const installFiles = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
-
 // The provider is asked again this often. A closed account loses its sessions and its agents with it by then.
 const signInSeconds = 30 * 86400;
 const sessionCookie = "__Host-bogwrangler", loginCookie = "__Host-bogwrangler-login";

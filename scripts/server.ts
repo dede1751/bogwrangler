@@ -18,7 +18,8 @@ import { ratesOrigin, withRates } from "../src/core/fx";
 import { isRecord, type Ledger } from "../src/core/model";
 import { ledgerFields, openSqlite, restoreSqlite, type LedgerField, type LedgerStore } from "./ledger-store";
 import { bankAction, BankError, callbackPath, createBanks } from "./banks";
-import { installFiles, openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
+import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
+import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
 import { agentPath, createAgent, uploadPath, type Agent } from "./mcp";
 
