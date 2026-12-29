@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { readFile, stat } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
@@ -16,7 +17,7 @@ import { isAgent } from "../src/core/agents";
 import { bankReturn } from "../src/core/banks";
 import { ratesOrigin, withRates } from "../src/core/fx";
 import { isRecord, type Ledger } from "../src/core/model";
-import { ledgerFields, openSqlite, restoreSqlite, type LedgerField, type LedgerStore } from "./ledger-store";
+import { ledgerFields, openSqlite, restoreSqlite, type LedgerStore } from "./ledger-store";
 import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
@@ -114,7 +115,8 @@ const hash = (data: string | Uint8Array) => createHash("sha256").update(data).di
 const compressBrotli = promisify(brotliCompress);
 const compressGzip = promisify(gzip);
 const decompressGzip = promisify(gunzip);
-type Encoding = "br" | "gzip" | "identity";
+const encodings = ["br", "gzip", "identity"] as const;
+type Encoding = typeof encodings[number];
 
 function encodingFor(header = ""): Encoding {
   const encodings = header.toLowerCase().split(",").map(value => value.trim().split(/\s*;\s*q=/));
@@ -136,13 +138,6 @@ function representations(source: string | Buffer) {
   };
 }
 
-function encodeLedger(json: string) {
-  const digest = hash(json);
-  const revisions = { identity: `"${digest}"`, gzip: `"${digest}-gzip"`, br: `"${digest}-br"` };
-  const headers = (encoding: Encoding) => ({ "Cache-Control": "no-store", Vary: "Accept-Encoding", ETag: revisions[encoding] });
-  return { revisions, headers, body: representations(json) };
-}
-
 const json = (response: ServerResponse, status: number, body: unknown) =>
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(body));
 const reply = (response: ServerResponse, status: number, message: string) => json(response, status, { error: message });
@@ -150,31 +145,39 @@ const reply = (response: ServerResponse, status: number, message: string) => jso
 /** The imported files, whose change is what an undo snapshot marks. */
 const documentIds = ({ sources }: Ledger) => Object.keys(sources.documents).filter((id) => !isFeed(sources.documents[id])).sort().join();
 
-type Snapshot = { version: number; ledger: Ledger; data: ReturnType<typeof encodeLedger> };
+/** Names a revision for the browser. Each encoding is another body, so it has its own tag. */
+const tag = (version: number, encoding: Encoding) => `"${version}-${encoding}"`;
+const ledgerHeaders = (version: number, encoding: Encoding) => ({ "Cache-Control": "no-store", Vary: "Accept-Encoding", ETag: tag(version, encoding) });
 
-/** A user's ledger store with the encoded snapshot of its latest revision, and their bank connections. */
+type Snapshot = { version: number; ledger: Ledger };
+/** The ledger used last, whoever's it is. Each takes tens of megabytes and is read from disk in a moment, so only one is kept. */
+let loaded: Snapshot & { store: LedgerStore } | undefined;
+
+/** A user's ledger store and their bank connections. */
 function userLedger(user: string, store: LedgerStore, { hostname, loadRates }: { hostname?: string; loadRates?: (ledger: Ledger) => Promise<Ledger> }) {
-  let cached: Snapshot | undefined;
-  function current() {
-    const stored = readable(() => store.read(cached?.version));
-    if (stored) cached = { version: stored.revision, ledger: stored.ledger, data: encodeLedger(JSON.stringify(stored.ledger)) };
-    return cached!;
+  function current(): Snapshot {
+    if (loaded?.store !== store) loaded = undefined;
+    const stored = readable(() => store.read(loaded?.version));
+    if (stored) loaded = { store, version: stored.revision, ledger: stored.ledger };
+    return loaded!;
   }
   /**
-   * Saves those of `fields` that differ from `base` and returns the encoded ledger, "stale" when another save came first,
-   * or undefined when the store failed. A change to the imported files keeps an undo snapshot.
+   * Saves the sections that `next` replaces and returns the new revision, "stale" when another save came first, or
+   * undefined when the store failed. A change to the imported files keeps an undo snapshot.
    */
-  function commit(base: Snapshot, next: Ledger, fields: readonly LedgerField[], undo = false) {
-    const changed = fields.filter((field) => JSON.stringify(next[field]) !== JSON.stringify(base.ledger[field]));
-    if (!changed.length) return base.data;
+  function commit(base: Snapshot, next: Ledger, undo = false) {
+    const changed = ledgerFields.filter((field) => next[field] !== base.ledger[field]);
+    if (!changed.length) return base.version;
     const history = undo ? "drop" : documentIds(next) !== documentIds(base.ledger) ? "keep" : undefined;
+    let version: number | undefined;
     try {
-      if (!store.save(base.version, next, changed, history)) return "stale";
+      version = store.save(base.version, next, changed, history);
     } catch (error) {
       return void console.error("Could not save shared ledger", error);
     }
-    cached = { version: base.version + 1, ledger: next, data: encodeLedger(JSON.stringify(next)) };
-    return cached.data;
+    if (version === undefined) return "stale";
+    loaded = { store, version, ledger: next };
+    return version;
   }
 
   /** Saves a change made here. Another device may save meanwhile, so a stale revision starts again on the newer ledger. */
@@ -182,8 +185,8 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates }: {
     for (let attempt = 0; attempt < 3; attempt++) {
       const base = current();
       const next = validateLedger(await change(base.ledger));
-      const saved = commit(base, next, ledgerFields.filter((field) => next[field] !== base.ledger[field]), undo);
-      if (!saved) throw new Error(saveFailed);
+      const saved = commit(base, next, undo);
+      if (saved === undefined) throw new Error(saveFailed);
       if (saved !== "stale") return { before: base.ledger, after: next };
     }
     throw new Error("The shared ledger kept changing. Please try again.");
@@ -201,7 +204,7 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates }: {
   /** Loads the rates an import needs or an earlier attempt couldn't get. A save made meanwhile wins, and the next call tries again. */
   async function retryRates() {
     const base = current();
-    if (loadRates) commit(base, await loadRates(base.ledger), ["quotes"]);
+    if (loadRates) commit(base, await loadRates(base.ledger));
   }
 
   const banks = createBanks({
@@ -271,7 +274,7 @@ export function createAppServer(options: {
     if (!body) return reply(response, 413, "Request is too large.");
     // Check after reading the body, since another device may have saved meanwhile.
     const base = current();
-    if (!Object.values(base.data.revisions).includes(request.headers["if-match"]))
+    if (!encodings.some((encoding) => request.headers["if-match"] === tag(base.version, encoding)))
       return reply(response, 412, "The shared ledger has changed.");
     const sources = undo ? store.previousSources() : undefined;
     if (undo && !sources) return reply(response, 409, "There is no import to undo.");
@@ -295,10 +298,10 @@ export function createAppServer(options: {
       const message = error instanceof Error ? error.message : "Invalid ledger update.";
       return reply(response, 422, undo ? `Undoing the last import would break edits on its payments: ${message}` : message);
     }
-    const data = commit(base, next, Object.keys(patch) as LedgerField[], undo);
-    if (data === "stale") return reply(response, 412, "The shared ledger has changed.");
-    if (!data) return reply(response, 500, saveFailed);
-    response.writeHead(204, data.headers(encodingFor(request.headers["accept-encoding"]))).end();
+    const saved = commit(base, next, undo);
+    if (saved === "stale") return reply(response, 412, "The shared ledger has changed.");
+    if (saved === undefined) return reply(response, 500, saveFailed);
+    response.writeHead(204, ledgerHeaders(saved, encodingFor(request.headers["accept-encoding"]))).end();
     // The import is already saved, so a slow or failed rate request never holds it up. Open pages pick the rates up.
     if (patch.sources) void retryRates().catch((error) => console.error("Could not load rates", error));
   }
@@ -455,10 +458,9 @@ export function createAppServer(options: {
     }
     if (!read) return write(request, response, ledger, pathname === "/api/sources/undo");
     if (pathname === "/api/ledger") {
-      const { data } = ledger.current(), encoding = encodingFor(request.headers["accept-encoding"]);
-      const headers = data.headers(encoding);
+      const encoding = encodingFor(request.headers["accept-encoding"]), headers = ledgerHeaders(readable(ledger.store.revision), encoding);
       if (request.headers["if-none-match"] === headers.ETag) return response.writeHead(304, headers).end();
-      const body = request.method === "HEAD" ? undefined : await data.body(encoding);
+      const body = request.method === "HEAD" ? undefined : await representations(JSON.stringify(ledger.current().ledger))(encoding);
       response.writeHead(200, { ...headers, "Content-Type": "application/json", ...(encoding !== "identity" && { "Content-Encoding": encoding }) });
       return response.end(body);
     }
@@ -503,10 +505,13 @@ export function createAppServer(options: {
   });
   // Longer than a proxy keeps an idle connection, which is an hour for Envoy, so it never sends a save on one closing here.
   server.keepAliveTimeout = 65 * 60_000;
-  const fetching = setInterval(() => {
-    for (const { banks, retryRates } of ledgers.values())
-      void banks.tick().then(retryRates).catch((error) => console.error("Could not fetch from banks or load rates", error));
-  }, 5 * 60_000).unref();
+  async function fetchAll() {
+    for (const { banks, retryRates } of ledgers.values()) {
+      await banks.tick().then(retryRates).catch((error) => console.error("Could not fetch from banks or load rates", error));
+      await nextTurn(); // answers waiting requests between two ledgers
+    }
+  }
+  const fetching = setInterval(() => void fetchAll(), 5 * 60_000).unref();
   server.once("close", () => { clearInterval(fetching); [...ledgers.keys()].forEach(closeLedger); auth.close(); });
   return server;
 }

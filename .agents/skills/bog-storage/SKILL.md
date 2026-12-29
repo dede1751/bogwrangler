@@ -65,6 +65,11 @@ save((current) => renameTrip(current, trip, text("name")), "Trip saved.", form);
 - `PUT /api/backup` replaces everything, bank connections too, without `If-Match`.
 - `/mcp` and its upload addresses need no session (`bog-mcp`).
 
+The server keeps only the ledger it used last in memory (`loaded`), whoever's it is, since a
+ten-year one takes tens of megabytes. `current` reads any other again from SQLite, which
+takes some 20 ms. Keep no ledger, or anything built from one, per user: with ten users that
+ran out of memory in a 512 MiB container.
+
 Code that runs on the server (bank fetches, agent tools) saves through `edit`
 in `scripts/server.ts`, which validates and retries like the client. Don't call
 `store.save` directly: it does neither.
@@ -81,14 +86,16 @@ server writes goes there, since the rest of its container can be read-only.
 
 | Table | Holds |
 |---|---|
-| `revision` | one number that rises with each save; the `ETag` comes from it |
+| `revision` | one random number, new with each save; the `ETag` comes from it |
 | `ledger_sections` | one row of JSON per section in `ledgerFields` |
 | `sources_history` | `sources` from before each of the last five imports, for undo |
 | `files` | the original statements, gzipped, by the SHA-256 of their content |
 | `banks` | Enable Banking key and sessions: **secret**, and only here and in backups |
 
-- A save raises `revision` only if it is still the expected one, in the same
-  transaction as the sections. That check is what makes conflicts safe.
+- A save replaces `revision` only if it is still the expected one, in the same
+  transaction as the sections. That check is what makes conflicts safe. Compare
+  revisions only for equality. The number is random, not a count, so that an open page
+  never takes a restored backup for the ledger it has.
 - `updateLedger(change, files)` uploads originals before each import attempt.
   A competing import can prune them before the ledger PATCH, so a retry must
   send them again. Imports and undos keep files named in the current ledger

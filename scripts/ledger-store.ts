@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +11,11 @@ export type LedgerField = keyof Ledger;
 export const ledgerFields = ["sources", "quotes", "transferDecisions", "transferLinks", "transferRules", "annotations", "connections", "dashboard", "dashboardOptions", "trips", "places"] as const satisfies LedgerField[];
 
 export interface LedgerStore {
+  /** Names the latest save. Whoever opens the file reads the same one. */
+  revision(): number;
   read(known?: number): { revision: number; ledger: Ledger } | undefined;
-  /** With `history`, "keep" keeps the previous sources blob for undo and "drop" drops the snapshot being restored. */
-  save(expected: number, ledger: Ledger, fields: readonly LedgerField[], history?: "keep" | "drop"): boolean;
+  /** Returns the new revision, or undefined when `expected` is no longer the latest. With `history`, "keep" keeps the previous sources blob for undo and "drop" drops the snapshot being restored. */
+  save(expected: number, ledger: Ledger, fields: readonly LedgerField[], history?: "keep" | "drop"): number | undefined;
   /** The blob before the latest import, if one is kept. */
   previousSources(): Ledger["sources"] | undefined;
   /** The bank connections, with their secrets; the ledger never includes them. */
@@ -43,8 +46,11 @@ export function openDatabase(path: string, schema: string) {
   }
 }
 
-const parseSections = (rows: Record<string, unknown>[]) =>
-  validateLedger({ ...emptyLedger(), ...Object.fromEntries(rows.map(({ name, data }) => [name, JSON.parse(String(data))])) });
+const parseSections = (rows: Record<string, unknown>[]): Ledger =>
+  ({ ...emptyLedger(), ...Object.fromEntries(rows.map(({ name, data }) => [name, JSON.parse(String(data))])) });
+
+// Random and not counted, so that a restored backup never reaches a revision that an open page has of another ledger.
+const newRevision = () => randomInt(1, 2 ** 47);
 
 const schema = `
   CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
@@ -84,8 +90,9 @@ export function restoreSqlite(path: string, bytes: Uint8Array) {
     const db = openDatabase(restored, schema);
     try {
       db.prepare("ATTACH ? AS copy").run(copy);
-      parseSections(db.prepare("SELECT name, data FROM copy.ledger_sections").all());
+      validateLedger(parseSections(db.prepare("SELECT name, data FROM copy.ledger_sections").all()));
       for (const table of ["ledger_sections", "sources_history", "banks", "files"]) db.exec(`INSERT INTO main.${table} SELECT * FROM copy.${table}`);
+      db.prepare("UPDATE revision SET value = ?").run(newRevision());
     } finally {
       db.close();
     }
@@ -99,7 +106,7 @@ export function restoreSqlite(path: string, bytes: Uint8Array) {
 export function openSqlite(path: string): LedgerStore {
   const db = openDatabase(path, schema);
   const revision = db.prepare("SELECT value FROM revision WHERE id = 1");
-  const bump = db.prepare("UPDATE revision SET value = value + 1 WHERE id = 1 AND value = ?");
+  const bump = db.prepare("UPDATE revision SET value = ? WHERE id = 1 AND value = ?");
   const sections = db.prepare("SELECT name, data FROM ledger_sections");
   const upsertSection = db.prepare("INSERT INTO ledger_sections VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data");
   const deleteSection = db.prepare("DELETE FROM ledger_sections WHERE name = ?");
@@ -139,17 +146,25 @@ export function openSqlite(path: string): LedgerStore {
     return basename(copy);
   }
 
+  // Saves are validated before they get here, so only what the file held when it was opened needs a check.
+  let validated = false;
+  const latest = () => Number(revision.get()!.value);
   return {
+    revision: latest,
     read(known) {
       return transaction("BEGIN", () => {
-        const current = Number(revision.get()!.value);
+        const current = latest();
         if (current === known) return;
-        return { revision: current, ledger: parseSections(sections.all()) };
+        const ledger = parseSections(sections.all());
+        if (!validated) validateLedger(ledger);
+        validated = true;
+        return { revision: current, ledger };
       });
     },
     save(expected, ledger, fields, history) {
       return transaction("BEGIN IMMEDIATE", () => {
-        if (bump.run(expected).changes !== 1) return false;
+        const saved = newRevision();
+        if (bump.run(saved, expected).changes !== 1) return;
         if (history === "drop") dropSources.run();
         if (history === "keep") { keepSources.run(); pruneSources.run(); }
         for (const field of fields) {
@@ -157,7 +172,7 @@ export function openSqlite(path: string): LedgerStore {
           else upsertSection.run(field, JSON.stringify(ledger[field]));
         }
         if (history) pruneFiles.run();
-        return true;
+        return saved;
       });
     },
     previousSources() {

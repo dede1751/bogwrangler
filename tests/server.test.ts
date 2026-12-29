@@ -301,6 +301,37 @@ test("server startup rejects a corrupt ledger instead of replacing it", async (t
   assert.equal(await readFile(databasePath, "utf8"), "invalid database");
 });
 
+test("users who take turns each see and save only their own ledger", async (t) => {
+  const { url, cookieOf } = await fixture(t, { signIn: false });
+  const people = ["alice", "bob"].map((name) => ({ name, cookie: cookieOf(name), tag: "" }));
+  const load = async ({ cookie }: { cookie: string }) => {
+    const response = await fetch(url, { headers: { cookie } });
+    return { tag: response.headers.get("ETag")!, ledger: await response.json() as Ledger };
+  };
+  for (const person of people) person.tag = (await load(person)).tag;
+  for (const turn of [1, 2]) for (const person of people) {
+    const saved = await fetch(url, { method: "PATCH", headers: { cookie: person.cookie, "Content-Type": "application/json", "If-Match": person.tag }, body: JSON.stringify({ trips: { "trip:1": `${person.name} ${turn}` } }) });
+    assert.equal(saved.status, 204);
+    person.tag = saved.headers.get("ETag")!;
+  }
+  for (const person of people) assert.deepEqual((await load(person)).ledger.trips, { "trip:1": `${person.name} 2` });
+});
+
+test("two servers on one ledger agree on its revision, and each saves on what the other saved", async (t) => {
+  const { url, ledgerPath, staticRoot, authPath, revision } = await fixture(t);
+  const second = await listen(t, createAppServer({ ledgerPath, staticRoot, auth: openAuth(authPath) })) + "/api/ledger";
+  let tag = await revision();
+  for (const [index, address] of [url, second, second, url].entries()) {
+    const other = address === url ? second : url;
+    const saved = await fetch(address, { method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": tag }, body: JSON.stringify({ trips: { "trip:1": `Trip ${index}` } }) });
+    assert.equal(saved.status, 204);
+    assert.equal((await fetch(other, { method: "PATCH", headers: { "Content-Type": "application/json", "If-Match": tag }, body: "{}" })).status, 412);
+    tag = saved.headers.get("ETag")!;
+    assert.equal((await fetch(other, { headers: { "If-None-Match": tag } })).status, 304);
+    assert.equal((await (await fetch(other)).json()).trips["trip:1"], `Trip ${index}`);
+  }
+});
+
 test("failed SQLite writes leave the shared ledger and revision unchanged", async (t) => {
   const { url, databasePath, revision, patch } = await fixture(t);
   const unchangedRevision = await revision();
@@ -336,8 +367,8 @@ test("another SQLite connection keeps its edits", async (t) => {
 
   const external = openSqlite(databasePath);
   try {
-    assert.equal(external.save(0, data, ledgerFields), true);
-    assert.equal(external.save(0, emptyLedger(), ledgerFields), false);
+    assert.ok(external.save(0, data, ledgerFields));
+    assert.equal(external.save(0, emptyLedger(), ledgerFields), undefined);
     assert.deepEqual(external.read()?.ledger, data);
   } finally {
     external.close();
@@ -567,8 +598,11 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   assert.equal((await realFetch(base + "/api/backup")).status, 401);
   const asBob = (path: string, init: RequestInit = {}) => realFetch(base + path, { ...init, headers: { cookie: bob } });
   const bob = cookieOf("bob");
-  assert.deepEqual(await (await asBob("/api/ledger")).json(), emptyLedger());
+  const replaced = await asBob("/api/ledger"), openPage = { cookie: bob, "If-None-Match": replaced.headers.get("ETag")! };
+  assert.deepEqual(await replaced.json(), emptyLedger());
+  assert.equal((await realFetch(url, { headers: openPage })).status, 304);
   assert.equal((await asBob("/api/backup", { method: "PUT", body: backup })).status, 204);
+  assert.equal((await realFetch(url, { headers: openPage })).status, 200);
   assert.deepEqual(await (await asBob("/api/ledger")).json(), saved);
   assert.deepEqual(Buffer.from(await (await asBob(`/api/files/${id}`)).arrayBuffer()), bytes);
   const copy = openStore("bob");

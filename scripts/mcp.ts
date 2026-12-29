@@ -8,7 +8,7 @@ import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeDefaul
 import { reportingCurrencies } from "../src/core/fx";
 import { labelImport } from "../src/core/imports";
 import { previewImport } from "../src/core/ledger-state";
-import { accountIndex, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "../src/core/ledger";
+import { accountIndex, allTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "../src/core/ledger";
 import { linkMatches, linkPayments, linkTrip, linkTypes, suggestedLinkType, tripMatches } from "../src/core/links";
 import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
 import { ensureTrip, labelPayment, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "../src/core/organize";
@@ -329,7 +329,7 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       const { before, after } = await access.edit((ledger) => labelImport(previewImport(ledger, blobs).ledger));
       imports.delete(key);
       void access.loadRates().catch((error) => console.error("Could not load rates", error));
-      return { saved: true, new_payments: payments(after).length - payments(before).length };
+      return { saved: true, new_payments: allTransactions(after).length - allTransactions(before).length };
     });
     remove("undo_import", "Removes the last imported files and the payments only they had. Labels stay. Repeat to go back further, up to five imports.", {}, async () => {
       const { before, after } = await access.edit((ledger) => {
