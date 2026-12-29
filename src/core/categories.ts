@@ -48,7 +48,6 @@ export interface Category extends CategoryDefinition {
   color: string;
 }
 
-export const emptyAnnotations = (): Annotations => ({ categories: {}, transactions: {}, rules: {} });
 export const transactionDescriptionLimit = 200;
 
 export const isPermanentCategory = (id: string) =>
@@ -62,12 +61,12 @@ export function mergeAnnotations(current?: Annotations, move?: { from: string; i
   for (const record of [annotations.transactions, annotations.rules])
     for (const [key, annotation] of Object.entries(record))
       if (move && annotation.category === move.from) record[key] = { ...annotation, category: move.into };
-      else if (!isPermanentCategory(annotation.category) && annotations.categories[annotation.category]?.deleted)
+      else if (annotations.categories[annotation.category]?.deleted)
         record[key] = { ...annotation, category: "" };
   return annotations;
 }
 
-export function defaultCategories(direction: Direction): Category[] {
+function defaultCategories(direction: Direction): Category[] {
   return (direction === "income" ? income : expenses).map(([key, name, icon, color]) => ({
     id: `${direction}:${key}`, direction, name, icon, color,
     spendingGroup: direction === "expense" ? essentials.has(key) ? "essential" : "non-essential" : undefined,
@@ -90,7 +89,6 @@ export function categories(ledger: Ledger, direction: Direction): Category[] {
   const definitions = ledger.annotations?.categories ?? {};
   const palette = ["#4c6f91", "#735a92", "#5e7739", "#a25b3e"];
   const defaults = defaultCategories(direction).map((category) => {
-    if (isPermanentCategory(category.id)) return category;
     const edit = definitions[category.id];
     return {
       ...category,
@@ -107,7 +105,7 @@ export function categories(ledger: Ledger, direction: Direction): Category[] {
       color: palette[parseInt(id.at(-1)!, 16) % palette.length],
     }));
   return [...defaults, ...added]
-    .filter((category) => isPermanentCategory(category.id) || !definitions[category.id]?.deleted)
+    .filter((category) => !definitions[category.id]?.deleted)
     .sort((a, b) => Number(isPermanentCategory(a.id)) - Number(isPermanentCategory(b.id)));
 }
 

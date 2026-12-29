@@ -18,7 +18,7 @@ const tripNamed = (ledger: Ledger, name: string) =>
   Object.entries(ledger.trips ?? {}).find(([, trip]) => normalizeLabel(trip) === normalizeLabel(name))?.[0];
 
 /** A payment's label as its editor holds it: `trip` is a trip ID, "holiday" or "", and `month` is "" for the one its date implies. */
-export interface PaymentLabel extends Annotation { description: string; trip: string; month: string }
+interface PaymentLabel extends Annotation { description: string; trip: string; month: string }
 
 /** Labels a payment in `previous`, the ledger's annotations or an import's draft. */
 export function labelPayment(ledger: Ledger, transaction: Transaction, { category, cadence, description, trip, month }: PaymentLabel, previous = ledger.annotations): Ledger {

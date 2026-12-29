@@ -1,9 +1,6 @@
 import { addMonths, advanceMonths, daysBetween } from "./dates";
-import { cashFlows } from "./flows";
 import { monthPeriod, reportingPeriod } from "./period";
-import { coverageThrough, dailyExpenses, sortedCoverage } from "./insights";
-
-type FlowArgs = Parameters<typeof cashFlows>;
+import { coverageThrough, dailyExpenses, sortedCoverage, type FlowArgs } from "./insights";
 
 export function spendingPace(
   month: string, category: string, today: string, ledger: FlowArgs[0], currency: string,

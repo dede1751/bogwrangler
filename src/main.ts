@@ -21,7 +21,7 @@ import { typeNames } from "./ui/links";
 import { plural } from "./ui/html";
 import { mountSunburst } from "./ui/insights";
 import { attachMap, mountMap } from "./ui/places";
-import { transactionDate } from "./core/dates";
+import { today, transactionDate } from "./core/dates";
 import { attachPeriodPicker } from "./ui/period";
 import { ensureTrip, labelPayment, moveTrip, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "./core/organize";
 import { isDashboardWidget, type DashboardWidget } from "./core/dashboard";
@@ -44,7 +44,7 @@ function readPreference(name: string) {
   try { return localStorage.getItem(`bogwrangler-${name}`); } catch { return null; }
 }
 function savePreference(name: string, value: string) {
-  try { localStorage.setItem(`bogwrangler-${name}`, value); } catch {}
+  try { localStorage.setItem(`bogwrangler-${name}`, value); } catch { /* Storage can be off or full; the choice then lasts until a reload. */ }
 }
 
 const theme = readPreference("theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -52,7 +52,7 @@ document.documentElement.dataset.theme = theme;
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const fileInput = document.querySelector<HTMLInputElement>("#files")!;
-const currentMonth = new Date().toLocaleDateString("sv-SE").slice(0, 7);
+const currentMonth = today().slice(0, 7);
 const compactChart = matchMedia("(max-width: 899px)");
 const noLedger = emptyLedger();
 const state: AppState = {
@@ -82,7 +82,7 @@ const filters = ["view", "period", "source", "currency", "query", "categoryFilte
 const filterKey = () => `bogwrangler-filters:${signedInUser}`;
 addEventListener("pagehide", () => {
   // Without a user the ledger never loaded, or they signed out.
-  if (state.user) try { sessionStorage.setItem(filterKey(), JSON.stringify(Object.fromEntries(filters.map((key) => [key, state[key]])))); } catch {}
+  if (state.user) try { sessionStorage.setItem(filterKey(), JSON.stringify(Object.fromEntries(filters.map((key) => [key, state[key]])))); } catch { /* As above. */ }
 });
 
 function selectDefaultMonth() {
@@ -177,10 +177,6 @@ function render(focus = focusTarget(), resetFields: string[] = []) {
   const scrollLeft = root.querySelector(".layout-desktop")?.scrollLeft;
   const listScroll = new Map([...root.querySelectorAll<HTMLElement>("[data-scroll]")]
     .map(list => [list.dataset.scroll, list.scrollTop]));
-  const scroll = new Map([...root.querySelectorAll<HTMLDialogElement>(".flow-dialog[open]")].map(dialog => [dialog.getAttribute("aria-labelledby"), {
-    title: dialog.querySelector("h2")?.textContent,
-    top: dialog.querySelector(".flow-dialog-body")?.scrollTop ?? 0,
-  }]));
   const edits = new Map<string, string>();
   for (const field of formControls(root)) {
     const key = field.dataset.focus!;
@@ -210,9 +206,6 @@ function render(focus = focusTarget(), resetFields: string[] = []) {
     dialog.showModal();
     // The page under a dialog can't be read, so the one on top shows the error.
     if (notice) dialog.querySelector(".editor-heading")!.after(notice);
-    const previous = scroll.get(dialog.getAttribute("aria-labelledby"));
-    const body = dialog.querySelector(".flow-dialog-body");
-    if (body && previous && previous.title === dialog.querySelector("h2")?.textContent) body.scrollTop = previous.top;
   }
   const linkSearch = root.querySelector<HTMLInputElement>("#link-search");
   if (linkSearch) {
@@ -323,11 +316,11 @@ function clearImport() {
   state.importQuery = "";
 }
 
-const actOnBank = (action: string, body: Record<string, string>, notice = "") => act(async () => {
-  const { url, ...status } = await bankAction(action, body);
+const actOnBank = (action: string, body: Record<string, string> | Promise<Record<string, string>>, notice = "") => act(async () => {
+  const { url, ...status } = await bankAction(action, await body);
   if (url) return location.assign(url);
   state.banks = status;
-  if (notice) showToast(notice);
+  showToast(notice);
 });
 
 function pickFile(accept: string, use: (file: File) => void) {
@@ -335,7 +328,7 @@ function pickFile(accept: string, use: (file: File) => void) {
   input.addEventListener("change", () => use(input.files![0]));
   input.click();
 }
-const chooseBankKey = () => pickFile(".pem", async (file) => void actOnBank("setup", { name: file.name, key: await file.text() }, "Enable Banking is set up."));
+const chooseBankKey = () => pickFile(".pem", (file) => void actOnBank("setup", file.text().then((key) => ({ name: file.name, key })), "Enable Banking is set up."));
 /** An empty ledger takes a backup at once; one with payments, or that didn't load, asks first. */
 const chooseBackup = () => pickFile(".sqlite", (file) => {
   state.backup = file;
@@ -458,7 +451,7 @@ const actions: Record<string, () => void> = {
   "sign-out": () => void act(async () => {
     await signOut();
     state.user = undefined;
-    try { sessionStorage.removeItem(filterKey()); } catch {}
+    try { sessionStorage.removeItem(filterKey()); } catch { /* Without storage there is nothing to remove. */ }
     window.location.assign("/login");
   }),
   basis: () => {
@@ -621,7 +614,7 @@ root.addEventListener("submit", (event) => {
       payeeFor(ledger, transaction),
     ]);
     const originalTransaction = transactionById(original, key);
-    save(
+    void save(
       (current) => {
         const transaction = transactionById(current, key);
         if (!transaction) throw new Error("Transaction no longer exists.");
@@ -720,7 +713,7 @@ root.addEventListener("click", (event) => {
   if (period !== undefined) {
     state.period = period;
     resetReporting(element.closest("#period-menu") ? "#period" : undefined);
-  } else if (join && joinOther) save((current) => joinMovements(current, join, joinOther), "Joined as one movement.");
+  } else if (join && joinOther) void save((current) => joinMovements(current, join, joinOther), "Joined as one movement.");
   else if (view) {
     state.view = view as AppState["view"];
     state.transactionResults = undefined;
@@ -751,7 +744,7 @@ root.addEventListener("click", (event) => {
     state.flowWidget = widget;
     state.flowPage = 0;
     render();
-  } else if (transfer) save(current => decideTransfer(current, transfer, confirm ? "confirmed" : "rejected"), "Transfer updated.");
+  } else if (transfer) void save(current => decideTransfer(current, transfer, confirm ? "confirmed" : "rejected"), "Transfer updated.");
   else if (page !== undefined) {
     const list = element.dataset.list as "page" | "importPage" | "flowPage";
     state[list] = Number(page);
@@ -866,7 +859,7 @@ Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger,
     const saved = sessionStorage.getItem(filterKey());
     if (saved) Object.assign(state, JSON.parse(saved));
     if (sessionStorage.getItem(bankReturn)) state.view = "statements";
-  } catch {}
+  } catch { /* Without storage the filters start empty. */ }
 }).catch((error) => {
   disconnected = true;
   state.user = signedInUser;
@@ -879,7 +872,7 @@ Promise.all([loadLedger(), loadSources().catch(() => undefined)]).then(([ledger,
     if (!address) return;
     sessionStorage.removeItem(bankReturn);
     void actOnBank("finish", { address }, "Bank connected.");
-  } catch {}
+  } catch { /* Without storage no bank login could start either. */ }
 });
 
 function deferSharedRefresh() {

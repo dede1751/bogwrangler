@@ -12,7 +12,7 @@ import { hash } from "./identity";
 import { getOrAdd } from "./memo";
 import { expenseContributions, repaidPurchases, transactionLabel, tripExpenses, type personTotals } from "./people";
 
-type FlowArgs = Parameters<typeof cashFlows>;
+export type FlowArgs = Parameters<typeof cashFlows>;
 
 /** Whether statements cover part of a period or list a payment in it; a period with neither would read as no spending. */
 function hasStatements(ledger: Ledger, source: SourceId | "", period: Period) {
@@ -306,38 +306,37 @@ export function sharedRows(ledger: Ledger, transactions: Transaction[], currency
   const tripRows = [...tripRepayments].flatMap(([trip, received]) => {
     const expenses = trips.get(trip) ?? [];
     if (!expenses.some(({ id }) => shown.has(id))) return [];
-    const value = (transaction: Transaction, minor: number) => transactionValueIn(transaction, currency, ledger.quotes, minor);
-    const paid = sumKnown(expenses.map((expense) => value(expense, -expense.amount.minor)));
-    const refund = sumKnown(expenses.map((expense) => value(expense, contributions.get(expense.id)?.get("") ?? 0)));
+    const convert = (transaction: Transaction, minor: number) => transactionValueIn(transaction, currency, ledger.quotes, minor);
+    const paid = sumKnown(expenses.map((expense) => convert(expense, -expense.amount.minor)));
+    const refund = sumKnown(expenses.map((expense) => convert(expense, contributions.get(expense.id)?.get("") ?? 0)));
     const repaid = sumKnown([
-      ...expenses.map((expense) => value(expense, [...contributions.get(expense.id) ?? []].reduce((total, [id, settled]) => total + (id ? settled : 0), 0))),
-      ...received.map(({ receipt, amount }) => { const transaction = transactionById(ledger, receipt); return transaction && value(transaction, amount); }),
+      ...expenses.map((expense) => convert(expense, [...contributions.get(expense.id) ?? []].reduce((total, [id, settled]) => total + (id ? settled : 0), 0))),
+      ...received.map(({ receipt, amount }) => { const transaction = transactionById(ledger, receipt); return transaction && convert(transaction, amount); }),
     ]);
     return [{
-      key: `trip:${trip}`, date: expenses.map(transactionDate).sort().at(-1)!, label: ledger.trips![trip],
+      id: `trip:${trip}`, date: expenses.map(transactionDate).sort().at(-1)!, name: ledger.trips![trip],
       transactionIds: withReceipts([...expenses.map(({ id }) => id), ...received.flatMap(({ receipt }) => receiptId(receipt))]),
       contributors: names([...received.map(({ person }) => person), ...expenses.flatMap(({ id }) => [...contributions.get(id)?.keys() ?? []].filter(Boolean))]),
       paid, afterRefund: paid === undefined || refund === undefined ? undefined : paid - refund,
-      cost: paid === undefined || refund === undefined || repaid === undefined ? undefined : Math.max(0, paid - refund - repaid),
+      value: paid === undefined || refund === undefined || repaid === undefined ? undefined : Math.max(0, paid - refund - repaid),
     }];
   });
-  const rows = [...tripRows, ...transactions.flatMap((transaction) => {
-    const key = transaction.id;
-    const payments = contributions.get(key);
+  return [...tripRows, ...transactions.flatMap((transaction) => {
+    const { id } = transaction;
+    const payments = contributions.get(id);
     const people = [...(payments ?? [])].filter(([id]) => id);
     // Purchases count as shared once someone has repaid part of them.
-    if (!people.length || internal.has(key) || pooled.has(key)) return [];
+    if (!people.length || internal.has(id) || pooled.has(id)) return [];
     const refund = payments?.get("") ?? 0;
     const repaid = people.reduce((sum, [, settled]) => sum + settled, 0);
     const convert = (amount: number) => transactionValueIn(transaction, currency, ledger.quotes, amount);
     const original = -transaction.amount.minor;
     return [{
-      key, date: transactionDate(transaction),
-      label: transactionLabel(ledger, transaction),
-      transactionIds: withReceipts([key]),
+      id, date: transactionDate(transaction),
+      name: transactionLabel(ledger, transaction),
+      transactionIds: withReceipts([id]),
       contributors: names(people.map(([id]) => id)),
-      paid: convert(original), afterRefund: convert(original - refund), cost: convert(original - refund - repaid),
+      paid: convert(original), afterRefund: convert(original - refund), value: convert(original - refund - repaid),
     }];
   })].sort((a, b) => b.date.localeCompare(a.date));
-  return rows.map((row) => ({ ...row, id: row.key, name: row.label, value: row.cost }));
 }

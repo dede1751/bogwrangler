@@ -1,6 +1,6 @@
 ---
 name: bog-ui
-description: Bogwrangler's interface and how to change it so it still looks like one app. Covers the design rules the user has set, how pages are rendered from strings, delegated events, keeping focus and unsaved fields, the shared markup helpers, hiding amounts, phone and desktop layouts, and adding a dashboard card. Use for any visible change (a page, dialog, form, button, chart, dashboard card, style, colour, wording or touch gesture) and for UI bugs such as lost focus, a jumping scroll position or a control that does nothing.
+description: Use for any visible change to bogwrangler (a page, dialog, form, chart, dashboard card, style, wording or gesture), and for UI bugs such as lost focus, a jumping scroll position or a control that does nothing.
 ---
 
 # Interface
@@ -31,9 +31,9 @@ Since every element is new after a render, `render` finds things again by attrib
 |---|---|---|
 | `id` or `data-focus="<unique name>"` | every control that can have focus | focus jumps to the page's heading after a save |
 | `data-focus` | every field inside a `form` | what the user typed is lost when the page renders again |
-| `data-scroll="<unique name>"` | every element that scrolls inside | its list jumps to the top |
+| `data-scroll="<unique name>"` | every element that scrolls inside | it jumps to the top |
 | `data-focus` | every `<details>` | it closes |
-| `aria-labelledby` and an `h2` | every `<dialog>` | its scroll position is lost, and it has no name for a screen reader |
+| `aria-labelledby` and an `h2` | every `<dialog>` | it has no name for a screen reader |
 
 ## Events
 
@@ -107,8 +107,8 @@ Height is what a page is short of, so the content starts right under the bar:
 - A filter that says what it filters ("All payees") has an `aria-label` and no visible label.
 
 The page reaches under a phone's status bar, notch and home line (`viewport-fit=cover`). Whatever
-sits at an edge of the screen adds `env(safe-area-inset-*)`. A desktop browser shows none of this:
-check it in the iOS Simulator, in Safari and as an app on the Home Screen, upright and sideways.
+sits at an edge of the screen adds `env(safe-area-inset-*)`. A desktop browser shows none of this. Check it
+in the iOS Simulator, upright and sideways, both in Safari and as an app on the Home Screen.
 
 The phone width is in the CSS (`max-width: 899px`) and in `src/main.ts`
 (`compactChart`). If only one changes, the phone gets half of each layout.

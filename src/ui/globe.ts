@@ -23,8 +23,8 @@ export const mapData = () => prepared ??= fetch("/maps/basemap.pmtiles", { metho
 
 async function countryOutlines(): Promise<Countries> {
   const [data, topojson] = await Promise.all([import("world-atlas/countries-50m.json"), import("topojson-client")]);
-  const topology = (data as { default?: unknown }).default ?? data;
-  const world = topojson.feature(topology as never, (topology as { objects: { countries: never } }).objects.countries) as unknown as Countries;
+  const topology = data.default ?? data;
+  const world = topojson.feature(topology, (topology as { objects: { countries: never } }).objects.countries) as Countries;
   // Outlines that cross the 180th meridian continue past it instead of jumping back, which the globe would draw as a band.
   // Antarctica circles the pole and holds no spending, so it is left out.
   const unwrap = (ring: number[][]) => {
@@ -116,7 +116,7 @@ export function createGlobe(container: HTMLElement, options: { dark: boolean; ti
     const card = container.parentElement;
     if (!card) return;
     const current = levelAt(map.getZoom());
-    if (current !== level) for (const pin of pins) pin.bubble.level === current ? pin.marker.addTo(map) : pin.marker.remove();
+    if (current !== level) for (const { bubble, marker } of pins) if (bubble.level === current) marker.addTo(map); else marker.remove();
     level = current;
     const box = container.getBoundingClientRect();
     // Labels keep clear of the buttons over the map, of each other, and of other bubbles, which would draw over the text.
@@ -152,7 +152,7 @@ export function createGlobe(container: HTMLElement, options: { dark: boolean; ti
   map.on("idle", () => {
     const next = JSON.stringify(labels);
     if (next === reserved) return;
-    map.getSource<GeoJSONSource>("reserved")?.setData(labelPoints(labels));
+    void map.getSource<GeoJSONSource>("reserved")?.setData(labelPoints(labels));
     reserved = next;
   });
   // A drag that ends over a bubble is not a click on it.

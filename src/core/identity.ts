@@ -1,5 +1,7 @@
 /** Lowercase text without diacritics, for name matching and search. */
 export const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+/** Folded text reduced to its letters and digits, for names that differ in spacing or punctuation. */
+export const normalized = (text: string) => fold(text).replace(/[^a-z0-9]/g, "");
 /** Trimmed text with single spaces between words. */
 export const tidy = (text: string) => text.trim().replace(/\s+/g, " ");
 export function hash(text: string): string {

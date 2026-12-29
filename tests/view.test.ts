@@ -103,7 +103,7 @@ test("cash-flow drilldown renders the transactions behind a selected ribbon", ()
   assert.match(html, /<small>Booking date 2026-01-10<\/small>/);
   // The editor opened from the selection's table is drawn after it, so it opens on top.
   assert.match(html, /<dialog class="flow-dialog"[\s\S]+<dialog class="editor-dialog"[\s\S]+<small>2026-01-08 · [^<]+ · <span class="amount-expense">/);
-  assert.doesNotMatch(html, /Rate needed|movements need exchange rates|>In CHF<|Value date/);
+  assert.doesNotMatch(html, /Rate needed|>In CHF</);
   const chart = html.match(/<svg class="sankey[\s\S]+?<\/svg>/)?.[0] ?? "";
   assert.match(chart, /Income category.*Spending group.*Expense category/s);
   assert.doesNotMatch(chart, /Coffee|Example payer|>Payer<|>Payee</);
@@ -131,7 +131,6 @@ test("foreign payments need a rate unless the statement gives the reporting amou
   assert.match(converted, /Rate needed/);
   const missingRates = renderApp({ ...state, ledger: euro });
   assert.match(missingRates, /1 movement without an exchange rate/);
-  assert.doesNotMatch(missingRates, /id="missing-rates"/);
   coffee.originalAmount = { minor: 325, currency: "CHF" };
   const original = makeLedger([statement("statement", [coffee]), wallet]);
   const originalAmount = renderApp({ ...state, ledger: original, view: "activity" });
@@ -235,23 +234,23 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   assert.deepEqual(ids({ ledger: withPerson, personFilter: "unassigned" }), ["Unlabeled payment", "Bank charge", "Salary"]);
 });
 
-test("the holidays filter finds named trips, unnamed holidays, and legacy holiday expenses", () => {
+test("the holidays filter finds named trips, unnamed holidays, and expenses in the Holidays category", () => {
   const data = makeLedger([statement("january", [
-    ...["named", "unnamed", "legacy", "ordinary", "internal"].map(id => movement(id, "bank", -1000, "CHF", "payment")),
+    ...["named", "unnamed", "category", "ordinary", "internal"].map(id => movement(id, "bank", -1000, "CHF", "payment")),
     movement("receipt", "bank", 1000, "CHF", "payment"),
   ])]);
   data.trips = { "trip:a": "Spain" };
   const entries = allTransactions(data);
-  data.annotations = labels(Object.fromEntries(entries.map((transaction) => [transaction.id, { category: transaction.id === "legacy" ? "expense:holidays" : "", cadence: "once",
-      ...(transaction.id === "named" ? { tripId: "trip:a" } : { holiday: transaction.id !== "ordinary" && transaction.id !== "legacy" }) }])));
+  data.annotations = labels(Object.fromEntries(entries.map((transaction) => [transaction.id, { category: transaction.id === "category" ? "expense:holidays" : "", cadence: "once",
+      ...(transaction.id === "named" ? { tripId: "trip:a" } : { holiday: transaction.id !== "ordinary" && transaction.id !== "category" }) }])));
   data.transferLinks = { internal: "receipt" };
   const app = { ...state, ledger: data, view: "activity" as const, categoryFilter: "holidays" };
   const rows = activityTransactions(app);
-  assert.deepEqual(rows.map(({ id }) => id).sort(), ["legacy", "named", "unnamed"]);
+  assert.deepEqual(rows.map(({ id }) => id).sort(), ["category", "named", "unnamed"]);
   assert.match(renderApp(app), /<option value="holidays" data-short="Holidays" selected>Holiday expenses<\/option>/);
 });
 
-test("the transaction editor uses a single trip field for existing holiday marks and named trips", () => {
+test("the transaction editor shows an unnamed holiday or the named trip in its Trip field", () => {
   const data = makeLedger([statement("january", [movement("hotel", "bank", -20000, "CHF", "payment")])]);
   data.trips = { "trip:a": "Spain" };
   data.annotations = labels({
@@ -259,7 +258,6 @@ test("the transaction editor uses a single trip field for existing holiday marks
   });
   const edit = () => renderApp({ ...state, ledger: data, view: "activity", editing: "hotel" });
   assert.match(edit(), /<option value="holiday" selected>Unnamed holiday/);
-  assert.doesNotMatch(edit(), /name="(?:holiday|new-trip|new-person)"/);
   const named = { ...data, annotations: labels({ hotel: { category: "", cadence: "once", tripId: "trip:a" } }) };
   assert.match(renderApp({ ...state, ledger: named, view: "activity", editing: "hotel" }), /<option value="trip:a" selected>Spain/);
 });
@@ -298,9 +296,7 @@ test("every dashboard widget renders before the ledger loads and with synthetic 
   assert.match(february, /Feb vs 1-month average[\s\S]*Holidays/);
   assert.match(february, /class="sunburst-icon node-icon">🚆<\/text>/);
   const sun = february.match(/<div class="sunburst"><svg[\s\S]*?<\/svg>/)![0];
-  assert.doesNotMatch(sun, /<circle/);
   assert.ok(sun.lastIndexOf("sunburst-highlight") > sun.lastIndexOf("sunburst-wedge"));
-  assert.doesNotMatch(february, /Group › category › payee/);
 
   // Hidden amounts are shares of a total, or a blurred stand-in that does not carry the amount.
   const hiddenApril = dashboard("2026-04", true), hiddenFebruary = dashboard("2026-02", true);
@@ -363,7 +359,6 @@ test("import review shows on every page with only the new transactions, and a fi
   data.sources.documents.saved.coverage.push({ account: "account", from: "2025-11-01", to: "2025-11-30" });
   const pending = blob(statement("pending", [movement("kept", "account", -100, "CHF", "payment"), movement("added", "account", 250, "CHF", "payment")], { month: "2026-02" }));
   pending.documents.pending.coverage.unshift({ account: "account", from: "2026-03-01", to: "2026-03-31" });
-  // Files picked from the Organize page used to be parsed without showing their review.
   for (const view of ["flow", "activity", "organize", "statements"] as const) {
     const html = renderApp({ ...state, view, ledger: data, pending: [pending] });
     assert.match(html, /<h2>Import review<\/h2>[\s\S]*<small>2026-02-01 to 2026-03-31<\/small>[\s\S]*1 new transaction\./, view);
@@ -502,7 +497,7 @@ test("Sources shows each bank's login, and other pages say when one is about to 
   const html = pages.join("");
   assert.match(pages[1], /Updated [^<]+ · login until/);
   assert.match(html, /data-source-item="intesa"[^>]*><span>Intesa Sanpaolo<small>Updated \d{4}-\d\d-\d\d<\/small>/);
-  assert.match(html, /data-source-item="paypal"[^>]*><span>PayPal<span class="tag tag-warn">Not updating<\/span>/);
+  assert.match(html, /data-source-item="paypal"[^>]*><span>PayPal<span class="tag">Not updating<\/span>/);
   assert.match(html, /&lt;b&gt;No answer/);
   const actions = [...html.matchAll(/data-bank-action="(\w+)" value="(\w+)"/g)].map(([, action, bank]) => `${bank} ${action}`);
   assert.deepEqual(actions, ["revolut connect", "intesa refresh", "intesa disconnect", "paypal connect", "paypal refresh", "paypal disconnect"]);
@@ -524,12 +519,12 @@ test("hidden amounts also hide in statement text, and transfers list newest firs
   assert.doesNotMatch(page({ hideAmounts: true }), /456\.00|123\.00/);
 });
 
-test("a payment for next January doesn't add an empty year to the filter", () => {
+test("a payment for next January doesn't add an empty year to the period menu", () => {
   const next = new Date().getFullYear() + 1;
   const paid = { ...movement("rent", "a", -1000), bookedOn: `${next - 1}-12-20` };
   const data = makeLedger([statement("rent", [paid], { month: `${next - 1}-12` })]);
   data.annotations = labels({ rent: { category: "expense:rent", cadence: "monthly", month: `${next}-01` } });
-  assert.doesNotMatch(renderApp({ ...state, ledger: data, period: "" }), new RegExp(`<option value="${next}"`));
+  assert.match(renderApp({ ...state, ledger: data, period: "" }), new RegExp(`data-last="${next - 1}-12"`));
 });
 
 test("the period's arrows lead to the month or year beside it, as far as there are payments", () => {

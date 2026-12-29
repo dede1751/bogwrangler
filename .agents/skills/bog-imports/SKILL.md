@@ -1,6 +1,6 @@
 ---
 name: bog-imports
-description: Statement imports in bogwrangler, from a bank's file to merged payments. Covers the parsers, entry IDs and why changing one orphans labels, merging and precedence between formats and bank feeds, the checks under "Needs a look" on the Sources page, which statements are due, adding a file format or a bank, and npm run check:statements. Use when a file must be read that isn't yet or is read wrongly, when "Unknown columns", "Statement format not recognized", "does not reconcile" or another parser error appears, or when merging, coverage or due dates change.
+description: Use when a statement file isn't read or is read wrongly ("Unknown columns", "Statement format not recognized", "does not reconcile"), to add a file format or a bank, or to change entry IDs, merging, coverage, due dates or the checks under "Needs a look".
 ---
 
 # Imports
@@ -60,8 +60,8 @@ The helpers are in `src/sources/common.ts`.
 Rules:
 - **Read every column and line, and throw on the rest.** When a bank adds a
   column, `records` stops the import with its name. Add the column to the list and
-  map it to a field, or leave a comment saying why it isn't read, like the one
-  above `columns` in `src/sources/wise.ts`.
+  map it to a field. If it isn't read, say why in a comment, like the one above
+  `columns` in `src/sources/wise.ts`.
 - **Recognize files by content.** Browsers and phones rename downloads. The
   Revolut CSV is the exception: only its name holds the period.
 - **Skip pending movements** until they complete, and reverted ones always. A
@@ -75,7 +75,7 @@ What each bank's files contain and their traps: [references/formats.md](referenc
 
 `identify` gives each observation its ID: a hash of
 `<account>/<anchor>/<amount>/<discriminator>#<n>`. `identities` picks the anchor
-and discriminator for each bank from fields that **all** its formats print, so a
+and discriminator for each bank from fields that **all** its formats print. So a
 payment gets the same ID from the CSV, the PDF and next year's export:
 
 | Bank | Anchor | Discriminator |
@@ -85,8 +85,8 @@ payment gets the same ID from the CSV, the PDF and next year's export:
 | UBS | booking date | transaction number (the card CSV prints none) |
 | PayPal, Wise | day started | transaction code |
 
-Movements that agree in all of that are **twins** and get `#0`, `#1`, ... by time
-of day, or by their order in the file when it prints no times.
+Movements that agree in all of that are **twins**. They get `#0`, `#1`, ... by time of day,
+or by their order in the file when it prints no times.
 
 **The ID trap.** Labels, people, repayments and transfer decisions are stored
 under this hash. A change to `identities`, to an account's ID, or to how a parser
@@ -114,9 +114,8 @@ comm -3 <scratch folder>/before.txt <scratch folder>/after.txt | wc -l          
 | only the feed has it, on a day the files cover | dropped, unless the user edited it. The last seven days of a file are exempt, since a card payment can still settle | `unlisted`, `settling` |
 | two formats give one movement different IDs | both stay and are reported as a gap; the user can join them, which adds an alias | `joinMovements` |
 
-The import review shows what the files add before anything is saved: new
-payments, details that known payments gained, and values a newer file replaces
-(`changes`). Labels the user drafts there give way to labels saved meanwhile
+Before anything is saved, the import review shows what the files add. It lists new
+payments, details that known payments gained, and values a newer file replaces (`changes`). Labels the user drafts there give way to labels saved meanwhile
 (`applyImportDraft`).
 
 `merge` gives the same result in any order and any number of times, and
@@ -133,8 +132,8 @@ The Sources page lists what `sourceIssues` (`src/core/ledger.ts`) finds:
 | one ID in two files that don't overlap | `collisions` | two real payments alike in every field of the ID | a better discriminator, with a migration |
 | edits without a payment | `orphans` | an ID changed, or an import was undone | find out why before deleting them |
 
-The app offers to join two gaps only when each is the other's single match: same
-account and amount, at most 7 days apart, in different formats, and not both edited.
+The app offers to join two gaps only when each is the other's single match. They need the
+same account and amount, different formats, at most 7 days between them, and not both edited.
 
 ## Which statements are due
 
@@ -150,7 +149,7 @@ are imported; `statementPlan` works out the next days to export.
 
 ## Add a format
 
-1. Ask the user for a real file and put it in `statements/` (gitignored). List
+1. Ask the user for a real file and put it in `data/statements/` (gitignored). List
    its row types, and compare them with a file of the bank's other format.
 2. Add the format to `formats` in `src/core/sources.ts`, above those it should
    win against, and to `formatLabels` in `src/ui/sources.ts`.
@@ -160,7 +159,7 @@ are imported; `statementPlan` works out the next days to export.
 5. If the user should import it regularly, add it to `routines` in
    `src/core/statements.ts`.
 6. Test it in `tests/parsers.test.ts` with invented rows in the real file's
-   shape, odd ones included. No real shop, name, IBAN or amount.
+   shape, odd ones included.
 
 A new **bank** also needs:
 - its name in `sourceLabels` (`src/core/model.ts`), from which the `SourceId` type follows;
@@ -171,7 +170,7 @@ A new **bank** also needs:
 ## Check the result
 
 ```sh
-npm run check:statements                 # reads statements/, changes nothing
+npm run check:statements                 # reads data/statements/, changes nothing
 npm run check:statements -- <folder>     # or another folder
 ```
 
@@ -184,4 +183,4 @@ npm run check:statements -- <folder>     # or another folder
 
 Compare with its output before your change (`git stash` would also hide other
 sessions' work, so run it first): old files can have known findings. It names
-real payments, so don't copy its output into tests, skills or commits.
+real payments, so keep its output private.

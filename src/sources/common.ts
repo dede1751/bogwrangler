@@ -75,8 +75,9 @@ export function observation(input: Input, position: string, fields: Omit<Parsed,
   return { entry: "", seen: [{ document: input.id, position }], ...fields };
 }
 
-/** Splits delimited text, honouring quotes and doubled quotes. */
-function delimited(text: string, separator = ","): string[][] {
+/** A delimited text file's rows, honouring quotes and doubled quotes. */
+export function csv(input: Input, separator = ",", encoding = "utf-8"): string[][] {
+  const text = new TextDecoder(encoding).decode(input.bytes);
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -97,9 +98,6 @@ function delimited(text: string, separator = ","): string[][] {
   return rows;
 }
 
-/** A delimited text file's rows. */
-export const csv = (input: Input, separator = ",", encoding = "utf-8") => delimited(new TextDecoder(encoding).decode(input.bytes), separator);
-
 /**
  * Rows after the header row (the one starting with `columns[0]`), as records keyed by column name. A column outside
  * `columns` fails the import, so a column a bank adds is never silently dropped; a column the file lacks reads as "".
@@ -114,7 +112,7 @@ export function records(rows: string[][], columns: string[]) {
   return rows.slice(start + 1).flatMap((row, index) => {
     if (row.slice(names.length).some((cell) => cell.trim())) throw new Error("A row has values beyond its header");
     return row.some((cell) => cell.trim())
-      ? [{ row: start + index + 2, cells: { ...blank, ...Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])) } as Record<string, string> }] : [];
+      ? [{ row: start + index + 2, cells: { ...blank, ...Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])) } }] : [];
   });
 }
 

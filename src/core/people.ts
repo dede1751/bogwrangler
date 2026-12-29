@@ -182,8 +182,10 @@ export function repaidPurchases(ledger: Ledger) {
   const pooled: { receipt: string; trip: string; amount: number }[] = [];
   for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
     for (const { expense, trip, amount, settled } of repayments ?? []) {
-      if (expense) add(repaid, expense, settled), add(receipts, receipt, amount);
-      else if (trip) pooled.push({ receipt, trip, amount });
+      if (expense) {
+        add(repaid, expense, settled);
+        add(receipts, receipt, amount);
+      } else if (trip) pooled.push({ receipt, trip, amount });
     }
   // A trip repayment shares what its purchases still cost after their own repayments, and counts only up to that.
   let trips: ReturnType<typeof tripExpenses> | undefined;

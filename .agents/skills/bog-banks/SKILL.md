@@ -1,6 +1,6 @@
 ---
 name: bog-banks
-description: Bogwrangler's bank connections through Enable Banking, for Intesa, PayPal and Revolut. Covers setting up and logging in, when the server fetches, how a feed's rows become payments, what each bank's feed leaves out, every connection error with its fix, adding a bank, and testing with invented rows. Use when a connection fails, stops, or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or when the user wants another bank or more frequent updates.
+description: Use when a bank connection through Enable Banking fails, stops or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or to connect another bank or change the schedule.
 ---
 
 # Bank connections
@@ -13,18 +13,15 @@ acceptable; a feed that changes payments a statement already has isn't.
 `scripts/banks.ts` has the requests, logins and schedule, `src/sources/enablebanking.ts` the
 reading of rows (`addFeed`, with one reader per bank in `readers`).
 
-The key, sessions and pending logins are in the SQLite table `banks`, never in the
-ledger or the agent tools. A **backup does contain them**. Never print that table.
+The key, sessions and pending logins are in the SQLite table `banks` (`bog-storage`,
+"SQLite"). Never print it.
 
 ## Setting up and logging in
 
-What the user does, once, following the steps in Settings:
-1. Register a production app at Enable Banking with the redirect URL
-   `<PUBLIC_URL>/api/banks/callback`, and link their bank accounts to it.
-2. Choose the key file it downloads. The file is named after the app's ID, which
-   is why it must keep its name.
-3. Press Connect for a bank and log in there. This is valid for 180 days. Sources
-   offers a new login 21 days before the end, and every page reminds at 7.
+The user's steps are in `README.md`, "Bank connections". Beyond those:
+- The redirect URL is `<PUBLIC_URL>/api/banks/callback`.
+- The key file is named after the app's ID, so it must keep its name.
+- Sources offers a new login 21 days before the end, and every page reminds at 7.
 
 What happens at a login:
 
@@ -83,28 +80,22 @@ it. The bank's statement has the same money going to PayPal. Both would count
 as spending. A transfer rule in the ledger marks the bank's side
 (`bog-reports`, "Internal transfers"); don't work around it in the reader.
 
-Not seen yet in real rows: a Revolut exchange, a PayPal purchase in another
-currency, a pending payment that later books, and whether references survive a new
-login. If you meet one, compare it with the statement and add it to the table above.
+Some rows have not been seen yet: a Revolut exchange, a PayPal purchase in another
+currency, and a pending payment that later books. It is also not known whether references
+survive a new login. If you meet one, compare it with the statement and add it to the table above.
 
 ## When a connection fails
 
 Look at the error per bank on the Sources page, or `bank_connections` in
 `list_sources` of the `bogwrangler` MCP server. Causes outside Enable Banking are
-in the server's log.
+in the server's log. Messages that explain themselves are not listed.
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Set up Enable Banking first.` | no key stored | the user chooses the key file |
-| `Keep the key file's name, which is the app's ID.` | renamed download | the user downloads it again, or renames it back |
-| `That file is not an Enable Banking key.` | another file | |
 | `The redirect URL is missing from your Enable Banking app.` | the callback was removed there, or the host changed | the user adds `<PUBLIC_URL>/api/banks/callback` |
 | `This server has no HTTPS address yet.` | the server runs without `PUBLIC_URL`, as `npm run preview` does | |
-| `That app is for the sandbox. Register one for production.` | wrong kind of app | the user registers a new one |
-| `Add ... to the app's redirect URLs, then choose the file again.` | the callback isn't registered, or the host changed | the user adds the address shown |
 | `The app is not active yet. ...`, `No accounts are linked to your Enable Banking app yet.` | no account linked | the user links one at Enable Banking |
 | `None of your ... accounts is linked to the app. ...` | logged in, but this bank's account isn't linked there | the user links it, then connects again |
-| `That bank login was already used or took too long. Connect again.` | over 30 minutes, or the page was reloaded | connect again |
 | `The bank allows no more fetches for now.` | the daily limit | wait: the server tries again by itself |
 | `The bank didn't answer.`, `The bank reported an error.` | a fault at the bank | wait. If it lasts for days, try a new login |
 | `Enable Banking answered “...”.` | an error code without a message of its own | look the code up in Enable Banking's documentation; add it to `messages` if it can come back |
@@ -116,8 +107,8 @@ An account that isn't linked at Enable Banking is missing from the login
 **without any error**, if another one is linked. If one account of a bank
 never gets payments, ask the user to check that first.
 
-You can't log in for the user, and you never call Enable Banking to investigate:
-it needs the stored key and uses up the day's fetches.
+You can't log in for the user. Never call Enable Banking to investigate, since that needs
+the stored key and uses up the day's fetches.
 
 ## Test it
 
@@ -142,9 +133,9 @@ statement then feed. All three must give one payment with one ID.
 
 1. Check that Enable Banking supports it, and what its rows contain, from the
    user's first fetch.
-2. Add it to `banks` in `src/core/banks.ts`, `names` in `scripts/banks.ts` (its
-   exact name and country there), and its `-api` format at the **end** of
-   `formats` in `src/core/sources.ts` and in `formatLabels` in `src/ui/sources.ts`.
+2. Add the bank to `banks` in `src/core/banks.ts`, and its exact name and country there to
+   `names` in `scripts/banks.ts`. Add its `-api` format at the **end** of `formats` in
+   `src/core/sources.ts`, and to `formatLabels` in `src/ui/sources.ts`.
 3. Write its reader in `readers`. If its rows print the fields that `identities`
    uses for that bank, fill them the same way, and the IDs match by themselves.
    Otherwise put its reference in `ids` and rely on `matchFeed`.

@@ -1,6 +1,6 @@
 ---
 name: bog-setup
-description: First-time setup of bogwrangler for a new user, from nothing to a labelled ledger. Covers whether it fits their banks, languages and currencies, registering it at a sign-in provider, starting the container, connecting an agent, the first import and the order to label in. Use when someone asks "how do I install this", "does it work with my bank" or "I just cloned this, what now", and when a first start, sign-in or import fails.
+description: Use to install bogwrangler for a new user ("does it work with my bank", "I just cloned this, what now"), or when a first start, sign-in or import fails.
 ---
 
 # Set up a new installation
@@ -10,22 +10,15 @@ goes wrong. Never ask for the user's password.
 
 ## 1. Check that it fits
 
-Ask which banks and currencies they use before installing anything. The parsers read:
-
-| Bank | Exports it reads |
-|---|---|
-| Revolut | personal account, in English: CSV and PDF |
-| Intesa Sanpaolo | the quarterly PDF, and the XLSX of recent movements |
-| PayPal | the activity CSV **in Italian**, with all transactions |
-| UBS | the account CSV and the card CSV, in English |
-| Wise | the balance CSV in English, one per currency |
+Ask which banks and currencies they use before installing anything, and compare with
+`README.md`, "Does it fit you?" and "Statements".
 
 - The export's language counts, not the app's: the user can switch it before exporting.
 - Another bank or language needs a parser and one real file: `bog-imports`, "Add a format".
-- Totals are in CHF or EUR. Another one is a code change: `reportingCurrencies` in `src/core/fx.ts`.
-- The published image is for amd64. For another processor, `docker build` this repo there.
+- Another currency for totals is a code change: `reportingCurrencies` in `src/core/fx.ts`.
+- For a processor other than amd64, `docker build` this repo there.
 
-To try it first, start it without a sign-in: `README.md`, "Develop". It needs only Node 24.
+To try it first on invented payments, run `npm ci && npm run preview -- --demo`. It needs only Node 24.
 
 ## 2. Install
 
@@ -39,18 +32,16 @@ To try it first, start it without a sign-in: `README.md`, "Develop". It needs on
 
 If it doesn't start or refuses the sign-in: `bog-deploy`, "When it is down".
 
-To connect an agent, the user follows `README.md`, "Agents (MCP)". Tell them first that
-what an agent reads goes to the company that runs its model. A client lists new tools only
-after a restart.
+To connect an agent, the user follows `README.md`, "Agents (MCP)", and restarts the client.
 
 ## 3. The first import
 
 1. **One bank first, one or two files.** The user exports them unchanged
-   (`README.md`, "Statements") and imports them with **+**, or you do it with
+   (`README.md`, "Statements") and imports them with **+**. You can also do it with
    `start_import`, `review_import` and `save_import`.
 2. A parser that stops on `Unknown columns` or an unread line has met something its
-   author's files never had. That is expected with a second user. Fix the
-   parser (`bog-imports`); never make it skip the row.
+   author's files never had. That is expected with a second user: fix the
+   parser (`bog-imports`).
 3. Compare the account's balance on the dashboard with the bank's. Sources lists
    problems under "Needs a look".
 4. Then import the rest of the history, bank by bank, in any order.
@@ -66,8 +57,7 @@ Label in this order, since each step saves work in the next:
 | 4 | what is left, by hand | Transactions, filter Uncategorized |
 | 5 | towns, if the user wants the map | Organize, Places |
 
-Propose the defaults and let the user correct them. Call `backup_ledger` before more than
-about 20 changes.
+Propose the defaults and let the user correct them.
 
 Bank connections can wait (`README.md`, "Bank connections"). `names` in `scripts/banks.ts`
 holds the country of each bank: Intesa and PayPal are set to Italy, Revolut to Lithuania.

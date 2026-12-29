@@ -1,6 +1,6 @@
 ---
 name: bog-mcp
-description: Bogwrangler's MCP endpoint at /mcp, through which an agent reads and edits the ledger. Covers how its tools are written, the SQL tables behind the query tool, statement uploads, what agents must never see or do, and testing a tool. Use when an agent tool is added, changed or answers wrongly, when a feature of the app should also work for agents, or when a client can't connect ("An agent token is required").
+description: Use when a bogwrangler agent tool or an SQL table of the query tool is added, changed or answers wrongly, when agents should get a feature of the app, or when a client can't connect ("An agent token is required").
 ---
 
 # The agent endpoint

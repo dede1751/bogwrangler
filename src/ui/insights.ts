@@ -8,13 +8,12 @@ import type { Direction } from "../core/model";
 import {
   amountLabel, amountsHidden, caption, empty, escape, grid, legend, meter, monthName, monthTitle, moneyLabel, wholePercent, plain, plural, ranking, scaleLabels, scaleStep, share, tip,
 } from "./html";
-import { monthColumn, monthIssue, yearRange } from "./dashboard";
+import { monthColumn, monthIssue, plotColumn, yearRange } from "./dashboard";
 
 /** Anything a chart can select to open its transactions in the popup. */
 export type Selectable = { id: string; name: string; value: number | undefined; transactionIds: string[] };
 type Wedge = Selectable & { value: number; color: string; icon?: string; children: Wedge[] };
 const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const utc = (date: string) => new Date(`${date}T00:00:00Z`);
 
 /** Collects group, category, and payee totals from the same cash-flow pass as the other widgets. */
 export function sunburstCollector(categories: Map<string, Category>) {
@@ -118,7 +117,7 @@ export function sunburst(groups: Wedge[], currency: string, selected: string, di
     for (const wedge of wedges) {
       const size = span * wedge.value / sum;
       const card = tip({ title: wedge.name, sub: parent || undefined, rows: [...amountsHidden() ? [] : [["Amount", plain(wedge.value, currency)] as const], ["Share of total", share(wedge.value, total)]] });
-      if (size > 0.004) paths.push(`<path d="${arc(rings[depth], angle, angle + size)}" class="sunburst-wedge depth-${depth}${wedge.children.length ? "" : " party"}${wedge.id === selected ? " selected" : ""}"
+      if (size > 0.004) paths.push(`<path d="${arc(rings[depth], angle, angle + size)}" class="sunburst-wedge${wedge.children.length ? "" : " party"}${wedge.id === selected ? " selected" : ""}"
         style="--series:${escape(wedge.color)}" data-flow="${wedge.id}" role="button" tabindex="0" aria-pressed="${wedge.id === selected}"
         ${card}></path>`);
       const [inner, outer] = rings[depth];
@@ -142,7 +141,7 @@ export function sunburst(groups: Wedge[], currency: string, selected: string, di
 }
 
 const accountColors = ["#2f8a83", "#7561a1", "#c08a3e", "#5e7739", "#a25b3e", "#4c6f91", "#9a5a7c", "#8c949c", "#8fae5d", "#cf8f8f", "#6fb0c9", "#b3a27c"];
-const accountColor = ({ order }: { order: number }) => accountColors[order % accountColors.length];
+const accountColor = (order: number) => accountColors[order % accountColors.length];
 /** The years or months to name under a chart of months, at most twelve, so that names stay apart; over a year, Januaries show the year. */
 function monthMarks(months: string[]) {
   if (months.length <= 12) return months.map(monthName);
@@ -176,7 +175,7 @@ export function balanceChart({ months, series, missing }: ReturnType<typeof bala
     values.forEach((value, index) => stacks[index] += positive(value));
     const top = points(stacks);
     const bottom = points(lower).reverse();
-    return `<polygon points="${[...top, ...bottom].join(" ")}" fill="${accountColor({ order })}"/>`;
+    return `<polygon points="${[...top, ...bottom].join(" ")}" fill="${accountColor(order)}"/>`;
   });
   const marks = monthMarks(months);
   // An account too small to see in the chart is only in the hover cards.
@@ -189,14 +188,13 @@ export function balanceChart({ months, series, missing }: ReturnType<typeof bala
         <svg viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true" class="area-chart">${areas.join("")}</svg>
         ${months.map((month, index) => {
           const rows = series.flatMap(({ label, values, order }) => values[index]
-            ? [[label, plain(values[index]!, currency, base), accountColor({ order })] as const] : []);
+            ? [[label, plain(values[index], currency, base), accountColor(order)] as const] : []);
           const card = tip({ title: monthTitle(month), rows: [...rows].reverse(), total: [hasNegativeBalance ? "Positive balances" : "Total", plain(totals[index], currency, base)] });
-          return `<div class="pace-day"><button type="button" data-pace-day ${card}></button>
-            ${marks[index] ? `<span aria-hidden="true">${marks[index]}</span>` : ""}</div>`;
+          return plotColumn(card, marks[index]);
         }).join("")}
       </div>
     </div>
-    ${legend(visible.map(({ label, order }) => ({ name: label, color: accountColor({ order }) })))}`;
+    ${legend(visible.map(({ label, order }) => ({ name: label, color: accountColor(order) })))}`;
 }
 
 export function moversChart(result: ReturnType<typeof categoryMovers>, month: string, currency: string) {
@@ -224,7 +222,7 @@ export function visitsList({ issue, rows, compared, through }: ReturnType<typeof
   const total = rows.reduce((sum, { value }) => sum + value, 0);
   const year = selection.length === 4;
   const before = year ? String(Number(selection) - 1) : `${compared}-month average`;
-  const days = !through ? "" : year ? ` · to ${shortDate.format(utc(through))}` : ` · first ${Number(through.slice(8))} days`;
+  const days = !through ? "" : year ? ` · to ${shortDate.format(new Date(through))}` : ` · first ${Number(through.slice(8))} days`;
   const title = !selection ? "All time" : year ? selection : compared ? monthName(selection) : monthTitle(selection);
   const count = (value: number) => few.format(value < 10 ? value : Math.round(value));
   // The currency stands beside the row's total, so the averages leave it out.
@@ -291,12 +289,11 @@ export function savingsRate(months: Month[], selection: string, currency: string
 }
 
 export const tripRange = (from: string, to: string) => {
-  const [a, b] = [utc(from), utc(to)];
-  const end = `${shortDate.format(b)} ${to.slice(0, 4)}`;
+  const end = `${shortDate.format(new Date(to))} ${to.slice(0, 4)}`;
   if (from === to) return end;
-  if (from.slice(0, 7) === to.slice(0, 7)) return `${a.getUTCDate()}–${end}`;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8))}–${end}`;
   const startYear = from.slice(0, 4) !== to.slice(0, 4) ? ` ${from.slice(0, 4)}` : "";
-  return `${shortDate.format(a)}${startYear}–${end}`;
+  return `${shortDate.format(new Date(from))}${startYear}–${end}`;
 };
 
 export function tripsList(trips: ReturnType<typeof holidayTrips>, currency: string, selected: string) {

@@ -46,7 +46,6 @@ The Place setting of a business overrides this:
   most spending. It leaves out on-the-way payments and those placed only by a trip.
 - The map goes from countries to regions, areas and towns as it zooms in
   (`mapZoomLevels`).
-- Tiles come from `maps/` on the user's own server. Without them the globe shows
-  the country borders that ship with the app. **Never load tiles, fonts or
+- Tiles come from `maps/` in the data folder (`README.md`, "Maps"). **Never load tiles, fonts or
   geocoding from another site**: each request would tell it where the user spends money.
   `scripts/fetch-maps.sh` downloads every region at one detail for the same reason.

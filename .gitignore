@@ -2,13 +2,9 @@ node_modules/
 dist/
 build/
 .DS_Store
-statements/
+/data/
 private/
-maps/
-tmp/
 .env*
-*.tsbuildinfo
-bogwrangler-*.json
 *.pdf
 *.sqlite*
 *.pmtiles

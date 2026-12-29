@@ -256,8 +256,7 @@ nav svg { display: none; }
 nav button[aria-current],
 .icon-button[aria-current],
 .segmented-control [aria-pressed="true"],
-.payee-row[aria-pressed="true"],
-.trend-month[aria-pressed="true"] {
+.payee-row[aria-pressed="true"] {
   border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent);
@@ -284,7 +283,6 @@ h2 {
 .section-label,
 .form-section legend,
 .organize-group {
-  margin: 0;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -320,7 +318,7 @@ input[type="search"] {
 .amount-expense {
   color: var(--expense);
 }
-.table-scroll, .flow-scroll { overflow-x: auto; }
+.transaction-list, .flow-scroll { overflow-x: auto; }
 .sankey {
   display: block;
   min-width: 760px;
@@ -369,17 +367,19 @@ input[type="search"] {
   font-weight: 600;
   fill: var(--muted);
 }
+.sankey { --link: 0.45; --link-active: 0.85; --link-focus: 1; }
+:root[data-theme="dark"] .sankey { --link: 0.65; --link-active: 0.95; --link-focus: 0.95; }
 .flow-link {
-  fill-opacity: 0.45;
+  fill-opacity: var(--link);
   cursor: pointer;
   stroke: transparent;
   stroke-width: 4px;
 }
 .compact-chart .flow-link { stroke-width: 6px; }
-@media (hover: hover) { .flow-link:hover { fill-opacity: 0.85; outline: none; stroke: var(--text); stroke-width: 1; } }
+@media (hover: hover) { .flow-link:hover { fill-opacity: var(--link-active); stroke: var(--text); stroke-width: 1; } }
 .flow-link:focus,
 .flow-link.selected {
-  fill-opacity: 0.85;
+  fill-opacity: var(--link-active);
   outline: none;
   stroke: var(--text);
   stroke-width: 1;
@@ -387,7 +387,7 @@ input[type="search"] {
 .flow-link:focus-visible {
   stroke: var(--accent);
   stroke-width: 3;
-  fill-opacity: 1;
+  fill-opacity: var(--link-focus);
 }
 .sankey g:focus-visible > rect {
   stroke: var(--accent);
@@ -519,9 +519,9 @@ pre {
 }
 .tag {
   font-size: 11px;
-  color: var(--income);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  color: var(--expense);
+  background: color-mix(in srgb, var(--expense) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--expense) 40%, var(--surface));
   border-radius: 4px;
   padding: 3px 6px;
 }
@@ -541,15 +541,14 @@ pre {
 .annotation-form > :is(p, ul) { margin: 0; }
 .annotation-form > ul { display: grid; gap: 4px; margin-top: -8px; padding: 0; list-style: none; font-weight: 600; overflow-wrap: anywhere; }
 /* An action on the whole list, set apart from its rows by a line across the panel. */
-.list-footer { margin: 4px -4px 0; padding: 4px 4px 0; border-top: 1px solid var(--border); }
-.organize-list .list-footer button { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); }
-@media (hover: hover) { .organize-list .list-footer button:hover { background: var(--surface-soft); } }
+.list-footer { margin: 4px -4px 0; padding: 8px 8px 4px; border-top: 1px solid var(--border); }
+.organize-list .list-footer button { flex-direction: row; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
+.organize-list .danger-outline-button { border-color: var(--danger-border); }
 .source-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Level with the bank's name, which is not as tall. */
 .organize-heading .link-button { margin-block: -11px; }
 .source-dialog .organize-heading { flex-wrap: wrap; }
 .source-dialog .organize-heading > div:first-child:not(:only-child):has(small) { flex-basis: 100%; }
-.tag-warn { color: var(--expense); background: color-mix(in srgb, var(--expense) 12%, var(--surface)); border-color: color-mix(in srgb, var(--expense) 40%, var(--surface)); }
 .organize-payments.statement-list { grid-template-columns: minmax(0, 1fr) auto; }
 .statement-list > li { min-height: 56px; }
 .file-links { display: flex; justify-content: end; gap: 8px; }
@@ -573,8 +572,9 @@ a.file-link { color: var(--accent); }
 .copy-field { display: flex; align-items: end; gap: 8px; }
 .copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
 .copy-field input { font-family: ui-monospace, monospace; font-size: 14px; }
-/* Its link's height makes most of the space around it. */
-.bank-reminder { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -8px 0 4px; font-weight: 600; }
+/* A message like .notice, for something to do. Its link's height is its padding. */
+.bank-reminder { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; margin: 0 0 12px; padding: 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); }
+.bank-reminder .link-button { font-weight: 600; }
 main a { color: var(--accent); }
 .source-issues { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
 .source-issues li > button { display: block; margin-top: 6px; }
@@ -644,7 +644,6 @@ button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--acc
     z-index: 20;
     inset: auto 0 0;
     height: var(--nav-height);
-    box-sizing: border-box;
     grid-auto-columns: minmax(0, 120px);
     justify-content: center;
     gap: 0;
@@ -667,7 +666,7 @@ button:has(+ :is(.actions, .select-menu):popover-open) { border-color: var(--acc
   .filters .select-control { width: 100%; }
   .filters .select-trigger { --chevron-inset: 7px; --chevron-size: 12px; --chevron-gap: 3px; padding-block: 8px; padding-inline-start: 8px; font-size: 14px; }
   .filters .period-control { grid-column: span 2; }
-  .filters .period-control > .select-trigger { flex: 1; width: 0; }
+  .filters .period-control > .select-trigger { flex: 1; }
   .filters .period-arrow { width: 38px; }
   .filters .select-trigger .full-label { display: none; }
   .filters .select-trigger .compact-label { display: block; }
@@ -776,7 +775,7 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
 /* A recurring payment's month joins the row of its Trip and Repeats fields. */
 .annotation-fields > .month-field { display: none; }
 .annotation-fields:has([name="cadence"] option:checked:not([value="once"])) > label:nth-last-child(-n + 3) { display: grid; grid-column: span 2; }
-.annotation-fields > label:only-child, .annotation-fields > .wide-field { grid-column: 1 / -1; }
+.annotation-fields > .wide-field { grid-column: 1 / -1; }
 .annotation-fields:has(option[value="advance"]:checked) label:has([name="cadence"]) { .full-label { display: none; } .compact-label { display: block; } }
 @media (max-width: 600px) {
   .annotation-fields { column-gap: 8px; }
@@ -831,7 +830,7 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
 @media (hover: hover) { .add-button:hover { border-style: solid; background: var(--accent-soft); } }
 .add-button[aria-pressed="true"] { border-style: solid; background: var(--accent-soft); }
 .link-button { display: inline-flex; align-items: center; gap: 4px; padding-inline: 0; border-color: transparent; background: transparent; color: var(--accent); font-weight: 500; }
-@media (hover: hover) { .link-button:hover { background: none; text-decoration: underline; } }
+@media (hover: hover) { .link-button:hover { border-color: transparent; background: none; text-decoration: underline; } }
 
 /* Form structure shared by the editors: fields flow into columns, sections get a quiet label, actions sit in one row. */
 .field-grid {
@@ -856,15 +855,6 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .section-label { margin: 20px 0 8px; }
 .panel-note { margin: 0 0 12px; color: var(--muted); }
-
-:root[data-theme="dark"] .flow-link {
-  fill-opacity: 0.65;
-}
-@media (hover: hover) { :root[data-theme="dark"] .flow-link:hover { fill-opacity: 0.95; } }
-:root[data-theme="dark"] .flow-link:focus,
-:root[data-theme="dark"] .flow-link.selected {
-  fill-opacity: 0.95;
-}
 
 .select-control {
   display: block;
@@ -1259,7 +1249,7 @@ button.danger-button {
 }
 .totals dd {
   margin: 3px 0 0;
-  font-size: clamp(16px, 3cqw, 22px);
+  font-size: clamp(min(16px, 5.3cqw), 3cqw, 22px); /* smaller only on a 320 px phone, where five digits would wrap */
   font-weight: 650;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
@@ -1402,9 +1392,6 @@ button.danger-button {
   overflow: visible;
   pointer-events: none;
 }
-.pace-current { --series: var(--income); }
-.pace-previous { --series: var(--expense); }
-.pace-average, .pace-older { --series: var(--muted); }
 .pace-plot polyline {
   fill: none;
   stroke: var(--series);
@@ -1478,6 +1465,7 @@ button.danger-button {
   border-color: transparent;
   box-shadow: inset 0 -3px var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
   font-weight: 700;
 }
 .trend-month:focus-visible { outline-offset: -2px; }
@@ -1567,7 +1555,6 @@ button.danger-button {
 }
 @media (hover: hover) { .widget-resize:hover::before { background: var(--accent); } }
 .widget-resize:focus-visible::before { background: var(--accent); }
-.widget-resize:focus-visible { outline: 2px solid var(--accent); }
 .widget-placeholder {
   background: var(--accent-soft);
   border: 2px dashed var(--accent-border);
@@ -1590,7 +1577,6 @@ button.danger-button {
   .dashboard-edit-actions { width: 100%; justify-content: end; }
   .dashboard-edit-bar > .select-control { max-width: none; }
   [data-dashboard-reset] { margin-inline-end: auto; }
-  .dashboard-editing .dashboard-widget { scroll-margin-top: 126px; }
 }
 
 @container widget (max-width: 520px) {
@@ -1784,8 +1770,7 @@ button.danger-button {
 }
 .globe-bubble.globe-trip { --color: var(--map-trip); }
 @media (hover: hover) { .globe-bubble:hover { background: var(--color); } }
-.globe-bubble:focus-visible { background: var(--color); }
-.globe-bubble:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.globe-bubble:focus-visible { background: var(--color); outline: 3px solid var(--accent); outline-offset: 1px; }
 .globe-bubble.globe-selected { border: 2.5px solid var(--text); }
 .globe-label {
   position: absolute;

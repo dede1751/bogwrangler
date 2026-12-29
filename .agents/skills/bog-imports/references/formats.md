@@ -16,8 +16,6 @@ What isn't obvious from the parsers. Rows shown here are invented.
 
 ## Revolut
 
-- The user exports one CSV and one PDF per currency and quarter. Both are needed:
-  only the CSV has the time of paying, only the PDF has towns and exchange rates.
 - **The file name matters for the CSV.** `account-statement_2026-07-01_2026-09-30_en.csv`
   is the only place its period is printed. Renamed, it fails with
   `Keep Revolut's file name, which carries the statement period`. The app's own
@@ -80,10 +78,8 @@ What isn't obvious from the parsers. Rows shown here are invented.
 - The card's booking text pads its columns with spaces:
   `BAR CENTRALE            Zurich       CHE`. A wallet comes first, as in
   `TWINT  *BAR CENTRALE  Zurich  CHE`; the parser then takes the name after the `*`.
-- UBS isn't connected through Enable Banking, so its two CSVs are the only
-  source and are due every month.
+- UBS has no bank connection, so its two CSVs are the only source.
 
 ## Wise
 
-One CSV per currency balance. It has no routine in `src/core/statements.ts`, so the app
-never asks for the next one, and no bank connection.
+One CSV per currency balance, and no bank connection.

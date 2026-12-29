@@ -1,12 +1,10 @@
-// Prints the entry ID and format of every movement in the statement files under a folder (default: statements/), and nothing else about them.
-// Compare the output from before and after a parser change to see whether existing payments keep their IDs and so their labels:
-//   node --import tsx .agents/skills/bog-imports/scripts/entry-ids.ts > <scratch folder>/before.txt
+// Prints the entry ID and format of every movement in the statement files under a folder (default: data/statements/), and nothing else about them.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseAll } from "../../../../src/sources";
 import { sha256 } from "../../../../src/sources/common";
 
-const folder = process.argv[2] ?? "statements";
+const folder = process.argv[2] ?? "data/statements";
 const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(({ name }) => /\.(pdf|csv|xlsx)$/i.test(name));
 const inputs = await Promise.all(files.map(async ({ parentPath, name }) => {
   const bytes = new Uint8Array(readFileSync(join(parentPath, name)));

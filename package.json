@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build && esbuild scripts/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=build/server.mjs '--external:*?url'",
     "preview": "sh scripts/preview.sh",
     "test": "node --import tsx --test tests/*.test.ts",
+    "lint": "eslint . --max-warnings 0",
     "check:statements": "node --import tsx scripts/check-statements.ts",
     "check:skills": "node .agents/skills/check-skills.ts",
     "fetch-maps": "sh scripts/fetch-maps.sh"
@@ -27,10 +28,13 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^24.0.0",
     "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
+    "typescript-eslint": "^8.79.0",
     "vite": "^7.1.0"
   }
 }

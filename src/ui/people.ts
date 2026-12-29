@@ -2,7 +2,7 @@ import type { Business, Ledger, Person, Repayment, Transaction } from "../core/m
 import { categories, payeeDefault, resolveAnnotation } from "../core/categories";
 import { categoryOptions, repeatsField } from "./annotations";
 import { businessLocations, linkedReceipts, transactionLabel, unlinkedAmount } from "../core/people";
-import { accountIndex, transactionById } from "../core/ledger";
+import { accountName, transactionById } from "../core/ledger";
 import { confirmedTransfers } from "../core/transfers";
 import { amountLabel, displayedDate, escape, moneyLabel, option } from "./html";
 import { fold } from "../core/identity";
@@ -36,7 +36,7 @@ export function linkSection(ledger: Ledger, transaction: Transaction) {
   const pair = confirmedTransfers(ledger).find(({ debitId, creditId }) => debitId === id || creditId === id);
   if (pair) {
     const other = transactionById(ledger, outgoing ? pair.creditId : pair.debitId)!;
-    return section([row("Transfer", `${outgoing ? "To" : "From"} ${accountIndex(ledger).get(other.accountId)?.label ?? other.accountId}`, "", about(other), opens(other),
+    return section([row("Transfer", `${outgoing ? "To" : "From"} ${accountName(ledger, other.accountId)}`, "", about(other), opens(other),
       `<button type="button" data-separate="${escape(pair.id)}" class="danger-outline-button">${pair.link ? "Unlink" : "Separate"}</button>`)]);
   }
   const link = "Link a transfer, repayment or refund";
@@ -86,7 +86,7 @@ export function payeeForm(ledger: Ledger, kind: "person" | "business", id = "", 
       ${repeatsField(expense?.cadence, `${field}:cadence`)}
       <label>Income category<select name="income" data-focus="${field}:income"><option value="">None</option>${categoryOptions(categories(ledger, "income"), income?.category)}</select></label>
       ${kind === "business" ? `<label>Place<select name="location" data-focus="${field}:location">${businessLocations.map(([value, label]) =>
-        option(value, label, value === ((payee as Business | undefined)?.location ?? ""))).join("")}</select></label>` : ""}
+        option(value, label, value === (payee && "location" in payee && payee.location || ""))).join("")}</select></label>` : ""}
     </div></fieldset>` : ""}
     <div class="form-actions"><button type="submit" data-focus="${field}:save">${id ? "Save" : `Add ${kind}`}</button></div>
   </form>`;

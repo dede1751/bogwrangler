@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 const skillLines = 250; // SKILL.md budget; move detail to references/
 const descriptionLength = 1024; // the skill format's limit
-const allDescriptions = 10_000; // every description is loaded into every session
+const allDescriptions = 4_000; // every description is loaded into every session
 
 const skillsRoot = import.meta.dirname, repo = resolve(skillsRoot, "../..");
 const read = (path: string) => readFileSync(path, "utf8");
@@ -41,7 +41,7 @@ const words = new Set(code.match(/[A-Za-z_$][\w$]*/g));
 const topFolders = /^(?:src|scripts|tests|public|\.agents|\.claude|\.github)\//;
 const known = (path: string) => existsSync(join(repo, path));
 
-const guides = [...["AGENTS.md", "README.md"].map((name) => join(repo, name)), ...files(skillsRoot).filter((path) => path.endsWith(".md"))];
+const guides = [...["AGENTS.md", "README.md", ".agents/STYLE.md"].map((name) => join(repo, name)), ...files(skillsRoot).filter((path) => path.endsWith(".md"))];
 for (const path of guides) {
   const text = read(path), report = (problem: string) => problems.push(`${relative(repo, path)}: ${problem}`);
   for (const [, link] of text.matchAll(/(?:\]\(|(?:src|href)=")([^)#"\s]+)/g))

@@ -109,7 +109,7 @@ export function revolutPdf(input: Input, lines: PdfLine[]) {
     const party = fields.To ?? fields.From, parts = party?.split(", ") ?? [], last = parts.at(-1)?.replace(/\s/g, "") ?? "";
     const name = parts.length > 1 ? parts.slice(0, -1).join(", ") : party;
     if (accountNumber.test(last)) o.counterparty = { name: parts.length > 1 ? name : counterpartyName(o.description) ?? party, account: last };
-    else if (party && (o.card || parts.length > 1)) o.merchant = { name: name!, town: parts.length > 1 ? parts.at(-1) : undefined };
+    else if (party && (o.card || parts.length > 1)) o.merchant = { name, town: parts.length > 1 ? parts.at(-1) : undefined };
     else if (party || counterpartyName(o.description)) o.counterparty = { name: party ?? counterpartyName(o.description) };
     return o;
   });

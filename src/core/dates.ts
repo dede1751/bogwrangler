@@ -5,6 +5,9 @@ export function transactionDate({ paidOn, valuedOn, bookedOn }: Transaction): st
   return paidOn ?? valuedOn ?? bookedOn;
 }
 
+/** Today where this runs, as an ISO date. */
+export const today = () => new Date().toLocaleDateString("sv-SE");
+
 export const dayNumber = (date: string) => Date.parse(date) / 864e5;
 export const daysBetween = (from: string, to: string) => dayNumber(to) - dayNumber(from);
 export const shift = (date: string, days: number) => new Date((dayNumber(date) + days) * 864e5).toISOString().slice(0, 10);

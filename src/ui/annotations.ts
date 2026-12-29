@@ -8,7 +8,7 @@ import { linkSection, payeeOptions } from "./people";
 import { expenseContributions, transactionLabel } from "../core/people";
 import { addMonths, monthRange, transactionDate } from "../core/dates";
 import { derived } from "../core/memo";
-import { accountIndex } from "../core/ledger";
+import { accountName } from "../core/ledger";
 import { internalTransactionIds } from "../core/transfers";
 
 const cadences = { once: "One-time", monthly: "Monthly", advance: "Monthly, in advance", yearly: "Yearly" };
@@ -90,9 +90,8 @@ export const editorButton = (transaction: Transaction, title: string, notes: str
  */
 export function annotationDialog(ledger: Ledger, transaction: Transaction, draft: boolean) {
   const direction = directionOf(transaction);
-  const account = accountIndex(ledger).get(transaction.accountId)?.label ?? transaction.accountId;
   const internal = internalTransactionIds(ledger).has(transaction.id);
-  const heading = `<div class="editor-heading"><h2>${escape(transactionLabel(ledger, transaction))}</h2><small>${displayedDate(transaction)} · ${escape(account)} · <span class="amount-${internal ? "neutral" : direction}">${amountLabel(transaction.amount)}</span></small></div>`;
+  const heading = `<div class="editor-heading"><h2>${escape(transactionLabel(ledger, transaction))}</h2><small>${displayedDate(transaction)} · ${escape(accountName(ledger, transaction.accountId))} · <span class="amount-${internal ? "neutral" : direction}">${amountLabel(transaction.amount)}</span></small></div>`;
   const about = `${draft ? "" : linkSection(ledger, transaction)}${transactionDetails(ledger, transaction, "editor")}`;
   if (internal) return `<dialog class="editor-dialog" aria-label="Internal transfer">${heading}${about}
     <div class="dialog-actions"><button type="button" data-close-editor>Close</button></div></dialog>`;

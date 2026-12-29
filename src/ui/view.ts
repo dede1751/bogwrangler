@@ -1,7 +1,7 @@
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { sourceLabels, type Annotations, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
 import { isFeed, changes, collisions, reportDate, type Blob, type FieldValue } from "../core/sources";
-import { accountIndex, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
+import { accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
 import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers, transferDecision } from "../core/transfers";
 import { applyImportDraft, previewImport } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
@@ -14,7 +14,7 @@ import { canStretch, dashboardLayout, hasWidgetHeight, widgetTitles, type Dashbo
 import { accountBalances, averageIncome, dashboardEditBar, expenseTreemap, monthlySpending, paceChart, peopleCashFlow, rankedPayees, sharedExpenses, type DashboardEditor, widgetEditControls, yearPaceChart } from "./dashboard";
 import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
-import { monthRange, transactionDate } from "../core/dates";
+import { monthRange, today, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
 import { sumKnown } from "../core/money";
 import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, sectionHeading, segmented, statementText, tip, totals } from "./html";
@@ -128,12 +128,8 @@ export function renderApp(state: AppState, logo: string): string {
   const { ledger, view, currency } = state;
   hideAmounts(state.hideAmounts);
   const period = reportingPeriod(state.period);
-  const reporting = view === "flow" || view === "activity";
   const transactions = allTransactions(ledger);
-  const accounts = accountIndex(ledger);
-  const candidates = reporting ? ledgerTransfers(ledger) : [];
-  const confirmed = reporting ? internalTransactionIds(ledger) : new Set<string>();
-  const accountLabel = (id: string) => escape(accounts.get(id)?.label ?? id);
+  const confirmed = internalTransactionIds(ledger);
   const fromSource = inSource(ledger, state.source);
   const selected = (transaction: Transaction) => inPeriod(reportedOn(ledger, transaction), period) && fromSource(transaction);
   // Kept per ledger revision and arguments, so opening a selection or changing a card's variant reuses it.
@@ -146,20 +142,18 @@ export function renderApp(state: AppState, logo: string): string {
     draft?: { ledger: Ledger; internal: Set<string> },
   ) {
     const data = draft?.ledger ?? ledger;
-    const rowAccounts = draft ? accountIndex(data) : accounts;
     const internal = draft?.internal ?? confirmed;
     const showAllocation = rows.some(({ id }) => allocations?.has(id));
     const showConversion = !draft && rows.some(({ amount }) => amount.currency !== currency);
-    return `<div class="table-scroll transaction-list" role="region" aria-label="${draft ? "New transactions" : "Transactions"}" tabindex="0"><table class="transaction-table"><thead><tr><th>Date / account</th><th>Description</th><th>Category</th><th class="number">Amount</th>${showConversion ? `<th class="number converted-amount">In ${currency}</th>` : ""}${showAllocation ? `<th class="number">Counted · ${currency}</th>` : ""}</tr></thead><tbody>
+    return `<div class="transaction-list" role="region" aria-label="${draft ? "New transactions" : "Transactions"}" tabindex="0"><table class="transaction-table"><thead><tr><th>Date / account</th><th>Description</th><th>Category</th><th class="number">Amount</th>${showConversion ? `<th class="number converted-amount">In ${currency}</th>` : ""}${showAllocation ? `<th class="number">Counted · ${currency}</th>` : ""}</tr></thead><tbody>
       ${rows.map((transaction) => {
         const value = showConversion ? transactionValueIn(transaction, currency, ledger.quotes) : undefined;
         const converted = value === undefined ? "Rate needed" : moneyLabel(value, currency);
         const counted = showAllocation ? allocations?.get(transaction.id) ?? transactionValueIn(transaction, currency, ledger.quotes) : undefined;
         const paired = internal.has(transaction.id);
-        const account = rowAccounts.get(transaction.accountId)?.label ?? transaction.accountId;
         const category = !paired ? annotationToggle(data, transaction, Boolean(draft))
           : draft ? "Internal transfer" : editorButton(transaction, "Internal transfer", [], undefined, "Open");
-        return `<tr><td>${displayedDate(transaction)}<small>${escape(account)}</small></td>
+        return `<tr><td>${displayedDate(transaction)}<small>${escape(accountName(data, transaction.accountId))}</small></td>
           <td class="description-cell">${transactionDetails(data, transaction, draft ? "import" : "saved")}</td>
           <td class="category-cell">${category}</td>
           <td class="number posted-amount amount-${directionOf(transaction)}">${amountLabel(transaction.amount)}${
@@ -187,13 +181,11 @@ export function renderApp(state: AppState, logo: string): string {
     const gained = new Map<string, number>();
     for (const { fields } of report.enriched) for (const field of fields) gained.set(field, (gained.get(field) ?? 0) + 1);
     const { ledger: draft } = applyImportDraft(merged, state.draftAnnotations, state.draftTrips);
-    const pageSize = 25;
     const query = fold((state.importQuery ?? "").trim());
     const rows = !query ? newTransactions : newTransactions.filter((transaction) =>
       matchesQuery(transaction, query, transactionLabel(draft, transaction)),
     );
-    const pages = Math.max(1, Math.ceil(rows.length / pageSize));
-    const page = Math.min(state.importPage ?? 0, pages - 1);
+    const { shown, buttons } = paginate(rows, state.importPage, "importPage", 25);
     const changedValue = (account: string, value: FieldValue) => typeof value === "number" ? moneyLabel(value, merged.sources.accounts[account].currency)
       : typeof value === "string" ? statementText(value) : Array.isArray(value) ? statementText(value.join(", ")) : amountLabel(value);
     const editing = state.linking ? undefined : newTransactions.find(({ id }) => id === state.editing);
@@ -209,8 +201,8 @@ export function renderApp(state: AppState, logo: string): string {
       <button id="save-import" class="primary-button">Save import</button>
       ${newTransactions.length ? `<h2>Annotate new transactions</h2>
         <label>Search new transactions<input id="import-search" type="search" value="${escape(state.importQuery)}"></label>
-        <div data-results="import">${rows.length ? `${table(rows.slice(page * pageSize, (page + 1) * pageSize), undefined, { ledger: draft, internal: importInternal })}
-        ${pagination(page, pages, "importPage")}` : empty("No matching new transactions.")}</div>` : ""}
+        <div data-results="import">${rows.length ? `${table(shown, undefined, { ledger: draft, internal: importInternal })}
+        ${buttons}` : empty("No matching new transactions.")}</div>` : ""}
       ${editing ? annotationDialog(draft, editing, true) : ""}
     </section>`;
   }
@@ -251,7 +243,7 @@ export function renderApp(state: AppState, logo: string): string {
         .map((trip) => ({ ...trip, name: trip.name ?? tripRange(trip.from, trip.to) })));
     const recurring = () => cached("recurring", [state.source, currency, reference()], () =>
       recurringPayments(ledger, sourceTransactions(), confirmed, currency, reference()));
-    const visits = () => cached("visits", [state.period, latest(), currency, state.source, state.basis, Boolean(state.netRepayments)], () =>
+    const visits = () => cached("visits", [state.period, latest(), currency, state.source, state.basis, state.netRepayments], () =>
       categoryVisits(ledger, state.period, latest(), currency, state.source, state.basis, flowData));
     const wedges = lazy(() => sunburstDirection === "income" ? incomeWedges(flows) : sunburstData?.build() ?? []);
     const placed = () => cached("placed", [], () => paymentPlaces(ledger, transactions, confirmed));
@@ -297,17 +289,17 @@ export function renderApp(state: AppState, logo: string): string {
       const names = new Map(drawnFlows().nodes.map(node => [node.id, node.label]));
       const ids = new Set(selection.transactionIds);
       const rows = recentTransactions(ledger).filter(({ id }) => ids.has(id));
-      const pages = Math.ceil(rows.length / 50), page = Math.min(state.flowPage ?? 0, pages - 1);
+      const { shown, buttons } = paginate(rows, state.flowPage, "flowPage");
       const title = "name" in selection ? escape(selection.name)
         : `${escape(names.get(selection.from))} → ${escape(names.get(selection.to))}`;
       return `<dialog class="flow-dialog" id="flow-details" aria-labelledby="flow-details-title">
         <div class="editor-heading"><h2 id="flow-details-title">${title}</h2><small>${["trips", "shared"].includes(detailsWidget) ? "Your cost " : ""}${selection.value === undefined ? "Rate needed" : moneyLabel(selection.value, currency)} · ${plural(ids.size, "transaction")}</small></div>
-        <div class="flow-dialog-body">${table(rows.slice(page * 50, page * 50 + 50), flowBased ? flows.allocations : undefined)}
-          ${pagination(page, pages, "flowPage")}</div>
+        <div class="flow-dialog-body" data-scroll="selection:${title}">${table(shown, flowBased ? flows.allocations : undefined)}
+          ${buttons}</div>
         <div class="dialog-actions"><button type="button" id="clear-flow" autofocus>Close</button></div>
       </dialog>`;
     };
-    const monthsFrom = (lead: number) => cached("months", [state.period, latest(), currency, state.source, state.basis, Boolean(state.netRepayments), lead], () =>
+    const monthsFrom = (lead: number) => cached("months", [state.period, latest(), currency, state.source, state.basis, state.netRepayments, lead], () =>
       dashboardMonths(ledger, state.period, latest(), currency, state.source, state.basis, flowData, lead));
     const months = () => monthsFrom(0);
     const paceCategories = visible.has("pace") ? categories(ledger, "expense").filter(({ id }) => id !== "expense:investments") : [];
@@ -323,17 +315,16 @@ export function renderApp(state: AppState, logo: string): string {
         : unavailable,
       monthly: () => monthlySpending(months(), state.period, currency),
       pace: () => {
-        const today = new Date().toLocaleDateString("sv-SE");
-        const args = [paceCategory, today, ledger, currency, state.source, state.basis, flowData] as const;
+        const args = [paceCategory, today(), ledger, currency, state.source, state.basis, flowData] as const;
         return monthlyPeriod ? paceChart(spendingPace(state.period, ...args), currency)
-          : year ? yearPaceChart(cached("year pace", [year, paceCategory, today, currency, state.source, state.basis, Boolean(state.netRepayments)], () => yearlyPace(year, ...args)), currency)
+          : year ? yearPaceChart(cached("year pace", [year, paceCategory, today(), currency, state.source, state.basis, state.netRepayments], () => yearlyPace(year, ...args)), currency)
           : empty("Choose a month or a year to compare spending.");
       },
       comparison: () => monthlySpending(months(), state.period, currency, true),
       payees: () => expenseComplete ? rankedPayees(payees, currency, selectedIn("payees"), flows.expenses) : unavailable,
       people: () => peopleCashFlow(peopleRows(), currency, selectedIn("people")),
       shared: () => sharedExpenses(shared(), currency, selectedIn("shared")),
-      balances: () => accountBalances(ledger, currency, state.source, new Map(sources.map(({ id, label }) => [id, label]))),
+      balances: () => accountBalances(ledger, currency, state.source),
       sunburst: () => sunburstComplete
         ? sunburst(wedges(), currency, selectedIn("sunburst"), sunburstDirection) : unavailable,
       history: () => {
@@ -389,7 +380,7 @@ export function renderApp(state: AppState, logo: string): string {
       const chartControl = chartControls[id]?.() ?? "";
       // Sits in the heading, so editing does not change card heights and the layout stays as it is outside edit mode.
       const heightControl = editor && hasWidgetHeight(id) ? segmented(`List height for ${title}`, `data-widget-height="${id}"`,
-        [["", "Scroll"], ["1", "Full height"]], expanded ? "1" : "", "widget-height") : "";
+        [["", "Scroll"], ["1", "Full height"]], expanded ? "1" : "") : "";
       return `<section class="dashboard-widget" data-widget="${id}" data-width="${width}"${expanded ? " data-widget-expanded" : ""}${canStretch({ id, expanded }) ? " data-widget-stretch" : ""}${editor ? " data-widget-edit" : ""}>
         <div class="widget-heading">${controls?.move ?? ""}<h2>${title}</h2>${chartControl}${controls ? heightControl + controls.remove : ""}</div>
         ${editor ? `<div inert>${content}</div>` : content}
@@ -414,18 +405,16 @@ export function renderApp(state: AppState, logo: string): string {
   function activity() {
     const filter = state.categoryFilter ?? "";
     const internal = filter === "internal";
-    const filtered = activityTransactions(state);
+    const filtered = internal ? [] : activityTransactions(state);
     const moves = internal ? transfers() : [];
-    const pages = Math.max(1, Math.ceil((internal ? moves : filtered).length / 50));
-    const page = Math.min(state.page, pages - 1);
-    const onPage = <T>(rows: T[]) => rows.slice(page * 50, page * 50 + 50);
+    const payments = paginate(filtered, state.page), pairs = paginate(moves, state.page);
     return `<section><div class="transaction-filters"><label><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
       <label><select id="category-filter" aria-label="Category"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
         option("internal", "Internal transfers", internal, 'data-short="Transfers"')}${option("holidays", "Holiday expenses", filter === "holidays", 'data-short="Holidays"')}${categoryOptions(allCategories(ledger), filter)}</select></label>
       <label><select id="person-filter" aria-label="Payee" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>
       <div class="filter-actions"><span data-results="count">${internal ? plural(moves.length, "transfer") : plural(filtered.length, "transaction")}</span><button id="refresh-results" class="quiet-button">Refresh results</button></div></div>
-      <div data-results="list">${internal ? moves.length ? transferTable(onPage(moves)) : empty("No matching transfers in this period.")
-        : filtered.length ? table(onPage(filtered)) : empty("No matching transactions.")}${pagination(page, pages)}</div>
+      <div data-results="list">${internal ? moves.length ? transferTable(pairs.shown) + pairs.buttons : empty("No matching transfers in this period.")
+        : filtered.length ? table(payments.shown) + payments.buttons : empty("No matching transactions.")}</div>
       ${internal ? transferRules() : ""}
     </section>`;
   }
@@ -433,8 +422,9 @@ export function renderApp(state: AppState, logo: string): string {
   /** Every transfer that matches the filters, newest first. */
   function transfers() {
     const query = fold(state.query.trim());
+    const accountLabel = (id: string) => escape(accountName(ledger, id));
     const showTransfers = ["", "unassigned"].includes(payeeFilter(state));
-    const visible = candidates.filter(({ debitId, creditId }) => {
+    const visible = ledgerTransfers(ledger).filter(({ debitId, creditId }) => {
       const legs = [transactionById(ledger, debitId)!, transactionById(ledger, creditId)!];
       return showTransfers && legs.some(selected) && legs.some((leg) => matchesQuery(leg, query));
     });
@@ -472,7 +462,7 @@ export function renderApp(state: AppState, logo: string): string {
     return [...matches, ...funding, ...ruled].sort((a, b) => b.date.localeCompare(a.date)).map(({ html }) => html);
   }
 
-  const transferTable = (rows: string[]) => `<div class="table-scroll transaction-list" role="region" aria-label="Transfers" tabindex="0"><table class="transaction-table">
+  const transferTable = (rows: string[]) => `<div class="transaction-list" role="region" aria-label="Transfers" tabindex="0"><table class="transaction-table">
     <thead><tr><th>Date</th><th>Accounts</th><th>Match</th><th class="number">Amount</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 
   function transferRules() {
@@ -501,20 +491,20 @@ export function renderApp(state: AppState, logo: string): string {
   }
 
   const statements = () => sourcesPage(ledger, state.banks, state.files,
-    transactions.filter((t) => !internalTransactionIds(ledger).has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport && state.undo ? undoDialog(state.undo) : "");
+    transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport && state.undo ? undoDialog(state.undo) : "");
   const payments = state.loading ? undefined : transactions.length;
   const settings = () => settingsPage(payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
 
-  const today = new Date().toLocaleDateString("sv").slice(0, 7);
+  const currentMonth = today().slice(0, 7);
   const covered = coverage(ledger);
-  const months = [today, ...state.period.length === 7 ? [state.period] : []];
+  const months = [currentMonth, ...state.period.length === 7 ? [state.period] : []];
   // A bill paid for next January doesn't open a month that has nothing else in it yet.
   const lastMonth = [...months, ...covered.map(({ to }) => to.slice(0, 7))].sort().at(-1)!;
   const firstPayment = cached("first payment", [], () => transactions.map(t => reportedOn(ledger, t).slice(0, 7)).sort()[0]);
-  const firstMonth = [...months, ...covered.map(({ from }) => from.slice(0, 7)), firstPayment ?? today].sort()[0];
+  const firstMonth = [...months, ...covered.map(({ from }) => from.slice(0, 7)), firstPayment ?? currentMonth].sort()[0];
   const shortSources = { revolut: "Rev.", ubs: "UBS", intesa: "Int.", wise: "Wise", paypal: "PP" };
   const periodControls = `<div class="filters">
-    ${periodPicker(state.period, firstMonth, lastMonth, today)}
+    ${periodPicker(state.period, firstMonth, lastMonth, currentMonth)}
     ${filterSelect("Source", `<option value="" data-short="Source">All sources</option>${sources.map(({ id, label }) =>
       option(id, label, state.source === id, `data-short="${shortSources[id]}"`)).join("")}`)}
     ${currencySelector(currency)}
@@ -590,15 +580,19 @@ export function activityTransactions(state: AppState) {
   });
 }
 
-function pagination(page: number, pages: number, list: "page" | "importPage" | "flowPage" = "page") {
-  if (pages <= 1) return "";
+/** One page of a list, and the buttons that lead to the pages beside it. */
+function paginate<T>(rows: T[], selected = 0, list: "page" | "importPage" | "flowPage" = "page", size = 50) {
+  const pages = Math.ceil(rows.length / size);
+  // A list that shrank after an edit stays on its last page.
+  const page = Math.max(0, Math.min(selected, pages - 1));
   const button = (label: string, next: number) => `<button data-page="${next}" data-list="${list}" data-focus="${list}:${label}" ${next < 0 || next >= pages ? "disabled" : ""}>${label}</button>`;
-  return `<div class="pagination">${button("Previous", page - 1)}<span>Page ${page + 1} of ${pages}</span>${button("Next", page + 1)}</div>`;
+  return { shown: rows.slice(page * size, (page + 1) * size), buttons: pages <= 1 ? ""
+    : `<div class="pagination">${button("Previous", page - 1)}<span>Page ${page + 1} of ${pages}</span>${button("Next", page + 1)}</div>` };
 }
 
 /** The days coverage ranges span, which can differ by account within one file. */
-const span = (ranges: { from: string; to: string }[], none = "No movements") => ranges.length
-  ? `${ranges.map(({ from }) => from).sort()[0]} to ${ranges.map(({ to }) => to).sort().at(-1)}` : none;
+const span = (ranges: { from: string; to: string }[]) => ranges.length
+  ? `${ranges.map(({ from }) => from).sort()[0]} to ${ranges.map(({ to }) => to).sort().at(-1)}` : "No movements";
 const fieldNames: Record<string, string> = { booked: "booking date", started: "time paid", value: "value date", completed: "completion time", balanceAfter: "balance" };
 const fieldName = (field: string) => {
   const name = field.split(".").at(-1)!;

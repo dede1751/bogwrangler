@@ -25,7 +25,7 @@ function sample(): Ledger {
 
 async function fixture(t: TestContext, data = sample()) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-"));
-  const ledgerPath = (user: string) => join(directory, `${user}.sqlite`);
+  const ledgerPath = (user: string) => join(directory, "users", user, "ledger.sqlite");
   const seed = openSqlite(ledgerPath("alice"));
   seed.save(0, data, Object.keys(data) as (keyof Ledger)[]);
   seed.saveBanks({ app: { id: "app", key: "SECRET-BANK-KEY" }, pending: {}, connections: {} });
@@ -213,9 +213,10 @@ test("agents import a statement through an upload address, undo it, and back up 
   assert.equal((await send(csv)).status, 404);
 
   const { backup } = await call("backup_ledger");
-  assert.deepEqual(await readdir(join(directory, "backups")), [backup]);
-  assert.equal((await stat(join(directory, "backups", backup))).mode & 0o777, 0o600);
-  const copy = openSqlite(join(directory, "backups", backup));
+  const backups = join(directory, "users", "alice", "backups");
+  assert.deepEqual(await readdir(backups), [backup]);
+  assert.equal((await stat(join(backups, backup))).mode & 0o777, 0o600);
+  const copy = openSqlite(join(backups, backup));
   assert.equal(copy.fileIds().length, 1);
   copy.close();
 

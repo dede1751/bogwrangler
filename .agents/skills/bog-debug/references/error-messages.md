@@ -10,7 +10,7 @@ Shown under the file's name in the import review, and by `check:statements`.
 | Message | Cause | Fix |
 |---|---|---|
 | `Statement format not recognized. Use a Revolut, UBS, Intesa, Wise or PayPal export.` | another bank or kind of export, or the bank changed the first line | compare the first 400 bytes with `parse` in `src/sources/index.ts` |
-| `Unknown columns: ...` | the bank added or renamed a column | add it to the parser's column list and map it, or note why it isn't read. Never loosen `records` |
+| `Unknown columns: ...` | the bank added or renamed a column | `bog-imports`, "Parsers" |
 | `Header row not found` | the first column is renamed, or the file is cut off | open the file; adjust the first entry of the column list |
 | `A row has values beyond its header` | an unquoted separator inside a text, or a new column without a name | look at that row in the file |
 | `Unclosed quoted cell` | the file is cut off | export it again |
@@ -80,7 +80,6 @@ Saves: `bog-debug`, "A save fails". Agents: `bog-mcp`, "Check the result".
 
 | Status and message | Cause |
 |---|---|
-| 403 `Host is not allowed.` | the address isn't localhost or the one in `PUBLIC_URL` |
 | 422 `That file is not a bogwrangler backup, or it is damaged. Nothing was changed.` | the log has `Could not restore a ledger` with the reason. An `Invalid ...` there is a backup from a version that stored ledgers differently |
 | 403 `Cross-origin requests are not allowed.` | a write from another site |
 | 404 `Unknown API endpoint.` | a new client on an old server, or a typo |
@@ -91,16 +90,16 @@ Saves: `bog-debug`, "A save fails". Agents: `bog-mcp`, "Check the result".
 
 | Message | Cause |
 |---|---|
-| `Shared server unavailable. Check your connection and try again.` | a save got no answer in three tries, or a read in one. The edit is still in its form |
 | `Shared server unavailable. Reconnect to save changes.` | the regular refresh failed. The page goes on showing the ledger it has, and says `Shared server reconnected.` when the server is back |
 | `Another device changed the ledger. Try again.` | an undo met a newer save. It isn't repeated by itself, since it would undo something else |
 | `Shared server did not supply a ledger revision.`, `Shared server did not confirm the saved revision.` | a proxy removes the `ETag` header |
 
 ## Starting up
 
+Other failures: `bog-deploy`, "When it is down".
+
 | Message | Cause |
 |---|---|
-| `Set PUBLIC_URL, ...` | a setting is missing: `README.md`, "Set up" |
 | `--dev-user turns sign-in off, ...` | `OIDC_ISSUER` is set too. Drop one of the two |
 
 ## Signing in (`scripts/oidc.ts`)

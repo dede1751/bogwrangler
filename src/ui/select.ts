@@ -212,7 +212,7 @@ export function enhanceSelects(root: HTMLElement) {
       if (event.target === search) {
         if (event.key === "Enter") {
           event.preventDefault();
-          if (!search!.value.trim()) close();
+          if (!search.value.trim()) close();
           else if (visible[0]) choose(visible[0]);
           return;
         }

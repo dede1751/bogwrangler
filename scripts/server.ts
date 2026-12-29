@@ -4,7 +4,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { readFile, stat } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
@@ -510,12 +510,12 @@ export function createAppServer(options: {
   return server;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const { values: { "dev-user": devUser } } = parseArgs({ options: { "dev-user": { type: "string" } } });
   const { PUBLIC_URL: publicUrl, OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret } = process.env;
   const port = Number(process.env.PORT ?? 8787), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT.");
-  const root = fileURLToPath(new URL("../", import.meta.url)), data = resolve(root, "private"), ledgers = resolve(data, "users");
+  const root = fileURLToPath(new URL("../", import.meta.url)), data = resolve(process.env.DATA_DIR ?? join(root, "data"));
   if (publicUrl && !publicUrl.startsWith("https://")) throw new Error("PUBLIC_URL needs to start with https://.");
   let signIn: Oidc | undefined;
   if (devUser !== undefined) {
@@ -530,9 +530,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Node gives each address 250 ms to connect, too short for banks and exchange rates on a slow network.
   setDefaultAutoSelectFamilyAttemptTimeout(5000);
   const server = createAppServer({
-    ledgerPath: (user) => resolve(ledgers, `${user}.sqlite`), staticRoot: resolve(root, "dist"), mapsRoot: resolve(root, "maps"),
-    hostname: publicUrl && new URL(publicUrl).hostname, loadRates: withRates, auth: openAuth(resolve(data, "auth.sqlite"), devUser), signIn,
-  }).listen(port, bind, () => console.log(`bogwrangler running at http://${bind}:${port}, ledgers in ${ledgers}`));
+    ledgerPath: (user) => join(data, "users", user, "ledger.sqlite"), staticRoot: join(root, "dist"), mapsRoot: join(data, "maps"),
+    hostname: publicUrl && new URL(publicUrl).hostname, loadRates: withRates, auth: openAuth(join(data, "auth.sqlite"), devUser), signIn,
+  }).listen(port, bind, () => console.log(`bogwrangler running at http://${bind}:${port}, data in ${data}`));
   // Finishes open requests and closes the ledgers. As a container's first process, Node would otherwise ignore the signal.
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
     server.close();

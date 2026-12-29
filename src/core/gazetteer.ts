@@ -4,7 +4,7 @@ import { getOrAdd } from "./memo";
 
 /** A town payments can be placed in, from the places in Organize. Its region groups towns; without one, its country does. */
 export interface Place { id: string; name: string; country: string; region: string; lat: number; lon: number }
-export type Point = Pick<Place, "lat" | "lon">;
+type Point = Pick<Place, "lat" | "lon">;
 
 const countryNames = new Intl.DisplayNames("en", { type: "region" });
 export const countryName = (code: string) => countryNames.of(code) ?? code;

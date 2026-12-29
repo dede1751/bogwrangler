@@ -1,6 +1,6 @@
 ---
 name: bog-start-here
-description: Entry point for any work on bogwrangler, the self-hosted finance PWA. Explains how a bank statement becomes payments, labels and a dashboard, how to run and check the code, the rules every change follows, and which task skill to load next. Use first whenever the user asks to add, change, explain or debug anything in the app, or when it is unclear which other skill applies.
+description: Use first for any work on bogwrangler, the self-hosted finance PWA, to add, change, explain or debug something. Explains the system and names the skill to load next.
 ---
 
 # Bogwrangler: start here
@@ -15,7 +15,7 @@ does more harm than a missing feature.
   `src/sources/` turns it into **observations**: everything that file says about
   each movement of money.
 - The **source blob** (`src/core/sources.ts`) keeps the observations of every
-  file. Observations of the same movement share an **entry ID**, so importing a
+  file. Observations of the same movement share an **entry ID**. So importing a
   file twice, or a CSV and a PDF of the same month, adds nothing twice.
 - A **transaction** is the merged view of one entry. It is computed from the
   blob each time and never stored.
@@ -39,8 +39,9 @@ Facts that shape every change:
   currency beside it. Dates are ISO strings and compare as text.
 - Every label hangs on an entry ID. Code that changes how an ID is made
   orphans the user's labels, so it needs a migration. See `bog-imports`.
-- Reports are cached per ledger, by the identity of its sections. Code that
-  edits a ledger in place leaves old totals on screen. See `bog-reports`.
+- An edit is a function `(ledger, ...) => Ledger` that returns new objects, like
+  `renameTrip` in `src/core/organize.ts`. Saving may run it more than once
+  (`bog-storage`), and an edit in place leaves old totals on screen (`bog-reports`).
 - `validateLedger` (`src/core/ledger-state.ts`) checks the whole ledger on every
   load and save. A new field it doesn't check can be saved broken. See `bog-storage`.
 
@@ -50,7 +51,8 @@ Facts that shape every change:
 npm test                                        # every test, a few seconds; the server tests need local ports
 node --import tsx --test --test-name-pattern 'yearly' tests/flows.test.ts   # matching tests only
 npm run build                                   # type check, then dist/ and build/server.mjs
-npm run check:statements                        # every parser against the real files in statements/
+npm run lint                                    # ESLint
+npm run check:statements                        # every parser against the real files in data/statements/
 ```
 
 `npm run build` prints two warnings about chunk size (MapLibre and the server
@@ -69,6 +71,7 @@ bundle); both are normal.
 | change how something looks or behaves: a page, dialog, form, chart or dashboard card | `bog-ui` |
 | add or change a tool that agents use, or the SQL tables | `bog-mcp` |
 | run a copy of the app and look at a change | `bog-preview` |
+| write or implement an issue, commit, open or merge a pull request, fix a red check | `bog-contribute` |
 | release, deploy, back up, restore or migrate a ledger, or fix a server that is down | `bog-deploy` |
 
 Compound tasks load several. "Let me mark payments as X" needs `bog-storage`,
@@ -79,20 +82,13 @@ the code. Answer it with the `bogwrangler` MCP server if it is connected.
 
 ## Rules for every change
 
-`AGENTS.md` has the policy and where code goes. Beyond that:
+`AGENTS.md` has the policy and where code goes, and `.agents/STYLE.md` the code style.
+Beyond that:
 
-1. **Find the owner first.** A wrong number on a card is usually decided in
-   `src/core/`, by a function that other cards and the agent tools also use.
-   Fixing it in the view leaves the others wrong.
-2. **Pure functions for ledger changes.** An edit is a function
-   `(ledger, ...) => Ledger` that returns new objects, like `renameTrip` in
-   `src/core/organize.ts`. Saving may run it more than once.
-3. **Fail loudly on input.** A parser throws on a row or column it doesn't know.
-   Skipping it silently would lose money from the ledger.
-4. **Errors are for the user.** Messages from `src/core/` appear on screen: a
-   full sentence that says what to do, such as "Unlink the repayment before
+1. **Find the owner first.** A wrong number on a card usually comes from a function in
+   `src/core/`. Other cards and the agent tools use it too (`bog-reports`).
+2. **Errors are for the user.** Messages from `src/core/` appear on screen. Write a full
+   sentence that says what to do, such as "Unlink the repayment before
    removing its person."
-5. **Bugs start with a failing test**, next to the similar ones. Name tests as
-   sentences that state the behaviour.
-6. **Say at the end** what the user will see differently, whether any total, label or
-   entry ID changes, what you ran, and what is not deployed or not checked.
+3. **Say at the end** what the user will see differently, and whether any total, label or
+   entry ID changes. Say what you ran, and what is not deployed or not checked.

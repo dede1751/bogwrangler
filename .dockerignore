@@ -17,6 +17,7 @@
 !scripts/mcp.ts
 !scripts/agent-data.ts
 !scripts/agent-sql.ts
+!scripts/demo-ledger.ts
 !tests/
 !tests/**
 tests/**/*.pdf

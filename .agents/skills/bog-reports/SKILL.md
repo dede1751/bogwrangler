@@ -1,14 +1,14 @@
 ---
 name: bog-reports
-description: The rules behind every number bogwrangler shows, and how to change one safely. Covers how a payment gets its category, payee, date and value, internal transfers and transfer rules, repayments, refunds and trips, recurring and yearly payments, balances and trends, places and the map, and the report cache. Use when a report or dashboard figure is added or changed, when the user asks why something counts as spending or as a transfer, or when a rule for categories, transfers, repayments, rates or places must change.
+description: Use to add, change or explain a number in bogwrangler, such as why something counts as spending or as a transfer, and for the rules on categories, transfers, repayments, trips, recurring payments, balances, exchange rates and places.
 ---
 
 # Reports
 
 Every number comes from a function in `src/core/` that takes the ledger and
 returns plain values. The dashboard, the Organize page and the agent tools call the
-same functions, so a rule changed there changes everywhere, and a rule changed
-in a view makes two places disagree.
+same functions, so a rule changed there changes everywhere. A rule changed in a view makes
+two places disagree.
 
 ## Which function decides it
 
@@ -25,9 +25,8 @@ in a view makes two places disagree.
 | Balances over time | `balanceHistory` | `src/core/insights.ts` |
 | Which town was it in? | `paymentPlaces` | `src/core/places.ts` |
 
-Summary, Sankey, Expense breakdown, Sunburst, Top payees and the monthly charts
-all come from `cashFlows` with the same period, currency, bank and basis, so
-their totals agree. Keep a new one on it too.
+Summary, Sankey, Expense breakdown, Sunburst, Top payees and the monthly charts all come
+from `cashFlows`. They pass the same period, currency, bank and basis, so their totals agree. Keep a new one on it too.
 
 ## How a payment is labelled
 
@@ -41,8 +40,8 @@ The first that exists wins, for all fields together:
 
 - **Person before business.** A person matches by name, in any word order and
   without accents. A business matches when its name or another name of it
-  **starts** the payee text as whole words, longest name first, after dropping a
-  card processor's prefix or store number (`SumUp *`, `0123`).
+  **starts** the payee text as whole words, longest name first. A card processor's prefix
+  or a store number (`SumUp *`, `0123`) is dropped before that.
 - When a person is the payee and has no default for expenses, the default of the
   business that the text matches applies.
 - To label many payments of one shop, set the default on its business. A label on each
@@ -84,9 +83,9 @@ Never turn `undefined` into 0 or 1. Add possibly missing values with `sumKnown`
 
 ## Internal transfers
 
-`findTransfers` pairs an outgoing and an incoming payment of the same principal
-(amount before fees), or whose printed original amounts match across currencies,
-up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the pair decides what happens:
+`findTransfers` pairs an outgoing and an incoming payment up to 4 days apart, or 7 for a
+PayPal or Revolut top-up. They have the same principal (amount before fees), or their
+printed original amounts match across currencies. What it knows about the pair decides what happens:
 
 | Evidence | Result |
 |---|---|
@@ -100,9 +99,8 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
   the same account is internal too, but draws no flow.
 - What the user decides beats all of it. `transferDecisions` confirms or rejects
   a detected pair; `transferLinks` pairs two payments by hand.
-- To recognize a new provider, add its texts to `findTransfers` with a reason
-  that the review page can show, like `revolutFunding`, and test it in
-  `tests/core.test.ts`. Equal amounts alone are never enough: people pay back
+- To recognize a new provider, add its texts to `findTransfers`, like `revolutFunding`.
+  Give a reason that the review page can show, and test it in `tests/core.test.ts`. Equal amounts alone are never enough: people pay back
   round sums.
 - **Transfer rules** are for a side that no statement ever lists. A rule says: from this
   bank, to that bank, with this text, since this day. The start date matters:
@@ -130,7 +128,7 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
   default, are recurring. **Nothing is detected.** Don't add detection without asking.
 - `recurringPayments` (`src/core/insights.ts`) shows a monthly one at its
   latest price until its next charge is over a month late, as far as its account's
-  statements reach, and a yearly one for 380 days, at a twelfth. Installments of a yearly bill in one month add up.
+  statements reach. It shows a yearly one for 380 days, at a twelfth. Installments of a yearly bill in one month add up.
 - `month` in an annotation says which month an early or late payment is for. It is
   stored only when it differs from what the date implies (`monthFor`). Reports then
   count the payment in that month; its shown date and the balances don't move.
@@ -145,8 +143,9 @@ up to 4 days apart (7 for a PayPal or Revolut top-up). What it knows about the p
 - `spendingPace` does the same day by day. With a year selected, `yearlyPace` draws each
   earlier year that statements cover completely instead of an average.
 - `categoryVisits` counts one-off payments and their average price, without repeating
-  bills and fees. A year is compared with the same days of the year before, a month
-  with those of up to three earlier ones, and only where statements cover them completely.
+  bills and fees. A year is compared with the same days of the year before, and a
+  month with those of up to three earlier ones. Only days that statements cover completely
+  count.
 
 Towns, areas, the calendar and the globe: [references/places.md](references/places.md).
 
@@ -170,7 +169,7 @@ return getOrAdd(cache, JSON.stringify([period.from, period.to, currency, source,
 
 **The cache trap.** The cache compares sections by identity, not content.
 - Code that edits a ledger or a returned `Map` or `Set` in place changes it for
-  every other caller, and the total on screen stays the old one. Return new objects.
+  every other caller. The total on screen stays the old one. Return new objects.
 - A new ledger section that a report reads must be listed in `fields` in that
   file. Without it, edits to that section don't reach the reports.
 - An argument left out of the key gives one period's numbers for another.

@@ -1,6 +1,6 @@
 ---
 name: bog-storage
-description: How bogwrangler stores and saves the ledger, from a click to SQLite. Covers updateLedger and conflicting saves, the server's API, SQLite tables and revisions, statement files and undo, sign-in, sessions and cookies, the service worker and offline behaviour, and the steps to add a ledger field or an endpoint. Use when something new must be stored, an endpoint is added or changed, sign-in or caching is involved, or two devices must work on the same ledger.
+description: Use when bogwrangler must store something new, when an API endpoint is added or changed, and for saving, conflicts between devices, undo, sign-in, sessions, the service worker and offline behaviour.
 ---
 
 # Storage and saving
@@ -53,7 +53,7 @@ save((current) => renameTrip(current, trip, text("name")), "Trip saved.", form);
   had arrived after all, the repeat gets 412, and the client sees that the
   server's ledger already has the change.
 - An error thrown in `change` or by the server's check appears on the page, and
-  the form keeps what the user typed. Write it for the user (`bog-start-here`, rule 4).
+  the form keeps what the user typed. Write it for the user (`bog-start-here`, "Rules for every change").
 
 ## The server
 
@@ -69,13 +69,15 @@ Code that runs on the server (bank fetches, agent tools) saves through `edit`
 in `scripts/server.ts`, which validates and retries like the client. Don't call
 `store.save` directly: it does neither.
 
-To add an endpoint, put it after the session check in `handle`, answer errors
-with `reply(response, <status>, "<sentence for the user>")`, refuse a body over a
-limit with `readBody`, and test it in `tests/server.test.ts`, also without a session.
+To add an endpoint, put it after the session check in `handle`. Answer errors
+with `reply(response, <status>, "<sentence for the user>")`, and refuse a body over a
+limit with `readBody`. Test it in `tests/server.test.ts`, also without a session.
 
 ## SQLite
 
-One file per user, made at the first sign-in: `private/users/<name>.sqlite`.
+One file per user, made at the first sign-in: `users/<name>/ledger.sqlite` in the data folder,
+which `README.md`, "Data" describes. `scripts/server.ts` names its paths, at the end. Whatever the
+server writes goes there, since the rest of its container can be read-only.
 
 | Table | Holds |
 |---|---|
@@ -99,8 +101,8 @@ One file per user, made at the first sign-in: `private/users/<name>.sqlite`.
 ## Sign-in
 
 - `scripts/oidc.ts` asks an OpenID Connect provider who someone is. The token's
-  `preferred_username` names the ledger file. `sub` can't, since Dex encodes an ID in it.
-- `scripts/auth.ts` keeps sessions and agent tokens in `private/auth.sqlite`, as
+  `preferred_username` names the user's folder. `sub` can't, since Dex encodes an ID in it.
+- `scripts/auth.ts` keeps sessions and agent tokens in `auth.sqlite`, as
   hashes. Both end 30 days after a sign-in, since only a sign-in tells that the account
   still exists. A session isn't renewed; an agent token works again after the next sign-in.
 - The tab echoes `X-Bogwrangler-User` from the first API response. A different
@@ -141,5 +143,5 @@ node --import tsx --test tests/server.test.ts tests/offline.test.ts tests/core.t
 ```
 
 `tests/server.test.ts` has a real server on a temporary ledger, and conflicts between two
-clients. Then open the preview (`bog-preview`) in two windows, edit two different payments
-at the same time, and check that both edits are there after a reload.
+clients. Then open the preview (`bog-preview`) in two windows and edit two different payments
+at the same time. Both edits must be there after a reload.

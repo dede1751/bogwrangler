@@ -175,24 +175,14 @@ test("a matching value date allows Revolut card funding with delayed booking", (
   assert.deepEqual(transfers([bank, revolut]), []);
 });
 
-test("income and expense Other categories remain available through legacy edits and deletions", () => {
+test("the Other categories come last and can't be changed or deleted", () => {
   const ledger = emptyLedger();
-  ledger.annotations = { categories: {}, transactions: {}, rules: {} };
   for (const direction of ["income", "expense"] as const) {
     const id = `${direction}:other`;
-    ledger.annotations.categories[id] = { direction, name: "Renamed", icon: "❌", deleted: true };
-    ledger.annotations.transactions[direction === "income" ? "abc" : "def"] = { category: id, cadence: "once" };
-    const available = categories(ledger, direction).filter(category => category.id === id);
-    assert.equal(available.length, 1);
-    assert.equal(available[0].name, "Other");
-    assert.equal(available[0].icon, "•");
+    assert.equal(categories(ledger, direction).at(-1)!.id, id);
     assert.throws(() => saveCategory(ledger, { direction, name: "Renamed", icon: "❌", spendingGroup: "essential" }, id), /permanent/);
     assert.throws(() => removeCategory(ledger, id), /permanent/);
   }
-  const merged = mergeAnnotations(ledger.annotations);
-  assert.equal(merged.transactions.abc.category, "income:other");
-  assert.equal(merged.transactions.def.category, "expense:other");
-  assert.equal(categories(validateLedger(ledger), "income").at(-1)!.id, "income:other");
   assert.throws(() => removeCategory(ledger, "expense:essential-other"), /permanent/);
 });
 

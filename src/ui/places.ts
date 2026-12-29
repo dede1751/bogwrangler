@@ -32,7 +32,7 @@ export function topPlaces(places: PlaceTotal[], categories: Map<string, Category
       more: `<span class="payee-meter segment-meter" aria-hidden="true" style="width:${100 * place.value / max}%">${bars.map(({ value, color }) =>
         `<span style="flex:${value};background:${escape(color)}"></span>`).join("")}</span>`,
     };
-  }), "compact-ranking");
+  }));
 }
 
 /* Where-was-I calendar */
@@ -40,7 +40,7 @@ export function topPlaces(places: PlaceTotal[], categories: Map<string, Category
 const tripColor = "var(--map-trip)";
 const homeColors = ["#3f7fa8", "#54805a", "#9e5a8a", "#c0a03a"];
 const longDate = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-export const dayLabel = (date: string) => longDate.format(new Date(`${date}T00:00:00Z`));
+export const dayLabel = (date: string) => longDate.format(new Date(date));
 
 export function placeCalendar(days: ReadonlyMap<string, { place: Place; value: number | undefined; trip: boolean }[]>, year: string, month: string, currency: string, selected: string,
   level: PlaceLevel, compact: boolean, groups: Map<string, PlaceGroup>) {

@@ -71,7 +71,7 @@ test("the Sources page marks what is due, and offers the files it kept for downl
   data.sources.documents[id].filename = "Intesa quarterly 2026-07-01 to 2026-09-30.pdf";
   const page = (files: string[], today: string) => sourcesPage(data, { ready: true, logins: {} }, files, 3, "intesa", false, today);
   const due = page([id], "2027-01-05");
-  assert.match(due, /Intesa Sanpaolo<span class="tag tag-warn">Import due<\/span>/);
+  assert.match(due, /Intesa Sanpaolo<span class="tag">Import due<\/span>/);
   assert.match(due, /Quarterly statement PDF<small>2026-10-01 to 2026-12-31<\/small>/);
   assert.match(due, /Quarterly<small>2026-07-01 to 2026-09-30<\/small>.+href="\/api\/files\/intesa-pdf:[^>]+>PDF<\/a>/);
   assert.match(due, /3 new payments[\s\S]+Label them/);

@@ -1,12 +1,11 @@
 import { dayNumber, isDate, transactionDate } from "./dates";
 import { isRecord, isSourceId, type Ledger, type TransferCandidate, type TransferRule, type Transaction } from "./model";
 import { accountIndex, allTransactions, isPayPalFunding, principal, transactionById } from "./ledger";
-import { fold, hash } from "./identity";
+import { fold, hash, normalized } from "./identity";
 import { derived, getOrAdd } from "./memo";
 
 const transferPairId = (debit: string, credit: string) => hash(`${debit}:${credit}`);
 
-const normalized = (s: string) => fold(s).replace(/[^a-z0-9]/g, "");
 const accountIdentifier = (value: string) => value.replace(/\s/g, "").toUpperCase();
 export const transferAmountsMatch = (a: Transaction, b: Transaction) =>
   a.amount.currency !== b.amount.currency || principal(a) === -principal(b);

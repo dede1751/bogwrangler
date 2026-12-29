@@ -2,7 +2,7 @@ import type { Ledger, Transaction } from "./model";
 import { categoryIndex, mergeAnnotations, payeeFor, personFor, resolveAnnotation } from "./categories";
 import { dayNumber, daysBetween, transactionDate } from "./dates";
 import { fetchQuotes, mergeQuotes, transactionValueIn } from "./fx";
-import { fold, hash } from "./identity";
+import { hash, normalized } from "./identity";
 import { allTransactions, transactionById } from "./ledger";
 import { getOrAdd } from "./memo";
 import { expenseContributions, isCommercialRefund, tripExpenses, unlinkedAmount, updateConnection } from "./people";
@@ -19,7 +19,7 @@ export interface LinkMatch {
 }
 
 const day = (transaction: Transaction) => dayNumber(transactionDate(transaction));
-const payee = (transaction: Transaction) => fold(transaction.counterparty ?? "").replace(/[^a-z0-9]/g, "");
+const payee = (transaction: Transaction) => normalized(transaction.counterparty ?? "");
 
 /**
  * The type a new link most likely has. A receipt's category or person tells; a purchase is most often paid back,

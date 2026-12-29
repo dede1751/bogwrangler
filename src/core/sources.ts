@@ -120,7 +120,7 @@ export function documentBlob(document: RawDocument, accounts: RawAccount[], obse
 
 const nested = new Set(["dates", "merchant", "counterparty", "ids", "extra"]);
 const union = <T>(a: T[] = [], b: T[] = []) =>
-  [...new Map([...a, ...b].map((item) => [JSON.stringify(item), item])).entries()].sort(([x], [y]) => x.localeCompare(y)).map(([, item]) => item);
+  [...new Map([...a, ...b].map((item) => [JSON.stringify(item), item]))].sort(([x], [y]) => x.localeCompare(y)).map(([, item]) => item);
 
 export type FieldValue = string | number | Money | string[];
 
@@ -199,7 +199,6 @@ const name = (o: Parsed) => (o.merchant?.name ?? o.counterparty?.name ?? o.descr
  * settling. The same shop goes first, then the nearest day.
  */
 export function matchFeed(fed: Parsed[], stated: Parsed[]): Map<string, string> {
-  if (!fed.length) return new Map();
   const key = (o: Parsed) => `${o.account}|${o.amount}`;
   const candidates = new Map<string, Parsed[]>();
   for (const s of stated) if (s.amount) getOrAdd(candidates, key(s), () => []).push(s);
@@ -228,7 +227,7 @@ export function listedDays({ documents }: Blob) {
 const onlyFed = (e: Entry) => e.formats.every((format) => isFeed({ format }));
 
 /** Movements only a bank connection reported, on days the statements list completely. */
-export function unlisted(blob: Blob, all = entries(blob)): Entry[] {
+function unlisted(blob: Blob, all = entries(blob)): Entry[] {
   const listed = listedDays(blob);
   return all.filter((e) => onlyFed(e) && listed(e));
 }
@@ -377,7 +376,8 @@ export function joined(ranges: { from: string; to: string }[]) {
  * Movements that one format lists and another omits, on days both formats cover completely. The edges of the shared
  * range are skipped, since a movement can carry a date a few days before the statement that lists it.
  */
-export function coverageGaps(blob: Blob, edge = 10) {
+export function coverageGaps(blob: Blob) {
+  const edge = 10;
   const covered = new Map<string, Map<Format, { from: string; to: string }[]>>();
   // What a bank connection lacks says nothing, since files outrank it.
   for (const { format, coverage } of Object.values(blob.documents)) if (!isFeed({ format })) for (const range of coverage)

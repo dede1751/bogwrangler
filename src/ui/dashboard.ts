@@ -5,7 +5,7 @@ import { sumKnown } from "../core/money";
 import { balanceValueIn } from "../core/fx";
 import { spentBy, type spendingPace, type YearPace, type yearlyPace } from "../core/spending-pace";
 import { monthPeriod } from "../core/period";
-import type { Ledger, SourceId } from "../core/model";
+import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import type { Month, peopleList, sharedRows } from "../core/insights";
 import { contributed, investmentHoldings } from "../core/investments";
 import { accountIndex, inSource, latestBalances, principal } from "../core/ledger";
@@ -89,7 +89,7 @@ export function peopleCashFlow(rows: ReturnType<typeof peopleList>, currency: st
 }
 
 /** The latest statement balance of each bank, converted to the reporting currency where a rate is known. */
-export function accountBalances(ledger: Ledger, currency: string, source: SourceId | "", labels: Map<string, string>) {
+export function accountBalances(ledger: Ledger, currency: string, source: SourceId | "") {
   const accounts = accountIndex(ledger);
   const banks = new Map<string, { native: Map<string, number>; date: string; value: number | undefined; investment?: string }>();
   for (const { accountId, amount, date } of latestBalances(ledger)) {
@@ -119,7 +119,7 @@ export function accountBalances(ledger: Ledger, currency: string, source: Source
   const base = total !== undefined && total > 0 ? total : undefined;
   return `${caption("Latest statements", total === undefined ? "Some need exchange rates" : `Total · <strong>${moneyLabel(total, currency)}</strong>`)}
     <ol class="payee-ranking" aria-label="Account balances">${rows.map(([bank, { native, date, value, investment }]) => `<li><div class="payee-row">
-      <span class="payee-name">${escape(investment ?? labels.get(bank) ?? bank)}${investment ? '<small class="row-tag investment-tag">Investment</small>' : ""}</span><strong${value !== undefined && value < 0 ? ' class="amount-expense"' : ""}>${value === undefined ? "Rate needed" : moneyLabel(value, currency, base)}</strong>
+      <span class="payee-name">${escape(investment ?? sourceLabels[bank as SourceId])}${investment ? '<small class="row-tag investment-tag">Investment</small>' : ""}</span><strong${value !== undefined && value < 0 ? ' class="amount-expense"' : ""}>${value === undefined ? "Rate needed" : moneyLabel(value, currency, base)}</strong>
       <small>${investment ? "Paid in · " : ""}${[...native].filter(([, minor]) => minor).map(([code, minor]) => moneyLabel(minor, code)).join(" · ")} · ${investment ? "last " : ""}${escape(date)}</small>
       ${value ? meter(Math.abs(value) / max) : ""}
     </div></li>`).join("")}</ol>`;
@@ -128,19 +128,19 @@ export function accountBalances(ledger: Ledger, currency: string, source: Source
 export function sharedExpenses(rows: ReturnType<typeof sharedRows>, currency: string, selected: string) {
   if (!rows.length) return empty("No shared expenses in this period.");
   const max = rows.reduce((largest, { afterRefund }) => Math.max(largest, afterRefund ?? 0), 1);
-  return ranking("Shared expenses", selected, rows.map(({ key, label, date, contributors, paid, afterRefund, cost }) => {
-      const amounts = paid !== undefined && afterRefund !== undefined && cost !== undefined
-        ? { paid, refund: paid - afterRefund, repaid: afterRefund - cost, cost } : undefined;
+  return ranking("Shared expenses", selected, rows.map(({ id, name, date, contributors, paid, afterRefund, value }) => {
+      const amounts = paid !== undefined && afterRefund !== undefined && value !== undefined
+        ? { paid, refund: paid - afterRefund, repaid: afterRefund - value, cost: value } : undefined;
       // Hidden amounts are shares of what you paid.
       const money = (minor: number) => plain(minor, currency, paid);
       const card = tip(amounts ? {
-        title: label, sub: `With ${contributors}`,
+        title: name, sub: `With ${contributors}`,
         rows: [["You paid", money(amounts.paid)], ...amounts.refund ? [["Refunded", `−${money(amounts.refund)}`] as const] : [],
           ["Repaid to you", `−${money(amounts.repaid)}`, "var(--income)"]],
         total: ["Your cost", money(amounts.cost)],
-      } : { title: label, sub: `With ${contributors}`, note: "Needs an exchange rate." });
+      } : { title: name, sub: `With ${contributors}`, note: "Needs an exchange rate." });
       return {
-        id: key, name: escape(label), attributes: card, className: "shared-row",
+        id, name: escape(name), attributes: card, className: "shared-row",
         amount: amounts?.cost === 0 ? "—" : `<span class="amount-expense">${amounts ? escape(money(amounts.cost)) : "Rate needed"}</span>`,
         more: `<small>${date}</small>${amounts?.repaid ? `<small class="amount-income">${escape(money(amounts.repaid))} repaid</small>` : ""}
         ${amounts ? `<span class="shared-flow-meter" aria-hidden="true">
@@ -150,6 +150,17 @@ export function sharedExpenses(rows: ReturnType<typeof sharedRows>, currency: st
       };
     }), "compact-ranking shared-expenses");
 }
+
+/** How `spent` compares with a baseline; hidden, the amount is already a share of it. */
+function comparedWith(spent: number, baseline: number | undefined, name: string, equal: string) {
+  if (!baseline || amountsHidden()) return "";
+  const difference = Math.round(100 * (spent - baseline) / baseline);
+  return ` · ${difference ? `${Math.abs(difference)}% ${difference > 0 ? "above" : "below"} ${name}` : equal}`;
+}
+
+/** A day or month of a line chart, which shows its card, with its name below if there is room. */
+export const plotColumn = (card: string, name: string, className = "") =>
+  `<div class="pace-day">${card && `<button type="button" data-pace-day ${card}></button>`}${name && `<span aria-hidden="true"${className && ` class="${className}"`}>${name}</span>`}</div>`;
 
 export function paceChart({ days, selected, previous, average, historyCount }: ReturnType<typeof spendingPace>, currency: string) {
   if (!selected.values) return empty(`${selected.issue} for this selection.`);
@@ -165,27 +176,22 @@ export function paceChart({ days, selected, previous, average, historyCount }: R
   const y = (amount: number) => 180 * (1 - amount / (4 * step));
   const through = selected.values.length - 1;
   const spent = selected.values[through];
-  const baseline = average[through];
-  const difference = baseline ? Math.round(100 * (spent - baseline) / baseline) : undefined;
-  // Hidden, the amount is already a comparison: a share of the whole average month.
-  const comparison = difference === undefined || amountsHidden() ? "" : difference === 0 ? " · Near average"
-    : ` · ${Math.abs(difference)}% ${difference > 0 ? "above" : "below"} avg.`;
   const unit = amountsHidden() && base ? ` of ${average.at(-1) ? "an average month" : monthName(previous.key)}` : "";
-  return `<div class="trend-caption"><span>Through ${through} ${monthName(selected.key)}${comparison}</span>
-    <span><strong>${moneyLabel(spent, currency, base)}</strong>${unit}</span></div>
+  return `${caption(`Through ${through} ${monthName(selected.key)}${comparedWith(spent, average[through], "avg.", "Near average")}`,
+      `<strong>${moneyLabel(spent, currency, base)}</strong>${unit}`)}
     <div class="trend-chart pace-chart">
       ${grid(scaleLabels(step, base))}
       <div class="pace-plot" style="--days:${days}">
         <svg viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true">
-          ${series.map(({ values, style }) => `<polyline class="pace-${style}" vector-effect="non-scaling-stroke"
+          ${series.map(({ values, style, color }) => `<polyline class="pace-${style}" style="--series:${color}" vector-effect="non-scaling-stroke"
             points="${values.map((amount, day) => `${day ? `${x(day)},${y(values[day - 1])} ` : ""}${x(day)},${y(amount)}`).join(" ")}"/>`).join("")}
         </svg>
         ${Array.from({ length: days }, (_, i) => {
           const day = i + 1;
           const rows = [...series].reverse().filter(line => day < line.values.length)
             .map(line => [line.name, plain(line.values[day], currency, base), line.color] as const);
-          return `<div class="pace-day">${rows.length ? `<button type="button" data-pace-day ${tip({ title: `Day ${day}`, sub: "Spent so far", rows })}></button>` : ""}
-            ${day === 1 || day % 5 === 0 && day < days - 2 || day === days ? `<span aria-hidden="true">${day}</span>` : ""}</div>`;
+          return plotColumn(rows.length ? tip({ title: `Day ${day}`, sub: "Spent so far", rows }) : "",
+            day === 1 || day % 5 === 0 && day < days - 2 || day === days ? String(day) : "");
         }).join("")}
       </div>
     </div>
@@ -234,10 +240,7 @@ export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<t
   const beside = ends.flatMap(({ left }, index) => left > 88 ? [index] : []);
   spreadLabels(beside.map((index) => ends[index].top), 7.5).forEach((top, index) => { ends[beside[index]] = { left: 100, top, side: "" }; });
   const spent = selected.values.at(-1)!;
-  const baseline = last && spentBy(last, selected.through);
-  const difference = baseline ? Math.round(100 * (spent - baseline) / baseline) : undefined;
-  const comparison = difference === undefined || amountsHidden() ? "" : difference === 0 ? ` · Same as ${last.year}`
-    : ` · ${Math.abs(difference)}% ${difference > 0 ? "above" : "below"} ${last.year}`;
+  const comparison = last ? comparedWith(spent, spentBy(last, selected.through), last.year, `Same as ${last.year}`) : "";
   const span = [selected.from.endsWith("-01-01") ? "" : `From ${dayMonth(selected.from)}`, selected.through.endsWith("-12-31") ? "" : `Through ${dayMonth(selected.through)}`]
     .filter(Boolean).join(" · ") || "Full year";
   return `${caption(`${span}${comparison}${missing.length ? ` · ${missing.join(", ")} without exchange rates` : ""}`,
@@ -246,7 +249,7 @@ export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<t
       ${grid(scaleLabels(step, base))}
       <div class="pace-plot" style="--days:12">
         <svg viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true">
-          ${[...lines].reverse().map(({ line, style }) => `<polyline class="pace-${style}" vector-effect="non-scaling-stroke" points="${points(line)}"/>`).join("")}
+          ${[...lines].reverse().map(({ line, style, color }) => `<polyline class="pace-${style}" style="--series:${color}" vector-effect="non-scaling-stroke" points="${points(line)}"/>`).join("")}
         </svg>
         ${lines.map(({ line, color }, index) => `<strong class="year-label${ends[index].side}" aria-hidden="true" style="left:${ends[index].left.toFixed(1)}%;top:${ends[index].top.toFixed(1)}%;color:${color}">${line.year}</strong>`).join("")}
         ${monthRange(`${year}-01`, `${year}-12`).map((month, index) => {
@@ -258,8 +261,8 @@ export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<t
             const amount = date >= line.from ? spentBy(line, date) : undefined;
             return amount === undefined ? [] : [[line.year, plain(amount, currency, base), color] as const];
           });
-          return `<div class="pace-day">${rows.length ? `<button type="button" data-pace-day ${tip({ title: day ? dayMonth(day) : `End of ${monthName(month)}`, sub: "Spent so far", rows })}></button>` : ""}
-            <span aria-hidden="true"${index % 2 ? ' class="minor-month"' : ""}>${monthName(month)}</span></div>`;
+          return plotColumn(rows.length ? tip({ title: day ? dayMonth(day) : `End of ${monthName(month)}`, sub: "Spent so far", rows }) : "",
+            monthName(month), index % 2 ? "minor-month" : "");
         }).join("")}
       </div>
     </div>`;

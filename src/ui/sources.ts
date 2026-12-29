@@ -1,11 +1,11 @@
 import { daysLeft, isBank, type BankStatus } from "../core/banks";
 import { accountIndex, allTransactions, latestBalances, sourceIssues } from "../core/ledger";
-import { daysBetween } from "../core/dates";
+import { daysBetween, today } from "../core/dates";
 import type { ImportUndo } from "../core/storage";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, empty, escape, icon, moneyLabel, plural, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, sectionHeading, statementText } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -71,10 +71,10 @@ function statementRows(ledger: Ledger, source: SourceId, stored: Set<string>) {
 }
 
 /** Where the ledger's payments come from: a list of banks beside the selected one's connection and statements. */
-export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files: string[], unlabelled: number, selection = "", compact = false, today = new Date().toLocaleDateString("sv-SE")) {
+export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files: string[], unlabelled: number, selection = "", compact = false, day = today()) {
   const stored = new Set(files), problems = attention(ledger);
   const items = (Object.keys(sourceLabels) as SourceId[]).map((source) => {
-    const plan = statementPlan(ledger, source, today), rows = statementRows(ledger, source, stored);
+    const plan = statementPlan(ledger, source, day), rows = statementRows(ledger, source, stored);
     const login = isBank(source) ? banks?.logins[source] : undefined, left = login ? daysLeft(login) : 0;
     const balances = latestBalances(ledger).filter(({ accountId }) => ledger.sources.accounts[accountId].institution === source);
     const nonzero = balances.filter(({ amount }) => amount.minor);
@@ -105,13 +105,11 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
   };
   const item = items.find(({ source }) => source === selection) ?? (compact ? undefined : items.find(({ tag }) => tag) ?? items[0]);
   const list = `<div class="organize-list"><ul>${items.map(({ source, name, amounts, recent, tag }) => `<li>
-    <button type="button" class="source-item" data-source-item="${source}" aria-pressed="${source === item?.source}"><span>${name}${tag ? `<span class="tag tag-warn">${tag}</span>` : `<small>${recent}</small>`}</span>
+    <button type="button" class="source-item" data-source-item="${source}" aria-pressed="${source === item?.source}"><span>${name}${tag ? `<span class="tag">${tag}</span>` : `<small>${recent}</small>`}</span>
       <span class="source-amounts">${amounts.map((amount) => `<span>${amount}</span>`).join("")}</span></button></li>`).join("")}
     ${Object.values(ledger.sources.documents).every(isFeed) ? ""
-      : `<li class="list-footer"><button type="button" id="undo-import">${icon('<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 18)}Undo last import…</button></li>`}</ul></div>`;
+      : `<li class="list-footer"><button type="button" id="undo-import" class="danger-outline-button">${icon('<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 18)}Undo last import…</button></li>`}</ul></div>`;
   return `${unlabelled ? `<p class="bank-reminder">${plural(unlabelled, "new payment")} without a category. <button class="link-button" data-organize-show="category:new" data-focus="label-payments">Label ${unlabelled === 1 ? "it" : "them"}</button></p>` : ""}
     ${problems.length ? `<section>${sectionHeading("Needs a look")}<ul class="source-issues">${problems.join("")}</ul></section>` : ""}
-    <section class="organize">${list}${!item ? "" : !compact ? bankDetail(item)
-      : `<dialog class="flow-dialog source-dialog" aria-labelledby="source-title"><div class="flow-dialog-body">${bankDetail(item)}</div>
-      <div class="dialog-actions"><button type="button" id="close-source" autofocus>Close</button></div></dialog>`}</section>`;
+    <section class="organize">${list}${!item ? "" : compact ? detailDialog("source", item.name, bankDetail(item)) : bankDetail(item)}</section>`;
 }

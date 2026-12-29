@@ -14,7 +14,7 @@ import { derived, getOrAdd } from "../core/memo";
 import { fold } from "../core/identity";
 import { annotationToggle, transactionDetails, categoryForm, categoryOptions, repeatsField } from "./annotations";
 import { namesFields, payeeForm } from "./people";
-import { addIcon, amountLabel, amountsHidden, confirmDialog, currencySelector, empty, escape, moneyLabel, option, plain, plural, totals } from "./html";
+import { amountLabel, amountsHidden, confirmDialog, currencySelector, detailDialog, empty, escape, icon, moneyLabel, option, plain, plural, totals } from "./html";
 
 export const organizeTabs = { trips: "Trips", categories: "Categories", people: "People", businesses: "Businesses", places: "Places" };
 export type OrganizeTab = keyof typeof organizeTabs;
@@ -138,7 +138,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
     }).join("")}</ul>`;
   };
   const list = `<div class="organize-list">
-    <button type="button" class="add-button organize-new" data-organize-item="new" aria-pressed="${item?.id === "new"}">${addIcon}New ${singular[tab]}</button>
+    <button type="button" class="add-button organize-new" data-organize-item="new" aria-pressed="${item?.id === "new"}">${icon('<path d="M12 5v14M5 12h14"/>', 16, 2)}New ${singular[tab]}</button>
     <div class="organize-filters"><input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">${currencySelector(currency)}</div>
     ${standalone.length ? `<details class="statement-defaults" data-focus="statement-defaults" data-search-group ${item?.statement ? "open" : ""}>
       <summary>Statement-only defaults <small>${standalone.length}</small></summary>${listRows(standalone)}
@@ -247,8 +247,5 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
         : `<small>Showing the latest ${shown.length} of ${rows.length} payments.</small>` : ""}` : ""}
     ${deleteDialog}
   </div>`;
-  return `<section class="organize">${rail}${list}${compact
-    ? `<dialog class="flow-dialog organize-dialog" aria-labelledby="organize-title"><div class="flow-dialog-body">${detail}</div>
-      <div class="dialog-actions"><button type="button" id="close-organize" autofocus>Close</button></div></dialog>`
-    : detail}</section>`;
+  return `<section class="organize">${rail}${list}${compact ? detailDialog("organize", item.name, detail) : detail}</section>`;
 }

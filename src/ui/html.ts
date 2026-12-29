@@ -49,7 +49,7 @@ export const ranking = (label: string, selected: string, rows: RankingRow[], lis
 
 const monthLabel = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
 /** A month's short name, such as "Jan", from a YYYY-MM key or a date. */
-export const monthName = (key: string) => monthLabel.format(new Date(`${key.slice(0, 7)}-01T00:00:00Z`));
+export const monthName = (key: string) => monthLabel.format(new Date(key.slice(0, 7)));
 /** A month with its year, such as "Jan 2026". */
 export const monthTitle = (key: string) => `${monthName(key)} ${key.slice(0, 4)}`;
 const scaleLabel = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -66,8 +66,8 @@ export const grid = (labels: string[]) => `<div class="trend-grid" aria-hidden="
 export const legend = (groups: { name: string; color: string; marker?: "line" | "dashed" }[]) => `<div class="chart-legend">${groups.map(({ name, color, marker }) =>
   `<span><i aria-hidden="true"${marker ? ` class="legend-${marker}"` : ""} style="--series:${escape(color)}"></i>${escape(name)}</span>`).join("")}</div>`;
 /** Buttons of which one is pressed; each carries `attribute` and its option as its value. */
-export const segmented = (label: string, attribute: string, options: readonly (readonly [value: string, text: string])[], current: string, className = "") =>
-  `<div class="segmented-control ${className}" role="group" aria-label="${escape(label)}">${options.map(([value, text]) =>
+export const segmented = (label: string, attribute: string, options: readonly (readonly [value: string, text: string])[], current: string) =>
+  `<div class="segmented-control" role="group" aria-label="${escape(label)}">${options.map(([value, text]) =>
     `<button type="button" ${attribute} value="${escape(value)}" data-focus="${escape(`${label}:${value}`)}" aria-pressed="${value === current}">${text}</button>`).join("")}</div>`;
 
 /** A hover card, which should add what the chart can't show, such as a breakdown, rather than repeat its labels. */
@@ -96,10 +96,8 @@ export const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g
 
 export const displayedDate = (transaction: Transaction) => escape(transactionDate(transaction));
 
-export function bookingDateNote(transaction: Transaction, label = "Booking date"): string {
-  const { bookedOn } = transaction;
-  return transactionDate(transaction) !== bookedOn ? `<small>${escape(label)} ${escape(bookedOn)}</small>` : "";
-}
+export const bookingDateNote = (transaction: Transaction) =>
+  transactionDate(transaction) !== transaction.bookedOn ? `<small>Booking date ${escape(transaction.bookedOn)}</small>` : "";
 
 export const option = (value: string, label: string, selected = false, attributes = "") =>
   `<option value="${escape(value)}"${attributes && ` ${attributes}`}${selected ? " selected" : ""}>${escape(label)}</option>`;
@@ -108,12 +106,14 @@ export const confirmDialog = (attribute: string, title: string, body: string, bu
     <div class="editor-heading"><h2 id="confirm-title">${title}</h2></div>
     <form class="annotation-form" ${attribute} data-close-on-save>${body}
       <div class="dialog-actions"><button type="button" data-close-editor>Cancel</button><button type="submit" class="danger-button" data-focus="confirm">${button}</button></div></form></dialog>`;
+/** What a phone shows for the selected item of a list; a wider screen shows it beside the list. */
+export const detailDialog = (kind: "organize" | "source", name: string, detail: string) => `<dialog class="flow-dialog ${kind}-dialog" aria-labelledby="${kind}-title"><div class="flow-dialog-body" data-scroll="${kind}:${escape(name)}">${detail}</div>
+      <div class="dialog-actions"><button type="button" id="close-${kind}" autofocus>Close</button></div></dialog>`;
 /** A page header's filter, whose ID is its label in lower case. */
-export const filterSelect = (label: string, options: string, attributes = "") =>
-  `<label><span class="visually-hidden">${label}</span><select id="${label.toLowerCase()}" aria-label="${label}"${attributes}>${options}</select></label>`;
+export const filterSelect = (label: string, options: string) =>
+  `<label><span class="visually-hidden">${label}</span><select id="${label.toLowerCase()}" aria-label="${label}">${options}</select></label>`;
 export const currencySelector = (currency: string) =>
   filterSelect("Currency", reportingCurrencies.map((code) => option(code, code, code === currency)).join(""));
 
 export const icon = (shapes: string, size = 20, stroke = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
-export const addIcon = icon('<path d="M12 5v14M5 12h14"/>', 16, 2);

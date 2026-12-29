@@ -197,7 +197,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
     },
   };
 }
-export type Banks = ReturnType<typeof createBanks>;
+type Banks = ReturnType<typeof createBanks>;
 
 /** Runs one of the Sources page's bank actions; each answers with the status, and `connect` also with the bank's address. */
 export async function bankAction(connections: Banks, action: string, body: Record<string, unknown>, browser?: string): Promise<BankStatus & { url?: string }> {

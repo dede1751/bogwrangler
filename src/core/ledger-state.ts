@@ -5,7 +5,7 @@ import { allTransactions, editedKeys, transactionById } from "./ledger";
 import { addStatements, isFormat, type Blob } from "./sources";
 import { isNamed, validateConnections } from "./people";
 import { internalTransactionIds, isTransferRule } from "./transfers";
-import { annotationValidator, emptyAnnotations, isCategoryId, isCategoryIcon, isDirection, isSpendingGroup, mergeAnnotations, transactionDescriptionLimit } from "./categories";
+import { annotationValidator, isCategoryId, isCategoryIcon, isDirection, isSpendingGroup, mergeAnnotations, transactionDescriptionLimit } from "./categories";
 import { isRate } from "./money";
 
 const string = (value: unknown): value is string => typeof value === "string";
@@ -79,7 +79,7 @@ export function validateLedger(data: unknown): Ledger {
         check(isTransactionKey(key) && isRecord(a) && string(a.category) && valid({ category: a.category, cadence: a.cadence }) &&
           optional(a.holiday, (value) => typeof value === "boolean") &&
           optional(a.tripId, (value) => entries === annotations.transactions && string(value) && Object.hasOwn(ledger.trips ?? {}, value)) &&
-          optional(a.month, (value) => entries === annotations.transactions && a.cadence !== "once" && isDate(`${value}-01`)) &&
+          optional(a.month, (value) => entries === annotations.transactions && a.cadence !== "once" && isDate(`${String(value)}-01`)) &&
           optional(a.description, (value) => entries === annotations.transactions && string(value) && value.trim() !== "" &&
             value.length <= transactionDescriptionLimit), "Invalid transaction annotation");
   }
@@ -100,7 +100,7 @@ export function applyImportDraft(ledger: Ledger, draft?: Ledger["annotations"], 
   if (!draft) return { ledger, skipped: 0 };
   const transactions: NonNullable<Ledger["annotations"]>["transactions"] = {};
   const usedTrips = { ...ledger.trips };
-  const annotations = ledger.annotations ?? emptyAnnotations();
+  const annotations = mergeAnnotations(ledger.annotations);
   for (const [key, annotation] of Object.entries(draft.transactions)) {
     if (!transactionById(ledger, key) || ledger.annotations?.transactions[key]) continue;
     const { tripId, ...label } = annotation;

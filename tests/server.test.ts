@@ -51,15 +51,14 @@ function signedIn(t: TestContext, base: string, cookie: string) {
 async function fixture(t: TestContext, { signIn = true, loadRates, provider, devUser }: { signIn?: boolean; devUser?: string; loadRates?: (ledger: Ledger) => Promise<Ledger>; provider?: Oidc } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-server-"));
   const staticRoot = join(directory, "public");
-  const databasePath = join(directory, "private", `${username}.sqlite`);
-  const ledgerPath = (user: string) => join(directory, "private", `${user}.sqlite`), openStore = (user: string) => openSqlite(ledgerPath(user));
+  const ledgerPath = (user: string) => join(directory, "users", user, "ledger.sqlite"), databasePath = ledgerPath(username), openStore = (user: string) => openSqlite(ledgerPath(user));
   await mkdir(staticRoot);
   await writeFile(join(staticRoot, "index.html"), "<h1>bogwrangler</h1>");
   await writeFile(join(staticRoot, "manifest.webmanifest"), "{}");
   const mapsRoot = join(directory, "maps");
   await mkdir(mapsRoot);
   await writeFile(join(mapsRoot, "basemap.pmtiles"), Buffer.from(Array.from({ length: 1000 }, (_, index) => index % 256)));
-  const authPath = join(directory, "private", "auth.sqlite"), auth = openAuth(authPath, devUser);
+  const authPath = join(directory, "auth.sqlite"), auth = openAuth(authPath, devUser);
   const base = await listen(t, createAppServer({ ledgerPath, staticRoot, mapsRoot, hostname: "finance.example.ts.net", loadRates, auth, signIn: provider }));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const url = base + "/api/ledger";
@@ -551,7 +550,7 @@ test("the server starts only with a provider, or as a development server without
 });
 
 test("a downloaded backup restores the whole ledger into another account, and a wrong file changes nothing", async (t) => {
-  const { base, url, databasePath, authPath, openStore, cookieOf, patch, revision } = await fixture(t);
+  const { base, url, databasePath, ledgerPath, staticRoot, authPath, openStore, cookieOf, patch, revision } = await fixture(t);
   const bytes = Buffer.from("Date;Amount\n"), id = createHash("sha256").update(bytes).digest("hex");
   assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100)])]).sources })).status, 204);
   assert.equal((await fetch(base + "/api/files", { method: "POST", body: bytes })).status, 204);
@@ -577,14 +576,22 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   assert.equal(copy.banks()!.app!.key, "SECRET");
   assert.deepEqual(copy.previousSources(), previous);
 
+  // Moving to a new server, where nobody has opened a ledger yet.
+  const newAuth = openAuth(join(staticRoot, "..", "new", "auth.sqlite"));
+  const moved = await listen(t, createAppServer({ ledgerPath: (user) => join(staticRoot, "..", "new", "users", user, "ledger.sqlite"), staticRoot, auth: newAuth }));
+  const headers = { cookie: newAuth.signIn("carol").split(";")[0] };
+  assert.equal((await realFetch(moved + "/api/backup", { method: "PUT", body: backup, headers })).status, 204);
+  assert.deepEqual(await (await realFetch(moved + "/api/ledger", { headers })).json(), saved);
+
   t.mock.method(console, "error", () => {});
   const before = await revision();
   for (const body of [Buffer.from("not a database"), Buffer.alloc(0), await readFile(authPath), backup.subarray(0, backup.length / 2)])
     assert.equal((await fetch(base + "/api/backup", { method: "PUT", body: new Uint8Array(body) })).status, 422);
   assert.equal(await revision(), before);
   // The ledger a restore replaces stays on the server, and nothing else is left behind.
-  assert.deepEqual((await readdir(join(databasePath, "..", "backups"))).map((name) => name.split("-")[0]), ["bob"]);
-  assert.deepEqual((await readdir(join(databasePath, ".."))).filter((name) => name.startsWith(".")), []);
+  assert.deepEqual(await readdir(join(databasePath, "..")), ["ledger.sqlite"]);
+  assert.deepEqual((await readdir(join(ledgerPath("bob"), ".."))).sort(), ["backups", "ledger.sqlite"]);
+  assert.equal((await readdir(join(ledgerPath("bob"), "..", "backups"))).length, 1);
 });
 
 test("a backup replaces a ledger that the server can't read or open, and the old file is kept", async (t) => {
@@ -639,7 +646,7 @@ test("map files are served in byte ranges to signed-in clients only", async (t) 
   const whole = await get();
   assert.equal((await whole.arrayBuffer()).byteLength, 1000);
   assert.equal(whole.headers.get("Content-Encoding"), null);
-  for (const path of ["/maps/missing.pmtiles", "/maps/%2e%2e/private/ledger.sqlite", "/maps/..%2fprivate/ledger.sqlite"])
+  for (const path of ["/maps/missing.pmtiles", "/maps/%2e%2e/auth.sqlite", "/maps/..%2fauth.sqlite"])
     assert.equal((await fetch(base + path)).status, 404, path);
 });
 

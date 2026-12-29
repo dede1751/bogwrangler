@@ -22,7 +22,7 @@ import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, pay
 import { runSql } from "./agent-sql";
 
 /** What an agent may do with its user's ledger. */
-export interface AgentAccess {
+interface AgentAccess {
   user: string;
   ledger: () => Ledger;
   /** Saves a change to the latest ledger; with `undo` it restores the sources from before the last import. */
@@ -98,7 +98,7 @@ export function createAgent(access: AgentAccess) {
     const server = new McpServer({ name: "bogwrangler", version: "1.0.0" }, { instructions });
     const tool = (kind: "read" | "write" | "delete") => <S extends z.ZodRawShape>(name: string, description: string, input: S, run: (input: z.infer<z.ZodObject<S>>) => unknown) =>
       server.registerTool(name, {
-        description, inputSchema: z.strictObject(input) as unknown as z.ZodObject<S>,
+        description, inputSchema: z.strictObject(input),
         annotations: { readOnlyHint: kind === "read", destructiveHint: kind === "delete", openWorldHint: false },
       }, (async (args: z.infer<z.ZodObject<S>>) => ({ content: [{ type: "text" as const, text: JSON.stringify(await run(args)) }] })) as never);
     const read = tool("read"), write = tool("write"), remove = tool("delete");

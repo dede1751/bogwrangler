@@ -52,7 +52,7 @@ export function attachTooltips(root: HTMLElement) {
   root.addEventListener("click", (event) => {
     // Keyboard clicks keep the card that focus showed.
     if (!event.detail) return;
-    if ((event.target as Element).closest("g[data-tooltip], [data-dashboard-month], [data-pace-day], [data-tooltip-click]")) show(event);
+    if ((event.target as Element).closest("g[data-tooltip], [data-dashboard-month], [data-pace-day]")) show(event);
     else hide();
   });
   root.addEventListener("pointerleave", hide);

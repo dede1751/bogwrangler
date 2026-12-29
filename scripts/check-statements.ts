@@ -1,11 +1,11 @@
-// Parses every statement file under the given folders (default: statements/), merges them and reports what the merge found.
+// Parses every statement file under the given folders (default: data/statements/), merges them and reports what the merge found.
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseAll } from "../src/sources";
 import { sha256 } from "../src/sources/common";
 import { collisions, coverageGaps, entries, merge, reconcile, type Blob } from "../src/core/sources";
 
-const folders = process.argv.slice(2).length ? process.argv.slice(2) : ["statements"];
+const folders = process.argv.slice(2).length ? process.argv.slice(2) : ["data/statements"];
 const files = (await Promise.all(folders.map(async (folder) => (await readdir(folder, { recursive: true }))
   .filter((name) => /\.(pdf|csv|xlsx)$/i.test(name)).map((name) => join(folder, name))))).flat().sort();
 if (!files.length) throw new Error(`No statement files found under ${folders.join(", ")}`);

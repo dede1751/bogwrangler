@@ -254,7 +254,7 @@ test("spending pace uses value dates and reconciles to the filtered cash-flow to
   assert.equal(result.days, 28);
   assert.equal(result.historyCount, 1);
   assert.equal(result.selected.values?.length, 29);
-  assert.ok(result.selected.values![2] - result.selected.values![1] >= 800);
+  assert.ok(result.selected.values[2] - result.selected.values[1] >= 800);
   assert.deepEqual(result.previous.values?.slice(0, 3), [0, 0, 0]);
   assert.deepEqual(result.average, result.previous.values?.slice(0, 29));
   assert.equal(result.selected.values?.at(-1), cashFlows(data, monthPeriod("2026-02"), "CHF").expenses);
@@ -384,7 +384,7 @@ test("a bar has no sliver for money that never moved, and a purchase paid back i
   assert.doesNotMatch(people, /class="amount-income" style/);
   const trip = { id: "t", name: "Sevilla", from: "2026-01-02", to: "2026-01-04", transport: 0, other: 900, value: 900, missing: false, transactionIds: ["x"] };
   assert.doesNotMatch(tripsList([trip], "CHF", "").replace(/data-tooltip="[^"]*"/g, ""), /width:0%/);
-  const shared = sharedExpenses([{ key: "k", id: "k", name: "Dinner", label: "Dinner", date: "2026-01-03", contributors: "Ann", paid: 900, afterRefund: 900, cost: 0, value: 0, transactionIds: [] }], "CHF", "");
+  const shared = sharedExpenses([{ id: "k", name: "Dinner", date: "2026-01-03", contributors: "Ann", paid: 900, afterRefund: 900, value: 0, transactionIds: [] }], "CHF", "");
   assert.match(shared, /<strong>—<\/strong>/);
 });
 
@@ -408,7 +408,7 @@ test("an investment account without statements shows what was paid into it as a 
   const investment = { ...movement("deposit", "bank", -5000), counterparty: "Broker" };
   const data = ledger([statement("january", [investment])]);
   data.annotations = labels({ deposit: { category: "expense:investments", cadence: "once" } });
-  const html = accountBalances(data, "CHF", "", new Map());
+  const html = accountBalances(data, "CHF", "");
   assert.match(html, /Broker<small class="row-tag investment-tag">Investment<\/small><\/span><strong>CHF\s50\.00/);
   const history = balanceHistory(data, ["2025-12", "2026-01"], "CHF", "");
   assert.deepEqual(history.series.find(({ label }) => label === "Broker")?.values, [0, 5000]);

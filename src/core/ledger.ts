@@ -86,6 +86,8 @@ function buildView(sources: Blob): LedgerView {
 }
 
 export const accountIndex = (ledger: Pick<Ledger, "sources">) => ledgerView(ledger).accounts;
+/** An account's name, or its ID when no imported file names it. */
+export const accountName = (ledger: Pick<Ledger, "sources">, id: string) => accountIndex(ledger).get(id)?.label ?? id;
 export const allTransactions = (ledger: Pick<Ledger, "sources">) => ledgerView(ledger).transactions;
 export function recentTransactions(ledger: Ledger) {
   return derived(ledger, "recentTransactions", () =>

@@ -1,6 +1,6 @@
 import type { Bank } from "../core/banks";
 import { shift } from "../core/dates";
-import { bookedDate, documentBlob, entries, identify, joined, listedDays, matchFeed, type Blob, type Observation, type Parsed } from "../core/sources";
+import { bookedDate, documentBlob, entries, identify, joined, listedDays, matchFeed, type Blob, type Parsed } from "../core/sources";
 import { kindOf, minor, rawAccount } from "./common";
 import { intesaAccount, intesaFields } from "./intesa";
 import { revolutAccount } from "./revolut";
@@ -122,8 +122,7 @@ export function addFeed(blob: Blob, { bank, iban, since, day, transactions, bala
     if (balance && (blob.balances[key]?.documents ?? []).every((document) => document === id)) {
       const today = named.filter((o) => bookedDate(o) > yesterday).reduce((sum, o) => sum + o.amount, 0);
       const pending = balance.balance_type === "ITAV" ? own.filter((t) => t.status === "PDNG").reduce((sum, t) => sum + signed(t), 0) : 0;
-      const { amount } = balance.balance_amount;
-      closing.push({ account: owner.id, date: yesterday, amount: minor(amount.replace(/^-/, "")) * (amount.startsWith("-") ? -1 : 1) - today - pending });
+      closing.push({ account: owner.id, date: yesterday, amount: minor(balance.balance_amount.amount) - today - pending });
     }
     const feed = documentBlob({ id, format, filename: "Bank connection", generated: day, coverage }, [owner], named, closing);
     const identifiers = [...new Set([...blob.accounts[owner.id]?.identifiers ?? [], ...owner.identifiers])].sort();
@@ -131,7 +130,7 @@ export function addFeed(blob: Blob, { bank, iban, since, day, transactions, bala
       ...next,
       accounts: { ...next.accounts, [owner.id]: { ...next.accounts[owner.id] ?? owner, identifiers } },
       documents: { ...next.documents, ...feed.documents },
-      observations: { ...next.observations, ...feed.observations as Record<string, Observation> },
+      observations: { ...next.observations, ...feed.observations },
       balances: { ...next.balances, ...feed.balances },
     };
   }

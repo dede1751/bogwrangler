@@ -5,7 +5,7 @@ import { anchorMenu } from "./select";
 const previousIcon = icon('<path d="m15 6-6 6 6 6"/>', 18);
 const nextIcon = icon('<path d="m9 6 6 6-6 6"/>', 18);
 const longMonth = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
-const periodTitle = (period: string) => !period ? "All time" : period.length === 4 ? period : longMonth.format(new Date(`${period}-01T00:00:00Z`));
+const periodTitle = (period: string) => !period ? "All time" : period.length === 4 ? period : longMonth.format(new Date(period));
 
 /** An arrow; one that leads nowhere stays focusable, so that the focus isn't lost at the last month. */
 const arrow = (direction: "Previous" | "Next", unit: string, attribute: string, target: string, first: string, last: string, focus = "") => {

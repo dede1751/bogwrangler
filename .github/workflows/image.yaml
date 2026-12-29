@@ -1,27 +1,31 @@
-# Builds the image, which runs the tests. A tag such as v0.1.0 also publishes it, as ghcr.io/dede1751/bogwrangler:0.1.0.
-name: image
+name: Image
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches:
+      - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  image:
+  build:
+    name: Build Image
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
-      - run: docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --tag bogwrangler .
-      - name: Publish
-        if: github.ref_type == 'tag'
-        env:
-          TOKEN: ${{ github.token }}
+      - run: docker build --tag bogwrangler .
+
+      # The sign-in provider is only asked at a sign-in, so the server starts without one.
+      - name: Start it as a cluster does
         run: |
-          image="ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}"
-          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker tag bogwrangler "$image"
-          docker push "$image"
+          docker run --detach --name bogwrangler --read-only --cap-drop ALL --volume data:/data --publish 8787:8787 \
+            --env PUBLIC_URL=https://bogwrangler.example.com --env OIDC_ISSUER=https://login.example.com \
+            --env OIDC_CLIENT_ID=bogwrangler --env OIDC_CLIENT_SECRET=invented bogwrangler
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8787/api/health
+          curl --fail --silent --show-error --output /dev/null http://localhost:8787/manifest.webmanifest
+
+      - name: Show its log
+        if: failure()
+        run: docker logs bogwrangler

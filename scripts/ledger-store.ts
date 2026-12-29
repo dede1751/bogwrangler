@@ -57,6 +57,7 @@ const schema = `
 
 /** Runs `use` with the path of a file beside the ledger that only lasts as long. */
 function withFile<T>(path: string, use: (path: string) => T) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); // a restore can come before the first ledger
   const directory = mkdtempSync(join(dirname(path), ".copy-"));
   try {
     return use(join(directory, "ledger.sqlite"));
@@ -65,11 +66,11 @@ function withFile<T>(path: string, use: (path: string) => T) {
   }
 }
 
-/** The path for a new copy of a ledger, in `backups` beside it. */
+/** The path for a new copy of a ledger, named after the time, in `backups` beside it. */
 function backupPath(path: string) {
   const directory = join(dirname(path), "backups");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  return join(directory, `${basename(path, ".sqlite")}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+  return join(directory, `${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
 }
 
 /**

@@ -14,7 +14,7 @@ const routines: Partial<Record<SourceId, Routine>> = {
 
 const quarterStart = (date: string) => `${date.slice(0, 4)}-${String(Math.floor((Number(date.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
 
-export interface StatementPlan {
+interface StatementPlan {
   every: Routine["every"];
   /** The days to export next. */
   from: string;

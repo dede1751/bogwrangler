@@ -1,6 +1,6 @@
 ---
 name: bog-debug
-description: Find out why bogwrangler shows something wrong, and fix the cause. Goes from evidence to cause to fix for payments that are missing, doubled or lost their label, totals and balances that look wrong, missing exchange rates, saves that fail (412, 413, 422, 428), a change that doesn't show up, an old version on the phone, and failing tests or builds. Includes the error messages with their causes, and wrong fixes to avoid. Use whenever the user reports that something is off, an error message appears, or a change has no effect.
+description: Use when bogwrangler shows something wrong, such as a payment missing, doubled or without its label, a strange total, a failed save (412, 413, 422, 428), an error message, a change that doesn't show up, or failing tests or builds.
 ---
 
 # Find out what is wrong
@@ -11,8 +11,8 @@ before you look at code.
 ## 1. Get the evidence
 
 **What the app thinks of a payment.** With the `bogwrangler` MCP server
-connected, `search_payments` finds it and `get_payment` shows its label, links
-and transfer pairs, and every field that each file printed. It reads the live
+connected, `search_payments` finds it. `get_payment` shows its label, links and transfer
+pairs, and every field that each file printed. It reads the live
 ledger with the deployed version's rules.
 
 **What the files said**, without the MCP server, from a backup the user downloaded:
@@ -45,7 +45,7 @@ sqlite3 "file:<backup>.sqlite?mode=ro" "
 | **Missing** | the observations query | *No row:* the file wasn't imported, or it was pending when exported. Look at the bank's coverage on the Sources page. *Only an `-api` row, or none:* the feed's row was dropped because a file covers that day and doesn't list it (`unlisted`). *A row is there:* it is hidden by a filter, has amount 0, or matches `neutral` in `src/core/ledger.ts` |
 | **Listed twice** | the IDs of both | *A file and the feed:* `matchFeed` missed the pair; compare amount, date and shop (`bog-banks`). *Two files:* the formats give different IDs; the Sources page offers to join them. *Two wallets, such as PayPal and the bank:* a transfer that wasn't recognized (next row) |
 | **Counts as spending, but is a transfer** | the Internal transfers category filter, or `list_transfers` | *Waiting for review:* the user confirms it. *Not listed:* `findTransfers` has no evidence. If the other bank never prints its side, the answer is a transfer rule (`bog-reports`) |
-| **Lost its label** | the stored annotation, and "Needs a look" on Sources | *The label exists under another ID:* the ID changed. Find what changed it (`bog-imports`, "The ID trap") and don't delete the orphan |
+| **Lost its label** | the stored annotation, and "Needs a look" on Sources | *The label exists under another ID:* the ID changed. Find what changed it (`bog-imports`, "The ID trap") |
 | **Has a label nobody set** | `get_payment`, or `resolveAnnotation` | it comes from a statement default, or from its person's or business's default |
 | **In the wrong month** | its dates, and `month` in its annotation | reports use the day it was paid, not booked; a recurring payment can name another month (`reportedOn`) |
 | **Wrong shop, person or town** | the observation's `merchant` and `counterparty` | *Wrong there:* the parser. *Right there:* another business's name is a longer match (`payeeFor`), or the place rules (`bog-reports`) |
@@ -76,8 +76,8 @@ Work down the list and stop at the first **no**.
 3. **Is it released and deployed?** `git tag --contains <commit>` names the versions that
    have it. Compare with the version the container runs (`bog-deploy`).
 4. **Did the page reload?** An open page runs the old code until it is reloaded.
-   On a connection that takes over 2.5 s, the phone app opens from its cache,
-   which is the version before; the next opening has the new one.
+   On a slow connection the phone app opens the version before, and the new one the
+   next time (`bog-storage`, "Offline and updates").
 5. **Does saved data win over it?** A saved dashboard doesn't get a new default
    card; it is under **+ Add widget**. A payment's own label beats a changed default.
 6. **Is it an agent tool?** The connected `bogwrangler` server is the deployed
@@ -93,7 +93,7 @@ Work down the list and stop at the first **no**.
 | 422 | the message of `validateLedger` | the edit made an invalid ledger. The message names the section: fix the edit, not the check |
 | 428 | `A ledger revision is required.` | a client that sends no `If-Match`. Use `updateLedger` |
 | 500 | `Could not save shared data. Please try again.` | SQLite failed; the log has `Could not save shared ledger` with the reason (full disk, permissions) |
-| none | `Shared server unavailable. Check your connection and try again.` | no answer in three tries: no network, or the container down |
+| none | `Shared server unavailable. Check your connection and try again.` | no answer in three tries (a read: in one): no network, or the container down. The edit is still in its form |
 
 The app or its container is down: `bog-deploy`, "When it is down".
 
@@ -108,8 +108,7 @@ The app or its container is down: `bog-deploy`, "When it is down".
 
 ## 7. Fix it
 
-1. Reproduce it in a test with invented payments. If you can't, you haven't
-   found the cause yet. `tests/fixtures.ts` builds most cases in three lines:
+1. Reproduce it in a test. If you can't, you haven't found the cause yet. `tests/fixtures.ts` builds most cases in three lines:
    ```ts
    const shop = movement("shop", "bank", -5000, "CHF", "payment");                        // booked 2026-01-05
    const salary = { ...movement("salary", "bank", 300000, "CHF", "payment"), bookedOn: "2026-01-25" };
@@ -129,6 +128,5 @@ The app or its container is down: `bog-deploy`, "When it is down".
 | Two equal payments share an ID | add the row number or file name to the ID | those differ between files, so every import would duplicate everything. Use a field that all formats print, with a migration |
 | Edits are orphaned after a parser change | delete them with the button under "Needs a look" | they are the user's labels under the old IDs. Migrate the keys |
 | A purchase counts twice through PayPal | exclude all payments whose text says PayPal | only the bank's row is a transfer: use a transfer rule |
-| A payment is listed twice, or two cards disagree | hide or correct it in the view | make both reports give one ID, or both cards use `cashFlows` |
-| The phone shows the old version | change or remove the service worker | reload once. It opened from the cache because the network was slow |
+| The phone shows the old version | change or remove the service worker | reload once |
 | Tests fail after your change | adjust the expected numbers | a changed total is a changed rule. Decide whether it was meant, and tell the user |
