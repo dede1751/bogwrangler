@@ -400,11 +400,10 @@ input[type="search"] {
   margin: 0 0 14px;
 }
 .transaction-filters > * { min-width: 0; }
-.transaction-filters input { width: 100%; }
 .transaction-filters > span { align-self: center; font-size: 13px; }
 @media (max-width: 600px) {
   .transaction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .transaction-filters > :is(label:first-child, span) { grid-column: 1 / -1; }
+  .transaction-filters > :is(.refresh-control, span) { grid-column: 1 / -1; }
   .transaction-filters .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 4px; padding-inline-start: 8px; font-size: 14px; }
   .transaction-filters .select-trigger .full-label { display: none; }
   .transaction-filters .select-trigger .compact-label { display: block; }
@@ -876,13 +875,14 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
   box-shadow: 0 0 0 4px var(--surface);
 }
 /* The period reads as one control: its menu in the middle, an arrow to the neighbouring months on each side.
-   So does the time of a bank's last fetch, with the button for the next. */
+   So does what a refresh brings up to date, with its button. */
 .period-control, .refresh-control { display: flex; }
 .period-control > button { border-radius: 0; touch-action: manipulation; }
 :is(.period-control, .refresh-control) > :focus-visible { z-index: 1; }
 :is(.period-control, .refresh-control) > :first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
 :is(.period-control, .refresh-control) > button:last-of-type { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
-.refresh-control > span { flex: 1; align-content: center; padding-inline: 12px; border: 1px solid var(--control-border); white-space: nowrap; }
+.refresh-control > :first-child { flex: 1; min-width: 0; }
+.refresh-control > span { align-content: center; padding-inline: 12px; border: 1px solid var(--control-border); white-space: nowrap; }
 .refresh-control button { margin-inline-start: -1px; }
 /* Centred between the arrows, so without the chevron that would push it aside. */
 .filters .period-control > .select-trigger { position: relative; width: 142px; margin-inline: -1px; padding-inline: 4px; background-image: none; text-align: center; }

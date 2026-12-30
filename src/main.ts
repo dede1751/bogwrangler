@@ -420,6 +420,7 @@ root.addEventListener("cancel", (event) => {
 }, true);
 
 const actions: Record<string, () => void> = {
+  refresh: () => void refreshSharedLedger(),
   "close-organize": () => {
     const item = state.organize?.item;
     organizeItem();

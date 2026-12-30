@@ -16,7 +16,7 @@ import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
 import { monthRange, today, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
-import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, sectionHeading, segmented, statementText, tip, totals } from "./html";
+import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
 import type { Agent } from "../core/agents";
@@ -389,7 +389,7 @@ export function renderApp(state: AppState, logo: string): string {
     const filtered = internal ? [] : activityTransactions(state);
     const moves = internal ? transfers() : [];
     const payments = paginate(filtered, state.page), pairs = paginate(moves, state.page);
-    return `<section><div class="transaction-filters"><label><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
+    return `<section><div class="transaction-filters"><div class="refresh-control"><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/><button id="refresh" aria-label="Refresh" title="Refresh">${refreshIcon}</button></div>
       <label><select id="category-filter" aria-label="Category"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
         option("internal", "Internal transfers", internal, 'data-short="Transfers"')}${option("holidays", "Holiday expenses", filter === "holidays", 'data-short="Holidays"')}${categoryOptions(allCategories(ledger), filter)}</select></label>
       <label><select id="person-filter" aria-label="Payee" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>

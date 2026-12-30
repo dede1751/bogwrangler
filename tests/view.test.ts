@@ -218,6 +218,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   assert.match(retainedPage, /Custom &lt;gift&gt;/);
   assert.match(retainedPage, /<pre>Unlabeled payment<\/pre>/);
   assert.deepEqual(ids({ ledger: edited, query: "custom <gift>" }), transactionResults);
+  assert.match(retainedPage, /<button id="refresh" aria-label="Refresh"/);
   assert.deepEqual(ids({ ...filteredState, ledger: edited }), []);
   assert.deepEqual(ids({ ...filteredState, transactionResults: [] }), []);
   const removed = structuredClone(edited);

@@ -5,7 +5,7 @@ import type { ImportUndo } from "../core/storage";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -92,7 +92,7 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
       `<button data-bank-action="${action}" value="${source}" data-focus="bank:${source}:${action}" class="${style}" ${hint && `aria-label="${hint}" title="${hint}"`} ${login?.fetching ? "disabled" : ""}>${label}</button>`;
     const updated = login?.fetching ? "Updating…" : login?.fetched ? `Updated ${time(login.fetched)}` : "Not updated yet";
     const refresh = () => `<div class="refresh-control"><span>${updated}</span>${
-      button("refresh", icon('<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>', 18), "", "Refresh")}</div>`;
+      button("refresh", refreshIcon, "", "Refresh")}</div>`;
     const buttons = !isBank(source) || !banks ? "" : !banks.ready ? banks.callback ? '<button class="link-button" data-view="settings">Connect in Settings <span aria-hidden="true">›</span></button>' : ""
       : !login ? button("connect", "Connect", "primary-button")
       : `${left ? refresh() : ""}${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${button("disconnect", "Disconnect", "danger-outline-button")}`;
