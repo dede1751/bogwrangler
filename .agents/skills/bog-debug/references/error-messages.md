@@ -44,7 +44,6 @@ These protect the ledger's consistency. Fix the edit or the order of steps, neve
 | `Unlink the existing repayment before choosing another expense.` | the receipt is linked in full, or its links are of the other type |
 | `These payments are already linked. Unlink them first to change the amount.` | the link took what was left when it was made |
 | `Repayments must reference existing external transactions. Remove their links first.` | the payment is gone, or it became an internal transfer |
-| `No ... to ... rate was found for ....` | a repayment in another currency, and no exchange rate for that day |
 | `This transaction changed on another device. Review the updated fields before saving again.` | the same payment was edited elsewhere while its editor was open |
 | `... already goes by that name.` | two businesses would match the same payments |
 
@@ -71,8 +70,8 @@ These protect the ledger's consistency. Fix the edit or the order of steps, neve
 
 | Message | Cause |
 |---|---|
-| `Exchange-rate service returned ...`, `Unexpected FX response` | Frankfurter is down or changed its answer. The import is saved anyway, and the server tries again every five minutes |
-| `Couldn't load ... exchange rates` (log) | the same, with the reason after it. `ENOTFOUND` means the container's name server (`bog-deploy`) |
+| `Couldn't load exchange rates, so nothing was saved. ...` | Frankfurter is down, changed its answer or can't be reached. An import can be saved again; a bank fetch runs again in 6 hours. For a bank fetch, the log has the reason: `ENOTFOUND` means the container's name server (`bog-deploy`) |
+| `There are no exchange rates from ... to ....` | the ledger has an account in the first currency without its `rates`: Frankfurter doesn't know that currency, the ledger or backup is from before `rates` existed (`bog-deploy`, "Migrate a ledger"), or code added payments without `withRates` |
 
 ## Requests (`scripts/server.ts`)
 

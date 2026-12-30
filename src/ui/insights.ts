@@ -11,8 +11,8 @@ import {
 import { monthColumn, monthIssue, plotColumn, yearRange } from "./dashboard";
 
 /** Anything a chart can select to open its transactions in the popup. */
-export type Selectable = { id: string; name: string; value: number | undefined; transactionIds: string[] };
-type Wedge = Selectable & { value: number; color: string; icon?: string; children: Wedge[] };
+export type Selectable = { id: string; name: string; value: number; transactionIds: string[] };
+type Wedge = Selectable & { color: string; icon?: string; children: Wedge[] };
 const shortDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** Collects group, category, and payee totals from the same cash-flow pass as the other widgets. */
@@ -152,8 +152,8 @@ function monthMarks(months: string[]) {
   });
 }
 
-export function balanceChart({ months, series, missing }: ReturnType<typeof balanceHistory>, currency: string, selection: string) {
-  if (!series.length) return empty(missing ? "Exchange rates needed." : "No balances for this selection.");
+export function balanceChart({ months, series }: ReturnType<typeof balanceHistory>, currency: string, selection: string) {
+  if (!series.length) return empty("No balances for this selection.");
   // Stack the largest accounts first so small ones do not split them apart.
   const positive = (value: number | undefined) => Math.max(0, value ?? 0);
   const size = (values: (number | undefined)[]) => values.reduce<number>((sum, value) => sum + positive(value), 0);
@@ -181,7 +181,7 @@ export function balanceChart({ months, series, missing }: ReturnType<typeof bala
   // An account too small to see in the chart is only in the hover cards.
   const visible = series.filter(({ values }) => values.some((value) => positive(value) >= 0.01 * 4 * step));
   const hint = amountsHidden() && base ? `Share of ${monthTitle(months[focus])}` : escape(currency);
-  return `${caption(`${hint} · ${balanceLabel}${missing ? " · some need exchange rates" : ""}`,
+  return `${caption(`${hint} · ${balanceLabel}`,
       `${monthTitle(months[focus])} · <strong>${moneyLabel(totals[focus], currency)}</strong>`)}
     <div class="trend-chart pace-chart">${grid(scaleLabels(step, base))}
       <div class="pace-plot" style="--days:${months.length}">
@@ -216,8 +216,7 @@ export function moversChart(result: ReturnType<typeof categoryMovers>, month: st
 const few = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
 /** Each category's number of payments and average price, with a bar for how far each moved since the time compared with. */
-export function visitsList({ issue, rows, compared, through }: ReturnType<typeof categoryVisits>, selection: string, currency: string, selected: string) {
-  if (issue) return empty(`${issue}.`);
+export function visitsList({ rows, compared, through }: ReturnType<typeof categoryVisits>, selection: string, currency: string, selected: string) {
   if (!rows.length) return empty("No one-off purchases in this period.");
   const total = rows.reduce((sum, { value }) => sum + value, 0);
   const year = selection.length === 4;
@@ -301,7 +300,7 @@ export function tripsList(trips: ReturnType<typeof holidayTrips>, currency: stri
   if (!trips.length) return empty("No holiday spending in this period. Link expenses to a trip in the transaction editor.");
   const max = Math.max(...trips.map(({ value }) => value), 1);
   const total = trips.reduce((sum, { value }) => sum + value, 0);
-  return `${caption(`${plural(trips.length, "trip")}${trips.some(({ missing }) => missing) ? " · some need exchange rates" : ""}`,
+  return `${caption(plural(trips.length, "trip"),
       `Total · <strong>${moneyLabel(total, currency)}</strong>`)}
     ${ranking("Trips", selected, trips.map((trip) => {
       const { id, name, from, to, value, transactionIds } = trip;
@@ -318,13 +317,13 @@ export function tripsList(trips: ReturnType<typeof holidayTrips>, currency: stri
 }
 
 /** Recurring payments; with amounts hidden, their total is a share of the average monthly `income` and each a share of it. */
-export function recurringList({ rows, total, missing }: ReturnType<typeof recurringPayments>, reference: string, currency: string, selected: string, income?: number) {
-  if (!rows.length) return empty(missing ? "Exchange rates needed." : "No payments marked monthly or yearly. Set Repeats in a payment’s editor or a payee’s defaults.");
+export function recurringList({ rows, total }: ReturnType<typeof recurringPayments>, reference: string, currency: string, selected: string, income?: number) {
+  if (!rows.length) return empty("No payments marked monthly or yearly. Set Repeats in a payment’s editor or a payee’s defaults.");
   const due = (next: string, cadence: string) => next >= reference
     ? `next ${cadence === "Yearly" ? monthTitle(next) : next}`
     : "not charged recently";
   const max = Math.max(...rows.map(({ value }) => value), 1);
-  return `${caption(`${plural(rows.length, "payment")} · monthly cost${missing ? " · some need exchange rates" : ""}`,
+  return `${caption(`${plural(rows.length, "payment")} · monthly cost`,
       `Total · <strong>${moneyLabel(total, currency, income)}</strong>${amountsHidden() && income ? " of income" : ""}`)}
     ${ranking("Recurring payments", selected, rows.map(({ id, name, cadence, next, amount, price, value }) => ({
       id, name: escape(name), amount: moneyLabel(value, currency, total), className: "recurring-row",

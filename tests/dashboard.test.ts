@@ -10,7 +10,7 @@ import { monthRange } from "../src/core/dates";
 import { monthPeriod } from "../src/core/period";
 import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, recurringPayments, sharedRows } from "../src/core/insights";
-import { balanceChart, recurringList, savingsRate, tripsList, visitsList } from "../src/ui/insights";
+import { balanceChart, savingsRate, tripsList, visitsList } from "../src/ui/insights";
 import { ensureTrip } from "../src/core/organize";
 import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses, yearPaceChart } from "../src/ui/dashboard";
 import { sankey } from "../src/ui/sankey";
@@ -138,15 +138,15 @@ test("treemap amounts match cash-flow expenses and distinguish holiday copies of
   }
 });
 
-test("monthly spending distinguishes uncovered months and missing exchange rates", () => {
+test("monthly spending names uncovered months and leaves out later ones", () => {
   const march = statement("march", [
     { ...movement("bill", "bank", -1000, "EUR", "payment"), bookedOn: "2026-03-05" },
   ], { month: "2026-03" });
   const data = ledger([march]);
   const html = monthlySpending(dashboardMonths(data, "2026", "2026-03-31", "CHF", "", "booked", undefined), "2026", "CHF");
   assert.match(html, /Jan 2026 · No statement data/);
-  assert.match(html, /Mar 2026 · Exchange rates needed/);
-  assert.doesNotMatch(html, /Apr 2026|trend-stack/);
+  assert.match(html, /Mar 2026 · [^"]*Spent CHF\s10\.00/);
+  assert.doesNotMatch(html, /Apr 2026/);
 });
 
 test("saving a dashboard preserves the other profile, list heights and card options", () => {
@@ -219,15 +219,6 @@ test("charts in a full row stretch to its tallest card, while lists and partly f
   }
 });
 
-test("the comparison flags missing income rates while expense-only widgets still show spending", () => {
-  const income = movement("income", "income-bank", 3000, "EUR", "payment");
-  const expense = movement("expense", "bank", -1000, "CHF", "payment");
-  const data = ledger([statement("eur", [income]), statement("chf", [expense])]);
-  const months = dashboardMonths(data, "2026", "2026-01-31", "CHF", "", "booked", undefined);
-  assert.match(monthlySpending(months, "2026", "CHF"), /aria-label="Jan 2026 · [^"]*Spent CHF\s10\.00"/);
-  assert.match(monthlySpending(months, "2026", "CHF", true), /Jan 2026 · Exchange rates needed/);
-});
-
 test("yearly allocations alone do not turn an uncovered month into a complete comparison", () => {
   const insurance = movement("insurance", "bank", -12000, "CHF", "payment");
   const data = ledger([statement("january", [insurance])]);
@@ -242,14 +233,11 @@ test("yearly allocations alone do not turn an uncovered month into a complete co
 test("spending pace uses value dates and reconciles to the filtered cash-flow total, including yearly bills", () => {
   const bill = { ...movement("bill", "bank", -12002, "CHF", "payment"), valuedOn: "2026-01-03" };
   const purchase = { ...movement("purchase", "bank", -800, "CHF", "payment"), valuedOn: "2026-02-02", bookedOn: "2026-03-01" };
-  const missing = { ...movement("missing", "bank-eur", -1000, "EUR", "payment"), bookedOn: "2026-02-01" };
   const data = ledger([
     statement("january", [bill]),
     statement("february", [purchase], { month: "2026-02" }),
-    statement("euro", [missing], { month: "2026-02" }),
   ]);
-  data.annotations = labels(Object.fromEntries(allTransactions(data)
-    .filter((transaction) => transaction.id !== "missing").map((transaction) => [transaction.id, { category: "expense:insurance", cadence: transaction.id === "bill" ? "yearly" : "once" }])));
+  data.annotations = labels(Object.fromEntries(allTransactions(data).map((transaction) => [transaction.id, { category: "expense:insurance", cadence: transaction.id === "bill" ? "yearly" : "once" }])));
   const result = spendingPace("2026-02", "expense:insurance", "2026-03-01", data, "CHF", "", "allocated", {});
   assert.equal(result.days, 28);
   assert.equal(result.historyCount, 1);
@@ -258,7 +246,6 @@ test("spending pace uses value dates and reconciles to the filtered cash-flow to
   assert.deepEqual(result.previous.values?.slice(0, 3), [0, 0, 0]);
   assert.deepEqual(result.average, result.previous.values?.slice(0, 29));
   assert.equal(result.selected.values?.at(-1), cashFlows(data, monthPeriod("2026-02"), "CHF").expenses);
-  assert.equal(spendingPace("2026-02", "", "2026-03-01", data, "CHF", "", "allocated", {}).selected.issue, "Exchange rates needed");
 });
 
 test("spending pace stops at the first statement gap and averages only complete prior months", () => {
@@ -337,7 +324,7 @@ test("visits and prices compare one-off payments with the same days of the year 
 });
 
 test("savings bars use the full positive scale unless spending exceeds income", () => {
-  const month = { key: "2026-01", income: 1000, expenses: 500, covered: true, groups: [], expenseRates: true, incomeRates: true };
+  const month = { key: "2026-01", income: 1000, expenses: 500, covered: true, groups: [] };
   const positive = savingsRate([month], month.key, "CHF");
   assert.match(positive, /bottom:0;height:50%/);
   assert.doesNotMatch(positive, /Overspent/);
@@ -348,7 +335,7 @@ test("savings bars use the full positive scale unless spending exceeds income", 
 });
 
 test("a month without income isn't drawn as missing data, and a clamped loss says so on the axis", () => {
-  const month = { key: "2026-01", income: 1000, expenses: 500, covered: true, groups: [], expenseRates: true, incomeRates: true };
+  const month = { key: "2026-01", income: 1000, expenses: 500, covered: true, groups: [] };
   const chart = (other: object, selected = "2026-02") => savingsRate([month, { ...month, key: "2026-02", ...other }], selected, "CHF");
   assert.match(chart({ income: 0 }), /Feb · <strong>No income<\/strong>/);
   assert.doesNotMatch(chart({ income: 0 }), /trend-unknown/);
@@ -382,7 +369,7 @@ test("a bar has no sliver for money that never moved, and a purchase paid back i
   const people = peopleCashFlow([{ id: "a", name: "Ann", paid: 5000, received: 0, transactionIds: [] }] as never, "CHF", "");
   assert.match(people, /class="amount-expense" style="flex:5000"/);
   assert.doesNotMatch(people, /class="amount-income" style/);
-  const trip = { id: "t", name: "Sevilla", from: "2026-01-02", to: "2026-01-04", transport: 0, other: 900, value: 900, missing: false, transactionIds: ["x"] };
+  const trip = { id: "t", name: "Sevilla", from: "2026-01-02", to: "2026-01-04", transport: 0, other: 900, value: 900, transactionIds: ["x"] };
   assert.doesNotMatch(tripsList([trip], "CHF", "").replace(/data-tooltip="[^"]*"/g, ""), /width:0%/);
   const shared = sharedExpenses([{ id: "k", name: "Dinner", date: "2026-01-03", contributors: "Ann", paid: 900, afterRefund: 900, value: 0, transactionIds: [] }], "CHF", "");
   assert.match(shared, /<strong>—<\/strong>/);
@@ -481,19 +468,8 @@ test("card variants come from browsing, then the layout's saved default, then th
   assert.ok(!isWidgetOptions({ desktop: { monthly: "x" } }));
 });
 
-test("recurring payments count payees whose latest charge needs an exchange rate", () => {
-  const data = ledger([statement("chf", [movement("cloud", "bank", -1000, "CHF", "payment")]), statement("eur", [movement("gym", "bank-eur", -3000, "EUR", "payment")])]);
-  data.annotations = labels({
-    cloud: { category: "expense:subscriptions", cadence: "monthly" }, gym: { category: "expense:sports", cadence: "monthly" },
-  });
-  const result = recurringPayments(data, allTransactions(data), new Set(), "CHF", "2026-01-31");
-  assert.deepEqual([result.rows.map(({ name }) => name), result.missing], [["cloud"], 1]);
-  assert.match(recurringList(result, "2026-01-31", "CHF", ""), /some need exchange rates/);
-  assert.match(recurringList({ rows: [], total: 0, missing: 1 }, "2026-01-31", "CHF", ""), /Exchange rates needed/);
-});
-
 test("a trip's date range shows once in its card when it is also the trip's name", () => {
-  const trip = { id: "t", from: "2026-01-05", to: "2026-01-08", transport: 0, other: 100, value: 100, missing: false, transactionIds: ["a"] };
+  const trip = { id: "t", from: "2026-01-05", to: "2026-01-08", transport: 0, other: 100, value: 100, transactionIds: ["a"] };
   assert.match(tripsList([{ ...trip, name: "5–8 Jan 2026" }], "CHF", ""), /&quot;sub&quot;:&quot;1 payment&quot;/);
   assert.match(tripsList([{ ...trip, name: "Spain" }], "CHF", ""), /&quot;sub&quot;:&quot;5–8 Jan 2026 · 1 payment&quot;/);
 });

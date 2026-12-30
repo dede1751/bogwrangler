@@ -7,6 +7,7 @@ import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, identifyPeople, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { labelImport } from "./core/imports";
+import { withRates } from "./core/fx";
 import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
@@ -60,7 +61,7 @@ const state: AppState = {
   dark: theme === "dark",
   hideAmounts: readPreference("hide-amounts") === "1",
   view: "flow",
-  currency: "CHF",
+  currency: "",
   source: "",
   netRepayments: true,
   query: "",
@@ -480,7 +481,7 @@ const actions: Record<string, () => void> = {
         const preview = current === state.ledger ? importEntries(state) : previewImport(current, state.pending);
         const result = applyImportDraft(preview.ledger, state.draftAnnotations, state.draftTrips);
         skipped = result.skipped;
-        return labelImport(result.ledger);
+        return withRates(labelImport(result.ledger));
       }, state.pendingFiles);
       state.files = await loadFileIds().catch(() => { state.banks = undefined; return state.files; });
       if (firstImport) selectDefaultMonth();
@@ -488,7 +489,6 @@ const actions: Record<string, () => void> = {
       state.transactionResults = undefined;
       showToast(skipped ? `Imported. Kept saved labels for ${plural(skipped, "overlapping draft edit")}.` : "Imported.");
       state.page = 0;
-      refreshedAt = 0; // the server is loading the rates this import needs
     }),
 };
 root.addEventListener("submit", (event) => {
@@ -645,6 +645,8 @@ function chooseVariant(id: DashboardWidget, value: string) {
   render();
 }
 
+const saveCurrencies = (codes: string) => save((current) => withRates({ ...current, currencies: codes.split(" ") }), "Main currencies saved.");
+
 root.addEventListener("click", (event) => {
   const element = (event.target as Element).closest<HTMLElement>("button, [data-flow]");
   // The browser handles the menu's own button.
@@ -657,6 +659,7 @@ root.addEventListener("click", (event) => {
     state.editing = replaceToken + agent;
     return render();
   }
+  if (element.dataset.currencies) return void saveCurrencies(element.dataset.currencies);
   const value = (element as HTMLButtonElement).value;
   const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, openTrip, widgetChoice: choice } = element.dataset;
   if (repayment) return void save((current) => removeRepayment(current, element.dataset.key!, repayment), "Payment unlinked.");
@@ -826,6 +829,7 @@ root.addEventListener("change", (event) => {
   }
   const choice = input.dataset.widgetChoice;
   if (isDashboardWidget(choice)) return chooseVariant(choice, input.value);
+  if (input.id === "add-currency") return void saveCurrencies(input.value);
   if (input.id === "currency") state.currency = input.value;
   else if (input.id === "source") state.source = isSourceId(input.value) ? input.value : "";
   else if (input.id === "category-filter") state.categoryFilter = input.value;

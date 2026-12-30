@@ -1,9 +1,8 @@
 import { isRecord, isTransactionKey, type Business, type BusinessLocation, type Ledger, type Repayment, type Transaction, type TransactionConnection } from "./model";
 import { businessFor, businessNamed, paymentLabel, personByName, personFor, personNameKey, personNames, resolveAnnotation, startsPayeeText } from "./categories";
-import { reportingCurrencies, transactionValueIn } from "./fx";
+import { transactionValueIn } from "./fx";
 import { fold, hash, tidy } from "./identity";
 import { derived, getOrAdd, perTransaction } from "./memo";
-import { sumKnown } from "./money";
 import { allTransactions, isPayPalFunding, transactionById } from "./ledger";
 import { internalTransactionIds } from "./transfers";
 
@@ -194,30 +193,23 @@ export function repaidPurchases(ledger: Ledger) {
     if (!incoming) continue;
     const owed = ((trips ??= tripExpenses(ledger)).get(trip) ?? []).map((transaction) =>
       ({ transaction, minor: Math.max(0, -transaction.amount.minor - (repaid.get(transaction.id) ?? 0)) }));
-    // Compared in the first currency that has a rate for all of them; rates are only loaded into the reporting currencies.
-    for (const currency of [incoming.amount.currency, ...reportingCurrencies]) {
-      const back = transactionValueIn(incoming, currency, ledger.quotes, amount);
-      const total = owed.reduce((sum, { transaction, minor }) => sum + (transactionValueIn(transaction, currency, ledger.quotes, minor) ?? NaN), 0);
-      if (back === undefined || !(total > 0)) continue;
-      const share = Math.min(1, back / total);
-      for (const { transaction, minor } of owed) add(repaid, transaction.id, Math.round(minor * share));
-      add(receipts, receipt, Math.round(amount * Math.min(1, total / back)));
-      break;
-    }
+    const total = owed.reduce((sum, { transaction, minor }) => sum + transactionValueIn(ledger, transaction, incoming.amount.currency, minor), 0);
+    if (!total) continue;
+    for (const { transaction, minor } of owed) add(repaid, transaction.id, Math.round(minor * Math.min(1, amount / total)));
+    add(receipts, receipt, Math.min(amount, total));
   }
   return { repaid, receipts };
 }
 
 export function personTotals(ledger: Ledger, currency: string, transactions: Transaction[], internal: Set<string>) {
-  const totals = new Map<string, { paid: number | undefined; received: number | undefined; transactionIds: string[] }>();
+  const totals = new Map<string, { paid: number; received: number; transactionIds: string[] }>();
   for (const transaction of transactions) {
     if (internal.has(transaction.id)) continue;
     const person = personFor(ledger, transaction);
     if (!person) continue;
     const direction = transaction.amount.minor < 0 ? "paid" : "received";
-    const amount = transactionValueIn(transaction, currency, ledger.quotes);
     const sum = getOrAdd(totals, person, () => ({ paid: 0, received: 0, transactionIds: [] }));
-    sum[direction] = sumKnown([sum[direction], amount]);
+    sum[direction] += transactionValueIn(ledger, transaction, currency);
     sum.transactionIds.push(transaction.id);
   }
   return totals;

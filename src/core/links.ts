@@ -1,7 +1,7 @@
 import type { Ledger, Transaction } from "./model";
 import { categoryIndex, mergeAnnotations, payeeFor, personFor, resolveAnnotation } from "./categories";
 import { dayNumber, daysBetween, transactionDate } from "./dates";
-import { fetchQuotes, mergeQuotes, transactionValueIn } from "./fx";
+import { transactionValueIn } from "./fx";
 import { hash, normalized } from "./identity";
 import { allTransactions, transactionById } from "./ledger";
 import { getOrAdd } from "./memo";
@@ -91,11 +91,11 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
     const add = (points: number, reason: string) => { score += points; reasons.push(reason); };
     const days = Math.abs(gap);
     const spent = Math.abs(expense.amount.minor);
-    const back = transactionValueIn(receipt, expense.amount.currency, ledger.quotes, unlinkedAmount(ledger, receipt));
+    const back = transactionValueIn(ledger, receipt, expense.amount.currency, unlinkedAmount(ledger, receipt));
     const others = type === "transfer" ? undefined : shared.contributions.get(expense.id);
     const left = [...others?.values() ?? []].reduce((sum, value) => sum - value, spent);
     if (type !== "transfer" && left <= 0) continue;
-    const bundled = type !== "transfer" && back !== undefined && back > left;
+    const bundled = type !== "transfer" && back > left;
     add((bundled ? 1 : 3) * 0.5 ** (days / (type === "transfer" ? 1 : 3)), days === 0 ? "same day" : `${days} ${days === 1 ? "day" : "days"} ${day(transaction) < day(self) ? "earlier" : "later"}`);
 
     const place = payeeFor(ledger, expense);
@@ -107,17 +107,15 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
       matches.push({ transaction, score, reasons });
       continue;
     }
-    if (back !== undefined) {
-      const parts = type === "repayment" ? 12 : 1;
-      const split = Array.from({ length: parts }, (_, index) => index + 1).find((part) => Math.abs(back * part - spent) <= spent * 0.02 + part);
-      if (split === 1) add(3, "same amount");
-      else if (split) add(2, split === 2 ? "half the amount" : `a 1/${split} share`);
-    }
+    const parts = type === "repayment" ? 12 : 1;
+    const split = Array.from({ length: parts }, (_, index) => index + 1).find((part) => Math.abs(back * part - spent) <= spent * 0.02 + part);
+    if (split === 1) add(3, "same amount");
+    else if (split) add(2, split === 2 ? "half the amount" : `a 1/${split} share`);
 
     const person = personFor(ledger, receipt);
     if (others) {
       add(3, "others paid back a share");
-      if (back !== undefined && [...others.values()].some((value) => Math.abs(value - back) <= back * 0.03 + 1)) add(1, "the same share as another");
+      if ([...others.values()].some((value) => Math.abs(value - back) <= back * 0.03 + 1)) add(1, "the same share as another");
     }
     if (type === "repayment" && place) {
       if (person && shared.repaidBy(place, person)) add(2, "they paid back here before");
@@ -147,7 +145,7 @@ function linkableReceipt(ledger: Ledger, key: string, type: "repayment" | "refun
  * Links two opposite payments; a refund also labels the incoming one as a commercial refund. The link takes what the
  * receipt has left, up to what the purchase has left to pay back, so the rest can pay back other purchases.
  */
-export async function linkPayments(ledger: Ledger, key: string, other: string, type: LinkType): Promise<Ledger> {
+export function linkPayments(ledger: Ledger, key: string, other: string, type: LinkType): Ledger {
   if (type === "transfer") return linkTransfer(ledger, key, other);
   const [receipt, expense] = (transactionById(ledger, key)?.amount.minor ?? 0) > 0 ? [key, other] : [other, key];
   const { incoming, person } = linkableReceipt(ledger, receipt, type);
@@ -160,20 +158,13 @@ export async function linkPayments(ledger: Ledger, key: string, other: string, t
   if (left <= 0) throw new Error("This purchase is already paid back in full.");
   if (ledger.connections?.transactions[receipt]?.repayments?.some((link) => link.expense === expense)) throw new Error("These payments are already linked. Unlink them first to change the amount.");
   let amount = unlinkedAmount(ledger, incoming);
-  let { quotes } = ledger;
-  let settled = transactionValueIn(incoming, currency, quotes, amount);
-  if (settled === undefined) {
-    quotes = mergeQuotes(quotes, await fetchQuotes(ledger, currency, [incoming]));
-    settled = transactionValueIn(incoming, currency, quotes, amount);
-    if (settled === undefined) throw new Error(`No ${incoming.amount.currency} to ${currency} rate was found for ${incoming.bookedOn}.`);
-  }
-
+  let settled = transactionValueIn(ledger, incoming, currency, amount);
   if (settled > left) {
     amount = currency === incoming.amount.currency ? left : Math.max(1, Math.round(amount * left / settled));
     settled = left;
   }
 
-  let next = { ...ledger, quotes };
+  let next = ledger;
   if (type === "refund" && !isCommercialRefund(ledger, incoming) && categoryIndex(ledger).has("income:commercial-refund")) {
     const annotations = mergeAnnotations(ledger.annotations);
     const { annotation } = resolveAnnotation(ledger, incoming);

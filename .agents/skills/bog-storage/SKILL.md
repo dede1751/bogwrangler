@@ -67,7 +67,9 @@ save((current) => renameTrip(current, trip, text("name")), "Trip saved.", form);
 
 Code that runs on the server (bank fetches, agent tools) saves through `edit`
 in `scripts/server.ts`, which validates and retries like the client. Don't call
-`store.save` directly: it does neither.
+`store.save` directly: it does neither. New payments go through `addPayments` there, which also
+labels them and loads their exchange rates before the save. In the browser, an import calls
+`withRates` (`src/core/fx.ts`) for that. Nothing loads missing rates later.
 
 To add an endpoint, put it after the session check in `handle`. Answer errors
 with `reply(response, <status>, "<sentence for the user>")`, and refuse a body over a

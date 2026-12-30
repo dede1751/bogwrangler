@@ -3,10 +3,9 @@ import { allTransactions, inSource, principal } from "./ledger";
 import { transferTransactionIds } from "./transfers";
 import { normalizeLabel, resolveAnnotation } from "./categories";
 import { transactionLabel } from "./people";
-import { transactionValueIn } from "./fx";
+import { totalValueIn } from "./fx";
 import { derived, getOrAdd } from "./memo";
 import { transactionDate } from "./dates";
-import { sumKnown } from "./money";
 
 /**
  * A payment into an investment account the statements don't cover: an outgoing payment labelled Investments that pairs
@@ -33,11 +32,10 @@ export function investmentHoldings(ledger: Ledger): Holding[] {
 }
 
 /**
- * What a holding received by a date from the accounts of a source, in a currency at each payment's rate; undefined
- * while a rate is missing. Without its statements, this is the money put in, not the holding's market value.
+ * What a holding received by a date from the accounts of a source, in a currency at each payment's rate.
+ * Without its statements, this is the money put in, not the holding's market value.
  */
 export function contributed(ledger: Ledger, holding: Holding, currency: string, to = "9999", source: SourceId | "" = "") {
   const fromSource = inSource(ledger, source);
-  return sumKnown(holding.contributions.filter((transaction) => transactionDate(transaction) <= to && fromSource(transaction))
-    .map((transaction) => transactionValueIn(transaction, currency, ledger.quotes, -principal(transaction))));
+  return totalValueIn(ledger, holding.contributions.filter((transaction) => transactionDate(transaction) <= to && fromSource(transaction)), currency, (transaction) => -principal(transaction));
 }

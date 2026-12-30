@@ -1,5 +1,4 @@
 import type { Category } from "../core/categories";
-import { sumKnown } from "../core/money";
 import { countryName, type Place } from "../core/gazetteer";
 import { isTrip, mainPlaces, type MapBubble, type PlaceGroup, type PlaceLevel, type PlaceTotal } from "../core/places";
 import type { createGlobe, GlobeBubble } from "./globe";
@@ -42,7 +41,7 @@ const homeColors = ["#3f7fa8", "#54805a", "#9e5a8a", "#c0a03a"];
 const longDate = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export const dayLabel = (date: string) => longDate.format(new Date(date));
 
-export function placeCalendar(days: ReadonlyMap<string, { place: Place; value: number | undefined; trip: boolean }[]>, year: string, month: string, currency: string, selected: string,
+export function placeCalendar(days: ReadonlyMap<string, { place: Place; value: number; trip: boolean }[]>, year: string, month: string, currency: string, selected: string,
   level: PlaceLevel, compact: boolean, groups: Map<string, PlaceGroup>) {
   if (!days.size) return empty(`No purchases with a known place in ${year}.`);
   // Places are grouped at the chosen level; the four groups with the most non-trip days get their own tile colour.
@@ -83,9 +82,9 @@ export function placeCalendar(days: ReadonlyMap<string, { place: Place; value: n
       const [first] = spots;
       const id = `day:${date}`;
       // Hidden amounts are shares of the day.
-      const day = sumKnown(spots.map(({ value }) => value));
+      const day = spots.reduce((sum, { value }) => sum + value, 0);
       const card = tip({ title: dayLabel(date), rows: spots.map(({ place, value, trip }) =>
-        [`${place.name}${trip ? " · trip" : ""}`, value === undefined ? "Rate needed" : plain(value, currency, day), trip ? tripColor : colorOf(place)] as const) });
+        [`${place.name}${trip ? " · trip" : ""}`, plain(value, currency, day), trip ? tripColor : colorOf(place)] as const) });
       // Grouped by country, a day's tile is its country's flag; finer groupings colour it by place.
       const flag = level === "country" && hasFlag(first.place.country);
       row.push(`<rect x="${x}" y="${y}" width="${cellWidth}" height="${cellHeight}" rx="3" fill="${flag ? `url(#flag-${first.place.country})` : first.trip ? tripColor : colorOf(first.place)}" data-flow="${id}"

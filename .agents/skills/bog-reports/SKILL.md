@@ -19,7 +19,7 @@ two places disagree.
 | Which name is shown? | `transactionLabel` | `src/core/people.ts` |
 | Which day does it count on? | `reportedOn`, from `transactionDate` | `src/core/categories.ts`, `src/core/dates.ts` |
 | Is it between own accounts? | `internalTransactionIds` | `src/core/transfers.ts` |
-| What is it worth in CHF or EUR? | `transactionValueIn` | `src/core/fx.ts` |
+| What is it worth in a main currency? | `transactionValueIn` | `src/core/fx.ts` |
 | What was paid back? | `repaidPurchases` | `src/core/people.ts` |
 | Income, expenses, transfers and how they flow | `cashFlows` | `src/core/flows.ts` |
 | Balances over time | `balanceHistory` | `src/core/insights.ts` |
@@ -60,12 +60,19 @@ date. `transactionValueIn` then takes the first of these that exists:
 | 1 | the amount itself | CHF paid, CHF report |
 | 2 | the original amount the statement prints | EUR 20.00 paid with a CHF card, EUR report |
 | 3 | the rate a bank feed gives, if within 3 % of that day's rate | a Revolut payment not yet on a statement |
-| 4 | the ECB rate for the booking date, or the last one up to 7 days before | everything else |
-| - | `undefined` | **no rate**: count it as missing and let the card say so |
+| 4 | that day's rate in the ledger | everything else |
 
-Never turn `undefined` into 0 or 1. Add possibly missing values with `sumKnown`
-(`src/core/money.ts`), which returns `undefined` for the sum. Balances use
-`balanceValueIn` instead: the latest rate up to 31 days old.
+The value always exists, so a report never handles a missing rate:
+
+- `currencies` holds the main currencies, which the user sets. `rates` holds, for each
+  currency of an account, its rates to each main currency: one per day, from the ledger's
+  first day. A day without a new rate repeats the last one. Days after the last use the last.
+- `withRates` (`src/core/fx.ts`) loads them, before new payments or other main
+  currencies are saved. Nothing loads rates at another time.
+- `validateLedger` refuses a ledger in which a pair is missing.
+
+Between two currencies that are not main ones, as in a link, the value goes through the
+first main currency. A balance uses `valueIn` with its day.
 
 ## What counts as spending
 

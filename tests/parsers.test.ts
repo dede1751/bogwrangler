@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { withRates } from "./fixtures";
 import { strToU8, zipSync } from "fflate";
 import { emptyLedger, type PdfLine } from "../src/core/model";
 import { validateLedger } from "../src/core/ledger-state";
@@ -184,14 +185,14 @@ test("a PayPal purchase in another currency counts once, with its conversion pai
     paypalRow("Conversione di valuta generica", "USD", "20,00", "CONV2", "", "PAY1"),
     paypalRow("Saldo di chiusura", "EUR", "0,00", "ZERO1")]);
   const sources = paypalCsv(input("paypal.csv", csv));
-  const ledger = validateLedger({ ...emptyLedger(), sources });
+  const ledger = validateLedger(withRates({ ...emptyLedger(), sources }));
   const [pair] = ledgerTransfers(ledger);
   assert.equal(pair?.confidence, "high");
   const paired = new Set([pair.debitId, pair.creditId]);
   const [purchase, ...others] = allTransactions(ledger).filter((t) => !paired.has(t.id));
   assert.deepEqual(purchase.amount, { minor: -2000, currency: "USD" });
   assert.deepEqual(others, [], "neither the conversion nor the zero balance adds a purchase");
-  assert.equal(transactionValueIn(purchase, "EUR", []), -1900, "valued at what left the euro balance");
+  assert.equal(transactionValueIn(ledger, purchase, "EUR"), -1900, "valued at what left the euro balance");
 });
 
 test("a PayPal conversion pairs only with a leg of the same purchase", () => {
@@ -257,5 +258,5 @@ Trade date;Trade time;Booking date;Value date;Currency;Debit;Credit;Individual a
   assert.deepEqual([salary.dates.started, salary.kind, salary.reference, salary.counterparty?.account], ["2026-01-25", "transfer", "January", "CH0000000000000000000"]);
   assert.deepEqual(Object.keys(blob.balances), ["ubs:current:CHF|2025-12-31", "ubs:current:CHF|2026-01-31"]);
   assert.deepEqual(reconcile(blob).problems, []);
-  validateLedger({ ...emptyLedger(), sources: blob });
+  validateLedger(withRates({ ...emptyLedger(), sources: blob }));
 });

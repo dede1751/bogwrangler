@@ -1,6 +1,6 @@
 import type { DashboardWidget } from "../src/core/dashboard";
 import { shift } from "../src/core/dates";
-import { emptyLedger, type Account, type Annotations, type FxQuote, type Ledger, type PlaceDefinition, type SourceId, type Transaction } from "../src/core/model";
+import { emptyLedger, type Account, type Annotations, type Ledger, type PlaceDefinition, type SourceId, type Transaction } from "../src/core/model";
 import { savePlace } from "../src/core/organize";
 import { findPlace } from "../src/core/gazetteer";
 import { documentBlob, merge, type Blob, type Format } from "../src/core/sources";
@@ -41,13 +41,15 @@ export function blob({ id, source, period, opening, accounts: [account], transac
       { account: account.id, date: period.to, amount: transactions.reduce((total, t) => total + t.amount.minor, opening) }]);
 }
 
-export const ledger = (statements: Fixture[]): Ledger => ({ ...emptyLedger(), sources: merge(...statements.map(blob)) });
+/** Gives every account's currency the same rate each day: 1, or the one given, such as { EURCHF: 0.93 }. */
+export const withRates = (data: Ledger, rates: Record<string, number> = {}): Ledger => ({ ...data, rates: Object.fromEntries(Object.values(data.sources.accounts).map(({ currency }) =>
+  [currency, { from: "2020-01-01", values: Object.fromEntries(data.currencies.filter((main) => main !== currency).map((main) => [main, [rates[currency + main] ?? 1]])) }])) });
+
+export const ledger = (statements: Fixture[], rates?: Record<string, number>): Ledger =>
+  withRates({ ...emptyLedger(), currencies: ["CHF", "EUR"], sources: merge(...statements.map(blob)) }, rates);
 
 /** Annotations holding only these payments' labels. */
 export const labels = (transactions: Annotations["transactions"]): Annotations => ({ categories: {}, rules: {}, transactions });
-
-export const fxQuote = (base: string, quote: string, rate: string, requestedDate = "2026-01-05", rateDate = requestedDate): FxQuote =>
-  ({ base, quote, requestedDate, rateDate, rate, provider: "test" });
 
 /** A dashboard layout of full-width cards. */
 export const rows = (...ids: DashboardWidget[]) => ids.map((id) => ({ id, width: "row" as const }));

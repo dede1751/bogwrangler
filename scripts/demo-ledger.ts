@@ -74,7 +74,7 @@ const away = new Set(trips.flatMap(({ payments }) => payments.filter(([, , , tow
 const days = Array.from({ length: 365 }, (_, day) => shift(from, day));
 const months = [...new Set(days.map((day) => day.slice(0, 7)))];
 
-export async function demoLedger(): Promise<Ledger> {
+export function demoLedger(): Ledger {
   let seed = 2026;
   /** A repeatable random number in a range, by the generator of Park and Miller. */
   function between(low: number, high: number) {
@@ -146,7 +146,7 @@ export async function demoLedger(): Promise<Ledger> {
   }
 
   let ledger: Ledger = { ...emptyLedger(), sources: merge(...blobs),
-    quotes: days.map((day, i) => ({ base: "CHF", quote: "EUR", requestedDate: day, rateDate: day, rate: (1.06 + 0.02 * Math.sin(i / 40)).toFixed(4), provider: "invented" })) };
+    currencies: ["CHF", "EUR"], rates: { CHF: { from: days[0], values: { EUR: days.map((_, i) => 1.06 + 0.02 * Math.sin(i / 40)) } } } };
   for (const place of places) [ledger] = savePlace(ledger, place);
   for (const name of people) [ledger] = ensurePerson(ledger, name);
 
@@ -169,8 +169,8 @@ export async function demoLedger(): Promise<Ledger> {
       ledger = labelPayment(ledger, transactionById(ledger, movement.entry)!, { category: `expense:${category}`, cadence: "once", description: "", trip, month: "" });
     if (name === "Lisbon") ledger = linkTrip(ledger, share.entry, trip);
   }
-  for (const { dinner, receipts } of shared) for (const receipt of receipts) ledger = await linkPayments(ledger, receipt.entry, dinner.entry, "repayment");
-  ledger = await linkPayments(ledger, refund.entry, coat.entry, "refund");
+  for (const { dinner, receipts } of shared) for (const receipt of receipts) ledger = linkPayments(ledger, receipt.entry, dinner.entry, "repayment");
+  ledger = linkPayments(ledger, refund.entry, coat.entry, "refund");
 
   // Every card, so that a new one also shows up here.
   const every = (profile: DashboardProfile) => {
@@ -181,7 +181,7 @@ export async function demoLedger(): Promise<Ledger> {
 }
 
 if (import.meta.main) {
-  const ledger = await demoLedger(), store = openSqlite(process.argv[2]);
+  const ledger = demoLedger(), store = openSqlite(process.argv[2]);
   store.save(0, ledger, ledgerFields);
   store.close();
 }

@@ -10,7 +10,7 @@ import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
 import { validateLedger } from "../src/core/ledger-state";
 import { labelImport } from "../src/core/imports";
-import { isFeed, withFeeds, type Blob } from "../src/core/sources";
+import { isFeed, withFeeds } from "../src/core/sources";
 import { allTransactions } from "../src/core/ledger";
 import { isAgent } from "../src/core/agents";
 import { bankReturn } from "../src/core/banks";
@@ -21,7 +21,7 @@ import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
-import { agentPath, createAgent, uploadPath, type Agent } from "./mcp";
+import { agentPath, createAgent, uploadPath } from "./mcp";
 
 const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -153,7 +153,7 @@ const documentIds = ({ sources }: Ledger) => Object.keys(sources.documents).filt
 type Snapshot = { version: number; ledger: Ledger; data: ReturnType<typeof encodeLedger> };
 
 /** A user's ledger store with the encoded snapshot of its latest revision, and their bank connections. */
-function userLedger(user: string, store: LedgerStore, { hostname, loadRates }: { hostname?: string; loadRates?: (ledger: Ledger) => Promise<Ledger> }) {
+function userLedger(user: string, store: LedgerStore, { hostname, loadRates = withRates }: { hostname?: string; loadRates?: typeof withRates }) {
   let cached: Snapshot | undefined;
   function current() {
     const stored = readable(() => store.read(cached?.version));
@@ -189,29 +189,21 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates }: {
     throw new Error("The shared ledger kept changing. Please try again.");
   }
 
-  /** Saves changed sources with the labels and rates their new payments need, and returns how many payments that added. */
-  async function updateSources(change: (sources: Blob) => Blob) {
-    const { before, after } = await edit((ledger) => {
-      const next = labelImport(validateLedger({ ...ledger, sources: change(ledger.sources) }));
-      return loadRates ? loadRates(next) : next;
-    });
+  /** Saves new payments with the labels and rates they need, and returns how many that added. */
+  async function addPayments(change: (ledger: Ledger) => Ledger) {
+    const { before, after } = await edit((ledger) => loadRates(labelImport(change(ledger))));
     return allTransactions(after).length - allTransactions(before).length;
   }
 
-  /** Loads the rates an import needs or an earlier attempt couldn't get. A save made meanwhile wins, and the next call tries again. */
-  async function retryRates() {
-    const base = current();
-    if (loadRates) commit(base, await loadRates(base.ledger), ["quotes"]);
-  }
-
   const banks = createBanks({
-    load: store.banks, store: store.saveBanks, save: updateSources, callback: hostname && `https://${hostname}${callbackPath}`,
+    load: store.banks, store: store.saveBanks, callback: hostname && `https://${hostname}${callbackPath}`,
+    save: (change) => addPayments((ledger) => ({ ...ledger, sources: change(ledger.sources) })),
   });
   const agent = createAgent({
-    user, edit, ledger: () => current().ledger, previousSources: store.previousSources, saveFile: (bytes) => store.saveFile(hash(bytes), bytes), loadRates: retryRates,
+    user, edit, addPayments, loadRates, ledger: () => current().ledger, previousSources: store.previousSources, saveFile: (bytes) => store.saveFile(hash(bytes), bytes),
     backup: store.backup, bankStatus: banks.status, refreshBank: (bank) => void banks.refresh(bank),
   });
-  return { store, current, commit, retryRates, banks, agent };
+  return { store, current, commit, banks, agent };
 }
 /** Its cause goes to the log. */
 class UnreadableLedger extends Error {
@@ -232,8 +224,8 @@ export function createAppServer(options: {
   auth: Auth;
   /** Who signs users in; a development server has nobody to ask. */
   signIn?: Oidc;
-  /** Adds the exchange rates imported movements need; left out in tests, which stay offline. */
-  loadRates?: (ledger: Ledger) => Promise<Ledger>;
+  /** Loads exchange rates; tests stay offline. */
+  loadRates?: typeof withRates;
 }) {
   const { auth, signIn } = options;
   const ledgers = new Map<string, UserLedger>();
@@ -263,7 +255,7 @@ export function createAppServer(options: {
     response.writeHead(303, { Location: location, "Cache-Control": "no-store", ...(cookie && { "Set-Cookie": cookie }) }).end();
 
   /** Applies a ledger PATCH or an import undo to the revision the request names. */
-  async function write(request: IncomingMessage, response: ServerResponse, { store, current, commit, retryRates }: UserLedger, undo: boolean) {
+  async function write(request: IncomingMessage, response: ServerResponse, { store, current, commit }: UserLedger, undo: boolean) {
     if (!undo && contentType(request) !== "application/json") return reply(response, 415, "Expected application/json.");
     if (!request.headers["if-match"]) return reply(response, 428, "A ledger revision is required.");
     let body = undo ? Buffer.alloc(0) : await readBody(request, maxBodyBytes);
@@ -299,12 +291,11 @@ export function createAppServer(options: {
     if (data === "stale") return reply(response, 412, "The shared ledger has changed.");
     if (!data) return reply(response, 500, saveFailed);
     response.writeHead(204, data.headers(encodingFor(request.headers["accept-encoding"]))).end();
-    // The import is already saved, so a slow or failed rate request never holds it up. Open pages pick the rates up.
-    if (patch.sources) void retryRates().catch((error) => console.error("Could not load rates", error));
   }
 
   /** Passes a request to a user's MCP endpoint, which answers it on its own. */
-  async function serveAgent(request: IncomingMessage, response: ServerResponse, agent: Agent) {
+  async function serveAgent(request: IncomingMessage, response: ServerResponse, { agent, current }: UserLedger) {
+    current(); // an unreadable ledger answers with its own message, which the agent's tools can't give
     const body = await readBody(request, 4 * 1024 * 1024);
     if (!body) return reply(response, 413, "Request is too large.");
     const left = new AbortController(), headers = new Headers();
@@ -335,7 +326,7 @@ export function createAppServer(options: {
     if (!read && !sameOrigin(request)) return reply(response, 403, "Cross-origin requests are not allowed.");
     if (pathname === agentPath) {
       const user = auth.agent(request.headers.authorization);
-      return user ? serveAgent(request, response, ledgerOf(user).agent) : reply(response, 401, "An agent token is required.");
+      return user ? serveAgent(request, response, ledgerOf(user)) : reply(response, 401, "An agent token is required.");
     }
     if (pathname.startsWith(uploadPath)) {
       // The address is the permission: the MCP endpoint hands it out for one import.
@@ -504,8 +495,7 @@ export function createAppServer(options: {
   // Longer than a proxy keeps an idle connection, which is an hour for Envoy, so it never sends a save on one closing here.
   server.keepAliveTimeout = 65 * 60_000;
   const fetching = setInterval(() => {
-    for (const { banks, retryRates } of ledgers.values())
-      void banks.tick().then(retryRates).catch((error) => console.error("Could not fetch from banks or load rates", error));
+    for (const { banks } of ledgers.values()) void banks.tick().catch((error) => console.error("Could not fetch from banks", error));
   }, 5 * 60_000).unref();
   server.once("close", () => { clearInterval(fetching); [...ledgers.keys()].forEach(closeLedger); auth.close(); });
   return server;
@@ -532,7 +522,7 @@ if (import.meta.main) {
   setDefaultAutoSelectFamilyAttemptTimeout(5000);
   const server = createAppServer({
     ledgerPath: (user) => join(data, "users", user, "ledger.sqlite"), staticRoot: join(root, "dist"), mapsRoot: join(data, "maps"),
-    hostname: publicUrl && new URL(publicUrl).hostname, loadRates: withRates, auth: openAuth(join(data, "auth.sqlite"), devUser), signIn,
+    hostname: publicUrl && new URL(publicUrl).hostname, auth: openAuth(join(data, "auth.sqlite"), devUser), signIn,
   }).listen(port, bind, () => console.log(`bogwrangler running at http://${bind}:${port}, data in ${data}`));
   // Finishes open requests and closes the ledgers. As a container's first process, Node would otherwise ignore the signal.
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {

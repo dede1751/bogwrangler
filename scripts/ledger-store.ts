@@ -7,7 +7,7 @@ import { emptyLedger, type Ledger } from "../src/core/model";
 import type { BankState } from "./banks";
 
 export type LedgerField = keyof Ledger;
-export const ledgerFields = ["sources", "quotes", "transferDecisions", "transferLinks", "transferRules", "annotations", "connections", "dashboard", "dashboardOptions", "trips", "places"] as const satisfies LedgerField[];
+export const ledgerFields = ["sources", "currencies", "rates", "transferDecisions", "transferLinks", "transferRules", "annotations", "connections", "dashboard", "dashboardOptions", "trips", "places"] as const satisfies LedgerField[];
 
 export interface LedgerStore {
   read(known?: number): { revision: number; ledger: Ledger } | undefined;

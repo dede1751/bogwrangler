@@ -57,14 +57,8 @@ export interface TransferCandidate {
   /** Transaction key of the outgoing leg when the user linked this pair. */
   link?: string;
 }
-export interface FxQuote {
-  base: string;
-  quote: string;
-  requestedDate: string;
-  rateDate: string;
-  rate: string;
-  provider: string;
-}
+/** What one unit of a currency was worth in each main currency, for every day since `from`. Days without a new rate repeat the last one. */
+export interface RateHistory { from: string; values: Record<string, number[]> }
 export type Direction = "income" | "expense";
 export type SpendingGroup = "essential" | "non-essential";
 /** "advance" is monthly, paid around the start of the month it is for. */
@@ -92,7 +86,10 @@ export interface Ledger {
   /** User-linked transfers, from the outgoing transaction key to the incoming one. */
   transferLinks?: Record<string, string>;
   transferRules?: TransferRule[];
-  quotes: FxQuote[];
+  /** The main currencies, which every amount can be shown in; the first is the default. */
+  currencies: string[];
+  /** Per currency of an account, its rates to the main currencies. `validateLedger` refuses a ledger that lacks some. */
+  rates: Record<string, RateHistory>;
   annotations?: Annotations;
   dashboard?: DashboardLayouts;
   /** Each profile's default card variants, chosen in the layout editor. */
@@ -127,4 +124,4 @@ export interface Repayment {
   settled: number;
 }
 export interface TransactionConnection { personId?: string; businessId?: string; repayments?: Repayment[] }
-export const emptyLedger = (): Ledger => ({ schemaVersion: 2, sources: emptyBlob(), transferDecisions: {}, quotes: [] });
+export const emptyLedger = (): Ledger => ({ schemaVersion: 2, sources: emptyBlob(), transferDecisions: {}, currencies: ["EUR"], rates: {} });

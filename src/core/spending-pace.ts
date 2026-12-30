@@ -13,10 +13,8 @@ export function spendingPace(
     const covered = coverageThrough(period, ranges);
     const through = covered < today ? covered : today;
     if (through < period.from || (index > 0 && through !== period.to)) return { key, issue: "No statement coverage" };
-    const { daily, missing } = dailyExpenses(ledger, { ...period, to: through }, currency, source, basis, data, category);
-    if (missing) return { key, issue: "Exchange rates needed" };
     let total = 0;
-    return { key, values: [0, ...daily.map(amount => total += amount)] };
+    return { key, values: [0, ...dailyExpenses(ledger, { ...period, to: through }, currency, source, basis, data, category).map(amount => total += amount)] };
   });
   const [selected, previous] = months;
   const history = months.slice(1).flatMap(month => month.values ? [month.values] : []);
@@ -37,14 +35,13 @@ export function spentBy({ year, values }: YearPace, date: string) {
 
 /**
  * Cumulative daily spending of a year and of each earlier year that statements cover completely, latest first. The
- * ledger's first year starts with its statements, and `missing` lists the years that need exchange rates.
+ * ledger's first year starts with its statements.
  */
 export function yearlyPace(
   year: string, category: string, today: string, ledger: FlowArgs[0], currency: string,
   source: FlowArgs[3], basis: FlowArgs[4], data: FlowArgs[5],
 ) {
   const ranges = sortedCoverage(ledger, source);
-  const missing: string[] = [];
   const pace = (key: string, complete: boolean): YearPace | undefined => {
     const period = reportingPeriod(key);
     const first = ranges.find(({ to }) => to >= period.from)?.from ?? "9999";
@@ -52,10 +49,8 @@ export function yearlyPace(
     const covered = coverageThrough({ from, to: period.to }, ranges);
     const through = covered < today ? covered : today;
     if (through < from || complete && (from > period.from || through < period.to)) return;
-    const { daily, missing: unknown } = dailyExpenses(ledger, { ...period, to: through }, currency, source, basis, data, category);
-    if (unknown) return void missing.push(key);
     let total = 0;
-    return { year: key, from, through, values: [0, ...daily.map(amount => total += amount)] };
+    return { year: key, from, through, values: [0, ...dailyExpenses(ledger, { ...period, to: through }, currency, source, basis, data, category).map(amount => total += amount)] };
   };
   const selected = pace(year, false);
   const earlier: YearPace[] = [];
@@ -63,5 +58,5 @@ export function yearlyPace(
     const line = pace(String(key), true);
     if (line) earlier.push(line);
   }
-  return { year, selected, earlier, missing };
+  return { selected, earlier };
 }

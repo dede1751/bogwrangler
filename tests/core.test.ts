@@ -1,7 +1,8 @@
 import { categories, saveCategory, removeCategory, mergeAnnotations } from "../src/core/categories";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { convert, format } from "../src/core/money";
+import { convert } from "../src/core/fx";
+import { format } from "../src/core/money";
 import { emptyLedger } from "../src/core/model";
 import { validateLedger } from "../src/core/ledger-state";
 import { cashFlowAmount, joinMovements, sourceIssues } from "../src/core/ledger";
@@ -12,13 +13,16 @@ import { blob, ledger, movement as transaction, statement, type Fixture } from "
 
 const transfers = (statements: Fixture[]) => findTransfers(ledger(statements));
 
-test("FX uses decimal rational rounding symmetrically and rejects invalid amounts and rates", () => {
-  assert.equal(convert(105, "0.90"), 95);
-  assert.equal(convert(-105, "0.90"), -95);
-  assert.equal(convert(10000, "0.93458"), 9346);
-  assert.equal(convert(-1, "0.1"), 0);
-  for (const [value, rate] of [[100, "NaN"], [100, "-1"], [1.5, "1"], [1, "9".repeat(400)]] as const)
-    assert.throws(() => convert(value, rate));
+test("converting rounds half a cent away from zero, also where the product falls just short of it", () => {
+  assert.deepEqual([convert(105, 0.9), convert(-105, 0.9), convert(35, 0.9), convert(10000, 0.93458), convert(-1, 0.1)], [95, -95, 32, 9346, 0]);
+});
+test("a ledger needs main currencies with known rates, and each account's rates to all of them", () => {
+  const data = ledger([statement("a", [transaction("out", "a", -100, "NOK")])]);
+  validateLedger(data);
+  for (const currencies of [[], ["EUR", "EUR"], ["XXX"]]) assert.throws(() => validateLedger({ ...data, currencies }), /Invalid main currencies/);
+  assert.throws(() => validateLedger({ ...data, currencies: ["CHF", "USD"] }), /no exchange rates from NOK to USD/);
+  assert.throws(() => validateLedger({ ...data, rates: {} }), /no exchange rates from NOK to CHF/);
+  assert.throws(() => validateLedger({ ...data, rates: { NOK: { from: "2026-01-01", values: { CHF: [0], EUR: [1] } } } }), /Invalid exchange rates/);
 });
 test("opposite payments are not assumed to be internal", () => {
   const a = statement("a", [transaction("out", "a", -100, "CHF", "payment")]);

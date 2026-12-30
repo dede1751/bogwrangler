@@ -99,7 +99,7 @@ export function enhanceSelects(root: HTMLElement) {
     wrapper.className = "select-control";
     const trigger = document.createElement("button");
     trigger.type = "button";
-    trigger.className = "select-trigger";
+    trigger.className = `select-trigger ${select.className}`;
     // Focus returns to a trigger by its select's id or data-focus after a render, so it gets no id of its own.
     if (select.id) trigger.id = `${select.id}-toggle`;
     if (select.dataset.focus) trigger.dataset.focus = `${select.dataset.focus}:toggle`;
