@@ -334,7 +334,7 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       return { removed: Object.values(before.sources.documents).filter(({ id }) => !after.sources.documents[id]).map(({ filename }) => filename) };
     });
 
-    write("refresh_bank", "Fetches new payments from a connected bank. Banks allow only a few such fetches a day and reading already makes one every 12 hours, so use it only when asked. Connecting a bank needs the app.",
+    write("refresh_bank", "Fetches new payments from a connected bank. Banks allow only a few such fetches a day and reading already makes one every 4 hours, so use it only when asked. Connecting a bank needs the app.",
       { bank: z.enum(bankIds) }, async ({ bank }) => {
         const login = access.banks.status().logins[bank];
         if (!login || login.ended) throw new Error(`Connect ${sourceLabels[bank]} in the app first.`);

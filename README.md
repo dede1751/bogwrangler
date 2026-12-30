@@ -33,7 +33,7 @@ Everyone the provider lets in gets a ledger of their own, named after the token'
 
 ### Bank connections (optional)
 
-Bogwrangler can fetch Intesa Sanpaolo, PayPal and Revolut payments through [Enable Banking](https://enablebanking.com), which is free for your own accounts. It does so when you or an agent use it, at most every 12 hours. Open **Settings** in the menu and follow the steps:
+Bogwrangler can fetch Intesa Sanpaolo, PayPal and Revolut payments through [Enable Banking](https://enablebanking.com), which is free for your own accounts. It does so when you or an agent use it, at most every 4 hours. Open **Settings** in the menu and follow the steps:
 
 1. Register a production app at Enable Banking with the redirect URL shown, letting the browser generate the key.
 2. Link your accounts to the app there.

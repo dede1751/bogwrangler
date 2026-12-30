@@ -156,7 +156,7 @@ test("setup accepts only the key of an active production app that returns here",
   assert.ok(!JSON.stringify(banks.status()).includes("PRIVATE"));
 });
 
-test("a bank login works once, fetches every page, and is due again after 12 hours", async () => {
+test("a bank login works once, fetches every page, and is due again after 4 hours", async () => {
   const { env, banks, login, intesa } = connections();
   await banks.setup(`${id}.pem`, pem);
   const url = await login();
@@ -169,7 +169,7 @@ test("a bank login works once, fetches every page, and is due again after 12 hou
   env.calls = []; env.browsers = [];
   await banks.fetchDue();
   assert.equal(env.calls.length, 0);
-  env.now += 12 * 36e5;
+  env.now += 4 * 36e5;
   // Two requests at once share one fetch, and both wait for it.
   await Promise.all([banks.fetchDue(), banks.fetchDue()]);
   assert.equal(env.calls.filter((call) => call.includes("/balances")).length, 1);
@@ -196,7 +196,7 @@ test("a failed fetch waits like any other, and an ended login stops them until y
   await banks.setup(`${id}.pem`, pem);
   await login();
   env.fail = "ASPSP_ERROR";
-  env.now += 12 * 36e5;
+  env.now += 4 * 36e5;
   await banks.fetchDue();
   assert.equal(intesa().error, "The bank refused.");
   env.calls.length = 0;

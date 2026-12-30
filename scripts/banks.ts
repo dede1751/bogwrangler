@@ -183,12 +183,12 @@ export function createBanks({ load, store, save, callback, call = request, now =
       // The bank forgets the login on its own in time, so a failure here changes nothing.
       if (app && connection && callback) await call(app, "DELETE", `/sessions/${connection.session}`).catch(() => {});
     },
-    /** Starts a fetch from each bank not asked for 12 hours, and waits for all that run. */
+    /** Starts a fetch from each bank not asked for 4 hours, and waits for all that run. */
     fetchDue() {
       const { connections } = read();
       for (const bank of banks) {
         const connection = connections[bank];
-        if (connection && daysLeft(connection, now()) && (connection.asked ?? 0) + 12 * hour <= now()) void refresh(bank);
+        if (connection && daysLeft(connection, now()) && (connection.asked ?? 0) + 4 * hour <= now()) void refresh(bank);
       }
       return Promise.all(running.values());
     },
