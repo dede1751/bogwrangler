@@ -19,10 +19,9 @@ import { saveDashboard } from "../src/core/dashboard";
 import { DatabaseSync } from "node:sqlite";
 import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
-import { merge } from "../src/core/sources";
 import { previewImport, undoImport } from "../src/core/ledger-state";
 import { blob, ledger, movement, statement, rows, withRates } from "./fixtures";
-import { loadLedger, updateLedger } from "../src/core/storage";
+import { loadFileIds, loadLedger, readStatement, saveImport, updateLedger } from "../src/core/storage";
 import { internalTransactionIds } from "../src/core/transfers";
 import { saveBusiness, savePerson } from "../src/core/people";
 
@@ -544,9 +543,9 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   const { base, url, databasePath, ledgerPath, staticRoot, authPath, openStore, cookieOf, patch, revision } = await fixture(t);
   const bytes = Buffer.from("Date;Amount\n"), id = createHash("sha256").update(bytes).digest("hex");
   assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100, "EUR")])]).sources })).status, 204);
-  assert.equal((await fetch(base + "/api/files", { method: "POST", body: bytes })).status, 204);
   assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200, "EUR")])]).sources, categories: equipment.categories })).status, 204);
   const store = openStore(username);
+  store.saveFile(id, bytes);
   store.saveBanks({ app: { id: "app", key: "SECRET" }, pending: {}, connections: {} });
   store.close();
   const saved = await (await fetch(url)).json();
@@ -661,52 +660,67 @@ test("undo takes the last import out again, keeps the decision on a transfer it 
   await assert.rejects(updateLedger((current) => undoImport(current, both.sources.imports[1].added)), /Another device changed the imports/);
 });
 
-test("an import's original files are kept in the ledger's database, downloadable by their owner, until it is undone", async (t) => {
-  const { base, patch } = await fixture(t);
-  const bytes = Buffer.from("Date;Amount\n2026-01-01;1.00\n"), id = createHash("sha256").update(bytes).digest("hex");
-  const save = () => fetch(base + "/api/files", { method: "POST", body: bytes });
-  const ids = async () => (await fetch(base + "/api/files")).json();
-  const first = ledger([statement("first", [movement("a", "bank", -100, "EUR")])]).sources, second = ledger([statement(id, [movement("b", "savings", 100, "EUR")])]).sources;
-  second.documents[id].filename = "UBS account 2026-01-01 to 2026-01-31.csv";
-  await patch({ sources: first });
-  assert.equal((await save()).status, 204);
-  assert.equal((await save()).status, 204);
-  assert.equal((await fetch(`${base}/api/files/${id}`)).status, 404); // not in the ledger yet
-  await updateLedger((current) => withRates(previewImport(current, [second]).ledger));
-  const file = await fetch(`${base}/api/files/${id}`);
-  assert.match(file.headers.get("Content-Disposition")!, /^attachment; filename\*=UTF-8''UBS%20account/);
-  assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
-  assert.deepEqual(await ids(), [id]);
+/** A Revolut export of one purchase, whose name holds the days it covers. */
+const revolutFile = (month: string, shop: string) => new File([`Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance
+Card Payment,Current,${month}-03 10:00:00,${month}-04 11:00:00,${shop},-7.50,0.00,CHF,COMPLETED,492.50
+`], `account-statement_${month}-01_${month}-28_en-us_x.csv`);
+
+test("the browser reviews a statement, imports it with its drafted labels and original, and can send it again", async (t) => {
+  const { base } = await fixture(t);
+  const file = revolutFile("2026-01", "Bakery");
+  await assert.rejects(readStatement(new File(["not a statement"], "notes.csv")), /format not recognized/);
+  const review = previewImport(await loadLedger(), [(await readStatement(file))!]);
+  const [{ id: payment }] = review.newTransactions, [id] = Object.keys(review.ledger.sources.documents);
+  assert.deepEqual(allTransactions(await loadLedger()), [], "a review saves nothing");
+  const draft = { annotations: { [payment]: { category: "expense:groceries", cadence: "once" as const, tripId: "trip:1" } }, trips: { "trip:1": "Lakes" } };
+  const { ledger: saved, skipped } = await saveImport([file], draft);
+  assert.deepEqual([saved.annotations[payment], saved.trips, skipped], [draft.annotations[payment], draft.trips, 0]);
+  const download = await fetch(`${base}/api/files/${id}`);
+  assert.match(download.headers.get("Content-Disposition")!, /^attachment; filename\*=UTF-8''Revolut%20CHF/);
+  assert.equal(await download.text(), await file.text());
+  await assert.rejects(readStatement(file), /already imported/);
+  // The answer to a save can get lost, and the user then saves again.
+  assert.deepEqual((await saveImport([file], draft)).ledger, saved);
   await updateLedger((current) => undoImport(current));
-  assert.deepEqual(await ids(), []);
+  assert.deepEqual(await loadFileIds(), []);
 });
 
-test("overlapping imports keep both statements and the original uploaded before the conflict", async (t) => {
-  const { base, patch, signed } = await fixture(t);
-  const bytes = new TextEncoder().encode("first upload"), id = createHash("sha256").update(bytes).digest("hex");
-  const first = ledger([statement(id, [movement("a", "bank", -100, "EUR")])]).sources;
-  const second = ledger([statement("second", [movement("b", "savings", 200, "EUR")])]).sources;
+test("a file imported before without its original only adds the original", async (t) => {
+  const { patch } = await fixture(t);
+  const file = revolutFile("2026-01", "Bakery"), { sources } = previewImport(await loadLedger(), [(await readStatement(file))!]).ledger;
+  assert.equal((await patch({ sources, rates: withRates({ ...emptyLedger(), sources }).rates })).status, 204);
+  assert.equal(await readStatement(file), undefined);
+  assert.deepEqual(await loadFileIds(), Object.keys(sources.documents));
+});
+
+test("an import that another save overtakes keeps both, and its original", async (t) => {
+  let overtake: (() => Promise<unknown>) | undefined;
+  await fixture(t, { loadRates: async (ledger) => {
+    const save = overtake;
+    overtake = undefined;
+    await save?.();
+    return withRates(ledger);
+  } });
   await loadLedger();
-  let uploads = 0;
-  signed!.fetch.mock.mockImplementation(async (input, init) => {
-    const response = await signed!.send(input, init);
-    if (input === "/api/files" && ++uploads === 1) assert.equal((await patch({ sources: second })).status, 204);
-    return response;
-  });
-  const saved = await updateLedger(current => ({ ...current, sources: merge(current.sources, first) }), [bytes]);
-  assert.deepEqual(saved.sources, merge(second, first));
-  assert.equal(await (await fetch(`${base}/api/files/${id}`)).text(), "first upload");
+  overtake = () => saveImport([revolutFile("2026-02", "Florist")], {});
+  const { ledger: saved } = await saveImport([revolutFile("2026-01", "Bakery")], {});
+  assert.deepEqual(allTransactions(saved).map(({ description }) => description).sort(), ["Bakery", "Florist"]);
+  assert.deepEqual((await loadFileIds()).sort(), Object.keys(saved.sources.documents).sort());
 });
 
 test("the originals of replaced files stay for exactly five imports", async (t) => {
-  const { base } = await fixture(t);
+  const { base, openStore } = await fixture(t);
+  await loadLedger();
+  const store = openStore(username);
+  t.after(() => store.close());
   const id = (n: number) => createHash("sha256").update(String(n)).digest("hex");
   const files = async () => (await fetch(base + "/api/files")).json();
   // Each file covers the days of the one before, so it replaces it.
   const replace = async (n: number) => {
     const file = blob(statement(id(n), [movement("a", "bank", -100, "EUR")]));
     file.documents[id(n)].generated = `2026-02-0${n + 1}`;
-    return updateLedger((current) => withRates(previewImport(current, [file]).ledger), [new TextEncoder().encode(String(n))]);
+    await updateLedger((current) => withRates(previewImport(current, [file]).ledger));
+    store.saveFile(id(n), new TextEncoder().encode(String(n)));
   };
   for (let n = 0; n <= 5; n++) await replace(n);
   assert.deepEqual((await files()).sort(), [0, 1, 2, 3, 4, 5].map(id).sort());

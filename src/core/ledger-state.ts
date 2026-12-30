@@ -2,7 +2,7 @@ import { isRecord, isSourceId, isTransactionKey, type Annotation, type Ledger, t
 import { isDashboardLayouts, isWidgetOptions } from "./dashboard";
 import { isDate } from "./dates";
 import { accountIndex, allTransactions, editedKeys, transactionById } from "./ledger";
-import { addStatements, isFormat, removeLastImport, type Blob, type RawAccount } from "./sources";
+import { addStatements, changes, collisions, isFormat, removeLastImport, type Blob, type RawAccount } from "./sources";
 import { isBusinessLocation, isNamed, validateRepayments } from "./people";
 import { internalTransactionIds, isTransferRule } from "./transfers";
 import { annotationValidator, directions, isCategoryIcon, isDirection, isPerson, isSpendingGroup, permanentCategories, transactionDescriptionLimit } from "./categories";
@@ -96,6 +96,12 @@ export function previewImport(ledger: Ledger, blobs: Blob[]) {
   return { ledger: next, newTransactions: allTransactions(next).filter(({ id }) => !transactionById(ledger, id)) };
 }
 
+/** What imported blobs add and change, to look at before they are saved. */
+export function reviewImport(ledger: Ledger, blobs: Blob[]) {
+  const preview = previewImport(ledger, blobs), { sources } = preview.ledger;
+  return { ...preview, ...changes(ledger.sources, sources), twins: collisions(sources).length - collisions(ledger.sources).length };
+}
+
 /** The ledger without its last import, which must still be the one that added the files in `shown`. Labels stay. */
 export function undoImport(ledger: Ledger, shown?: string[]): Ledger {
   const last = ledger.sources.imports.at(-1);
@@ -108,8 +114,10 @@ export function undoImport(ledger: Ledger, shown?: string[]): Ledger {
   }
 }
 
-/** Applies labels drafted during import review to their transactions; labels saved meanwhile win. */
-export function applyImportDraft(ledger: Ledger, draft: Ledger["annotations"] = {}, trips: Ledger["trips"] = {}) {
+/** Labels drafted during import review, and the trips made for them. */
+export type ImportDraft = Partial<Pick<Ledger, "annotations" | "trips">>;
+/** Applies drafted labels to their transactions; labels saved meanwhile win. */
+export function applyImportDraft(ledger: Ledger, { annotations: draft = {}, trips = {} }: ImportDraft) {
   const added: [string, Annotation][] = [], usedTrips = { ...ledger.trips };
   for (const [key, annotation] of Object.entries(draft)) {
     if (!transactionById(ledger, key) || ledger.annotations[key]?.category !== undefined) continue;

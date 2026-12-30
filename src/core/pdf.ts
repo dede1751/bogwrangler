@@ -2,8 +2,8 @@ import type { PdfLine, PdfCell } from "./model";
 
 export async function extractPdf(bytes: Uint8Array): Promise<PdfLine[]> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  if (typeof window !== "undefined")
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")).default;
+  // Without this, pdf.js looks for its worker in a file next to the server's bundle.
+  Object.assign(globalThis, { pdfjsWorker: await import("pdfjs-dist/legacy/build/pdf.worker.mjs") });
   const task = pdfjs.getDocument({ data: bytes, useSystemFonts: true });
   const lines: PdfLine[] = [];
   try {

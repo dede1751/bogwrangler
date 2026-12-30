@@ -16,6 +16,10 @@ ledger.sources ── entries() ─► allTransactions()        src/core/sources
         merges what the documents say, each time the ledger loads
 ```
 
+The server reads and saves files, for the browser and for agents, with `readStatement` and
+`saveImport` in `scripts/server.ts`. The review computes what a file adds with `reviewImport`
+(`src/core/ledger-state.ts`), in the browser or in `review_import`, and saves nothing.
+
 Nothing after the parser knows about file formats, and nothing before
 `entries` is a payment yet. The server also keeps every original file, so once a
 parser is fixed the user can import the same files again and get everything back.

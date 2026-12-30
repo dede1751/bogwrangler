@@ -8,7 +8,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
-import { validateLedger } from "../src/core/ledger-state";
+import { applyImportDraft, previewImport, validateLedger, type ImportDraft } from "../src/core/ledger-state";
 import { labelImport } from "../src/core/imports";
 import { allTransactions } from "../src/core/ledger";
 import { isAgent } from "../src/core/agents";
@@ -21,7 +21,8 @@ import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
-import { agentPath, createAgent, uploadPath } from "./mcp";
+import { parse } from "../src/sources";
+import { agentPath, createAgent, uploadPath, type Statement } from "./mcp";
 
 const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -147,6 +148,11 @@ const json = (response: ServerResponse, status: number, body: unknown) =>
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(body));
 const reply = (response: ServerResponse, status: number, message: string) => json(response, status, { error: message });
 
+async function parseFile(file: File): Promise<Statement> {
+  const bytes = new Uint8Array(await file.arrayBuffer()), id = hash(bytes);
+  return { id, bytes, blob: await parse({ filename: file.name, bytes, id }) };
+}
+
 type Snapshot = { version: number; ledger: Ledger; data: ReturnType<typeof encodeLedger> };
 
 /** A user's ledger store with the encoded snapshot of its latest revision, and their bank connections. */
@@ -190,15 +196,34 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
     return allTransactions(after).length - allTransactions(before).length;
   }
 
+  /** What a new statement file holds, or nothing when it was imported before without its original, which is then kept. */
+  async function readStatement(file: File) {
+    const statement = await parseFile(file), { id, bytes } = statement;
+    if (!current().ledger.sources.documents[id]) return statement;
+    if (store.file(id)) throw new Error("This file is already imported.");
+    store.saveFile(id, bytes);
+  }
+
+  /** Imports statements with the labels drafted for them. Files imported before add nothing, so a save whose answer was lost can go again. */
+  async function saveImport(statements: Statement[], draft: ImportDraft = {}) {
+    let skipped = 0;
+    const added = await addPayments((ledger) => {
+      const result = applyImportDraft(previewImport(ledger, statements.map(({ blob }) => blob)).ledger, draft);
+      skipped = result.skipped;
+      return result.ledger;
+    });
+    for (const { id, bytes } of statements) store.saveFile(id, bytes);
+    return { added, skipped };
+  }
+
   const banks = createBanks({
     load: store.banks, store: store.saveBanks, callback: hostname && `https://${hostname}${callbackPath}`,
     save: (change) => addPayments((ledger) => ({ ...ledger, sources: change(ledger.sources) })),
   });
   const agent = createAgent({
-    user, edit, addPayments, loadRates, ledger: () => current().ledger, saveFile: (bytes) => store.saveFile(hash(bytes), bytes),
-    backup: store.backup, banks,
+    user, edit, readStatement, saveImport, loadRates, ledger: () => current().ledger, backup: store.backup, banks,
   });
-  return { store, current, commit, banks, agent };
+  return { store, current, commit, readStatement, saveImport, banks, agent };
 }
 /** Its cause goes to the log. */
 class UnreadableLedger extends Error {
@@ -301,7 +326,7 @@ export function createAppServer(options: {
     const host = URL.canParse(`http://${request.headers.host}`) && new URL(`http://${request.headers.host}`).hostname;
     if (!host || !hosts.has(host)) return reply(response, 403, "Host is not allowed.");
     const read = request.method === "GET" || request.method === "HEAD";
-    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], "/api/backup": ["GET", "PUT"], "/api/files": ["GET", "HEAD", "POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
+    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], "/api/backup": ["GET", "PUT"], "/api/import": ["POST"], "/api/import/review": ["POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
       (pathname.startsWith("/api/agents/") || pathname.startsWith("/api/banks/") && pathname !== callbackPath ? ["POST"] : pathname.startsWith(uploadPath) ? ["PUT"] : ["GET", "HEAD"]);
     if (!methods.includes(request.method ?? "")) return reply(response, 405, "Method is not allowed.");
     if (!read && !sameOrigin(request)) return reply(response, 403, "Cross-origin requests are not allowed.");
@@ -317,7 +342,7 @@ export function createAppServer(options: {
       const bytes = await readBody(request, maxBodyBytes);
       if (!bytes) return reply(response, 413, "Request is too large.");
       try {
-        return json(response, 200, await agent.upload(key, decodeURIComponent(name), new Uint8Array(bytes)));
+        return json(response, 200, await agent.upload(key, new File([bytes], decodeURIComponent(name))));
       } catch (error) {
         return reply(response, 422, error instanceof Error ? error.message : "The file could not be read.");
       }
@@ -402,13 +427,20 @@ export function createAppServer(options: {
         throw error;
       }
     }
-    if (pathname === "/api/files") {
-      if (read) return json(response, 200, ledger.store.fileIds());
+    if (pathname === "/api/import" || pathname === "/api/import/review") {
       const body = await readBody(request, maxBodyBytes);
       if (!body) return reply(response, 413, "Request is too large.");
-      ledger.store.saveFile(hash(body), body);
-      return response.writeHead(204, { "Cache-Control": "no-store" }).end();
+      try {
+        const form = await new Response(body, { headers: { "Content-Type": request.headers["content-type"] ?? "" } }).formData(), files = form.getAll("file") as File[];
+        if (pathname === "/api/import/review") return json(response, 200, { blob: (await ledger.readStatement(files[0]))?.blob });
+        const statements: Statement[] = [];
+        for (const file of files) statements.push(await parseFile(file)); // all at once would take much more memory
+        return json(response, 200, await ledger.saveImport(statements, JSON.parse(String(form.get("draft")))));
+      } catch (error) {
+        return reply(response, 422, error instanceof Error ? error.message : "The file could not be read.");
+      }
     }
+    if (pathname === "/api/files") return json(response, 200, ledger.store.fileIds());
     if (pathname.startsWith("/api/files/")) {
       const id = pathname.slice("/api/files/".length), document = ledger.current().ledger.sources.documents[id];
       const bytes = document && ledger.store.file(id);

@@ -7,8 +7,6 @@ import { revolutCsv, revolutPdf } from "./revolut";
 import { ubsCardCsv, ubsCsv } from "./ubs";
 import { wiseCsv } from "./wise";
 
-export { sha256 } from "./common";
-
 /** Reads any supported statement file into a blob, choosing the parser from the file's own content. */
 export async function parse(input: Input): Promise<Blob> {
   const head = new TextDecoder().decode(input.bytes.subarray(0, 400));
@@ -24,12 +22,3 @@ export async function parse(input: Input): Promise<Blob> {
   else if (head.startsWith('"TransferWise ID"')) return wiseCsv(input);
   throw new Error("Statement format not recognized. Use a Revolut, UBS, Intesa, Wise or PayPal export.");
 }
-
-/** Reads several files. Each result is a blob or the reason the file could not be read. */
-export const parseAll = (inputs: Input[]) => Promise.all(inputs.map(async (input) => {
-  try {
-    return { input, result: await parse(input) };
-  } catch (error) {
-    return { input, result: error instanceof Error ? error : new Error(String(error)) };
-  }
-}));

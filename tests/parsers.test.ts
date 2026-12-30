@@ -9,7 +9,7 @@ import { isoDate, kindOf, minor, type Input } from "../src/sources/common";
 import { revolutCsv, revolutPdf } from "../src/sources/revolut";
 import { intesaPdf, intesaXlsx } from "../src/sources/intesa";
 import { ubsCardCsv } from "../src/sources/ubs";
-import { parse, parseAll } from "../src/sources";
+import { parse } from "../src/sources";
 import { wiseCsv } from "../src/sources/wise";
 import { paypalCsv } from "../src/sources/paypal";
 import { allTransactions } from "../src/core/ledger";
@@ -219,11 +219,10 @@ const chfStatement = (iban: string) => pdfFile([["CHF Statement", 43], ["Generat
   ["Account transactions from January 1, 2026 to January 31, 2026", 43]]);
 
 test("Revolut CSVs and extensionless PDFs share one account across an IBAN change", async () => {
-  const results = await parseAll([
+  const merged = merge(...await Promise.all([
     input("old", chfStatement("IT00OLD")), input("new", chfStatement("CH00NEW")),
     input("account-statement_2026-01-01_2026-01-31_en-us_x.csv", `\uFEFF${revolutCsvText}`),
-  ]);
-  const merged = merge(...results.map(({ result }) => { if (result instanceof Error) throw result; return result; }));
+  ].map(parse)));
   assert.deepEqual(Object.values(merged.documents).map(d => d.format).sort(), ["revolut-csv", "revolut-pdf", "revolut-pdf"]);
   assert.deepEqual([...accounts(merged).values()].map(({ id, identifiers }) => [id, identifiers]), [["revolut:current:CHF", ["CH00NEW", "IT00OLD"]]]);
 });

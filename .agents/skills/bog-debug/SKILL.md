@@ -103,7 +103,7 @@ The app or its container is down: `bog-deploy`, "When it is down".
 |---|---|---|
 | Server tests fail with `EPERM` or `EACCES` on `listen` | a sandbox forbids local ports | allow them for this command; don't skip the tests |
 | `Cannot find module '../scripts/...'` in the image build only | the file is missing from `.dockerignore`, which lists what the image may contain | add `!scripts/<file>.ts` |
-| The build works, the bundled server crashes at start | a package loads a file at runtime that esbuild didn't bundle | import it explicitly, as `scripts/mcp.ts` does with the pdf.js worker |
+| The build works, the bundled server crashes at start | a package loads a file at runtime that esbuild didn't bundle | import it explicitly, as `src/core/pdf.ts` does with the pdf.js worker |
 | `tsc` errors in files you didn't touch | another session's unfinished work | `git status`; tell the user, don't fix it for them |
 
 ## 7. Fix it
