@@ -117,11 +117,7 @@ function connections() {
   };
   const banks = createBanks({
     load: () => env.state && structuredClone(env.state), store: (state) => { env.state = structuredClone(state); }, callback, now: () => env.now,
-    async save(change) {
-      const before = entries(env.sources).length;
-      env.sources = change(env.sources);
-      return entries(env.sources).length - before;
-    },
+    save: async (change) => { env.sources = change(env.sources); },
     async call(_, method, path, body: any, browser) {
       env.calls.push(`${method} ${path}`);
       if (path === "/application") return env.app;
@@ -163,7 +159,7 @@ test("setup accepts only the key of an active production app that returns here",
   assert.ok(!JSON.stringify(banks.status()).includes("PRIVATE"));
 });
 
-test("a bank login works once, fetches every page, and then runs twice a day in the background", async () => {
+test("a bank login works once, fetches every page, and is due again after 12 hours", async () => {
   const { env, banks, login, intesa } = connections();
   await banks.setup(`${id}.pem`, pem);
   const url = await login();
@@ -174,13 +170,15 @@ test("a bank login works once, fetches every page, and then runs twice a day in 
   await assert.rejects(banks.finish("?code=code&state=__proto__"), /already used/);
 
   env.calls = []; env.browsers = [];
-  await banks.tick();
+  await banks.fetchDue();
   assert.equal(env.calls.length, 0);
-  env.now += 13 * 36e5;
-  await banks.tick();
+  env.now += 12 * 36e5;
+  // Two requests at once share one fetch, and both wait for it.
+  await Promise.all([banks.fetchDue(), banks.fetchDue()]);
+  assert.equal(env.calls.filter((call) => call.includes("/balances")).length, 1);
   assert.match(env.calls[0], /date_from=2026-12-08/);
   assert.ok(env.browsers.every((browser) => browser === undefined));
-  assert.equal(intesa().added, 0);
+  assert.equal(entries(env.sources).length, 2);
 });
 
 test("a refused login says why, and an unlinked account asks to be linked", async () => {
@@ -196,22 +194,23 @@ test("a refused login says why, and an unlinked account asks to be linked", asyn
   assert.deepEqual(banks.status().logins, {});
 });
 
-test("failed fetches wait longer when the bank limits them, and an ended login stops them until you log in again", async () => {
+test("a failed fetch waits like any other, and an ended login stops them until you log in again", async () => {
   const { env, banks, login, intesa } = connections();
   await banks.setup(`${id}.pem`, pem);
   await login();
-  const wait = async () => { await banks.refresh("intesa"); return (Date.parse(intesa().retry) - env.now) / 36e5; };
-  env.fail = "ASPSP_RATE_LIMIT_EXCEEDED";
-  assert.deepEqual([await wait(), await wait(), await wait(), await wait()], [6, 12, 24, 24]);
   env.fail = "ASPSP_ERROR";
-  assert.equal(await wait(), 6);
+  env.now += 12 * 36e5;
+  await banks.fetchDue();
   assert.equal(intesa().error, "The bank refused.");
+  env.calls.length = 0;
+  await banks.fetchDue();
+  assert.equal(env.calls.length, 0);
   env.fail = "EXPIRED_SESSION";
-  await wait();
+  await banks.refresh("intesa");
   assert.equal(daysLeft(intesa(), env.now), 0);
   env.fail = undefined; env.calls.length = 0;
   env.now += 7 * 864e5;
-  await banks.tick();
+  await banks.fetchDue();
   assert.equal(env.calls.length, 0);
   await login("renewed");
   assert.deepEqual([daysLeft(intesa(), env.now), intesa().error, entries(env.sources).length], [180, undefined, 2]);

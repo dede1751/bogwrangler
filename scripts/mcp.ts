@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { banks as bankIds, type Bank, type BankStatus } from "../src/core/banks";
+import { banks as bankIds } from "../src/core/banks";
 import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeDefault, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
 import type { withRates } from "../src/core/fx";
 import { labelImport } from "../src/core/imports";
@@ -20,6 +20,7 @@ import { parseAll } from "../src/sources";
 import { sha256 } from "../src/sources/common";
 import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
 import { runSql } from "./agent-sql";
+import type { Banks } from "./banks";
 
 /** What an agent may do with its user's ledger. */
 interface AgentAccess {
@@ -34,8 +35,7 @@ interface AgentAccess {
   saveFile: (bytes: Uint8Array) => void;
   /** Copies the ledger's database and returns the copy's name. */
   backup: () => string;
-  bankStatus: () => BankStatus;
-  refreshBank: (bank: Bank) => void;
+  banks: Pick<Banks, "status" | "refresh" | "fetchDue">;
 }
 
 export const agentPath = "/mcp";
@@ -101,7 +101,10 @@ export function createAgent(access: AgentAccess) {
       server.registerTool(name, {
         description, inputSchema: z.strictObject(input),
         annotations: { readOnlyHint: kind === "read", destructiveHint: kind === "delete", openWorldHint: false },
-      }, (async (args: z.infer<z.ZodObject<S>>) => ({ content: [{ type: "text" as const, text: JSON.stringify(await run(args)) }] })) as never);
+      }, (async (args: z.infer<z.ZodObject<S>>) => {
+        if (kind === "read") await access.banks.fetchDue(); // an agent would not come back later for the new payments
+        return { content: [{ type: "text" as const, text: JSON.stringify(await run(args)) }] };
+      }) as never);
     const read = tool("read"), write = tool("write"), remove = tool("delete");
     /** Saves an edit and shows the payments it touched. */
     const saveFor = async (ids: string[], change: (ledger: Ledger) => Ledger | Promise<Ledger>) => {
@@ -120,7 +123,7 @@ export function createAgent(access: AgentAccess) {
     }
 
     read("overview", "The state of the ledger: accounts and balances, date range, uncategorized payments, transfers to review, statements due, source problems and bank connections.",
-      { currency }, ({ currency }) => ({ user: access.user, ...overview(access.ledger(), currency), bank_connections: access.bankStatus().logins }));
+      { currency }, ({ currency }) => ({ user: access.user, ...overview(access.ledger(), currency), bank_connections: access.banks.status().logins }));
 
     read("search_payments", "Finds payments, newest first, with totals of all matches. Internal transfers are left out unless asked for. Periods use the day reports count a payment on.", {
       text: z.string().optional().describe("Words in the label, statement text or counterparty, or an amount such as 12.50"), period, source: source.optional(),
@@ -197,7 +200,7 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
     });
 
     read("list_sources", "Imported statement files and the days they cover, statements due, bank connections, and problems to look at such as balance mismatches.",
-      {}, () => ({ ...sourcesStatus(access.ledger()), bank_connections: access.bankStatus().logins }));
+      {}, () => ({ ...sourcesStatus(access.ledger()), bank_connections: access.banks.status().logins }));
 
     write("label_payments", "Sets labels on up to 100 payments in one save; if one is invalid, none is saved. Fields left out keep their value, including one that came from a default.", {
       payments: z.array(z.strictObject({
@@ -340,12 +343,12 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       return { removed: Object.values(before.sources.documents).filter(({ id }) => !after.sources.documents[id]).map(({ filename }) => filename) };
     });
 
-    write("refresh_bank", "Fetches new payments from a connected bank in the background. Banks allow only a few such fetches a day and the server already makes two, so use it only when asked. Connecting a bank needs the app.",
-      { bank: z.enum(bankIds) }, ({ bank }) => {
-        const login = access.bankStatus().logins[bank];
+    write("refresh_bank", "Fetches new payments from a connected bank. Banks allow only a few such fetches a day and reading already makes one every 12 hours, so use it only when asked. Connecting a bank needs the app.",
+      { bank: z.enum(bankIds) }, async ({ bank }) => {
+        const login = access.banks.status().logins[bank];
         if (!login || login.ended) throw new Error(`Connect ${sourceLabels[bank]} in the app first.`);
-        access.refreshBank(bank);
-        return { started: true, next: "Check bank_connections in list_sources for the result." };
+        await access.banks.refresh(bank);
+        return access.banks.status().logins[bank];
       });
 
     write("backup_ledger", "Copies the whole ledger database next to it on the server. Do this before large edits.", {}, () => ({ backup: access.backup() }));

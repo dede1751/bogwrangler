@@ -5,7 +5,7 @@ import type { ImportUndo } from "../core/storage";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -88,12 +88,15 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
   type Item = typeof items[number];
 
   const bankDetail = ({ source, name, plan, rows, login, left }: Item) => {
-    const button = (action: string, label: string, style = "") =>
-      `<button data-bank-action="${action}" value="${source}" data-focus="bank:${source}:${action}" class="${style}" ${login?.fetching ? "disabled" : ""}>${label}</button>`;
+    const button = (action: string, label: string, style = "", hint = "") =>
+      `<button data-bank-action="${action}" value="${source}" data-focus="bank:${source}:${action}" class="${style}" ${hint && `aria-label="${hint}" title="${hint}"`} ${login?.fetching ? "disabled" : ""}>${label}</button>`;
+    const updated = login?.fetching ? "Updating…" : login?.fetched ? `Updated ${time(login.fetched)}` : "Not updated yet";
+    const refresh = () => `<div class="refresh-control"><span>${updated}</span>${
+      button("refresh", refreshIcon, "", "Refresh")}</div>`;
     const buttons = !isBank(source) || !banks ? "" : !banks.ready ? banks.callback ? '<button class="link-button" data-view="settings">Connect in Settings <span aria-hidden="true">›</span></button>' : ""
       : !login ? button("connect", "Connect", "primary-button")
-      : `${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${left ? button("refresh", "Refresh") : ""}${button("disconnect", "Disconnect", "danger-outline-button")}`;
-    const note = !login ? "" : login.fetching ? "Updating…" : [login.fetched && `Updated ${time(login.fetched)}`, left && `login until ${login.validUntil.slice(0, 10)}`].filter(Boolean).join(" · ");
+      : `${left ? refresh() : ""}${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${button("disconnect", "Disconnect", "danger-outline-button")}`;
+    const note = !login ? "" : left ? `Login until ${login.validUntil.slice(0, 10)}` : updated;
     return `<div class="organize-detail"><div class="editor-heading organize-heading"><div><h2 id="source-title">${name}</h2>${note && `<small>${note}</small>`}</div>
       ${buttons && `<div class="source-actions">${buttons}</div>`}</div>
       ${login?.error && left && !login.fetching ? `<p class="error">${escape(login.error)}</p>` : ""}

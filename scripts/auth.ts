@@ -34,7 +34,6 @@ export function openAuth(path: string, devUser?: string) {
     CREATE TABLE IF NOT EXISTS agents (user TEXT NOT NULL, agent TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, PRIMARY KEY (user, agent)) STRICT;
   `);
   const seen = db.prepare("INSERT INTO users (name, signed_in) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET signed_in = excluded.signed_in");
-  const active = db.prepare("SELECT name FROM users WHERE signed_in > ?");
   const addSession = db.prepare("INSERT INTO sessions VALUES (?, ?, ?)");
   const findSession = db.prepare("SELECT user AS name FROM sessions WHERE hash = ? AND created > ?");
   const dropSession = db.prepare("DELETE FROM sessions WHERE hash = ?");
@@ -60,8 +59,6 @@ export function openAuth(path: string, devUser?: string) {
       dropSession.run(digest(readCookie(sessionCookie, header)));
       return cookie(sessionCookie, "", 0);
     },
-    /** Everyone who signed in lately. */
-    users: () => active.all(oldest()).map(({ name }) => String(name)),
     /** The user an agent's Authorization header acts for. */
     agent: (header = "") => devUser ?? findAgent.get(digest(/^Bearer (\S+)$/i.exec(header)?.[1] ?? ""), oldest())?.name as string | undefined,
     /** The user's agents that have a token. */

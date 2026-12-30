@@ -248,10 +248,15 @@ function openDetails() {
   return () => { for (const details of all()) details.open = open.get(details.dataset.focus) ?? details.open; };
 }
 
-/** The list keeps its payments while they are edited, even ones that stop matching its filters. */
+let searched = 0; // how many payments the ledger had at the last search
+/** The list keeps its payments while they are edited, even ones that stop matching its filters, until new ones arrive. */
 function keepResults() {
-  if (state.view === "activity" && !state.busy && !state.transactionResults)
-    state.transactionResults = activityTransactions(state).map(({ id }) => id);
+  if (state.view !== "activity" || state.busy) return;
+  const count = allTransactions(state.ledger).length;
+  if (state.transactionResults && count === searched) return;
+  searched = count;
+  state.transactionResults = undefined;
+  state.transactionResults = activityTransactions(state).map(({ id }) => id);
 }
 
 /** Redraws only what a search found. Replacing its field between two letters makes phones drop the second. */
@@ -415,11 +420,7 @@ root.addEventListener("cancel", (event) => {
 }, true);
 
 const actions: Record<string, () => void> = {
-  "refresh-results": () => void act(async () => {
-    state.ledger = await loadLedger();
-    state.transactionResults = undefined;
-    state.page = 0;
-  }),
+  refresh: () => void refreshSharedLedger(),
   "close-organize": () => {
     const item = state.organize?.item;
     organizeItem();
@@ -901,10 +902,7 @@ async function refreshSharedLedger() {
       state.agents = agents;
       state.ledger = ledger;
       // Payments that arrive in an empty ledger, from another device or after a failed first load.
-      if (!allTransactions(previous).length) {
-        selectDefaultMonth();
-        state.transactionResults = undefined;
-      }
+      if (!allTransactions(previous).length) selectDefaultMonth();
       if (disconnected) {
         state.user = signedInUser;
         state.notice = "";

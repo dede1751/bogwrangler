@@ -111,6 +111,7 @@ server writes goes there, since the rest of its container can be read-only.
   login in another tab gives 401 before a pending save can reach that ledger.
 - Cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, so the provider's redirect opens
   the app signed in. A GET must never change the ledger, since other sites can cause one.
+  It only starts a bank fetch that is due anyway.
 - `--dev-user <name>` makes every request that user's, without a sign-in. The server
   then listens only on 127.0.0.1. `PUBLIC_URL` lets a proxy there, such as Tailscale Serve,
   pass on requests, and turns banks on.

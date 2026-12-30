@@ -218,7 +218,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   assert.match(retainedPage, /Custom &lt;gift&gt;/);
   assert.match(retainedPage, /<pre>Unlabeled payment<\/pre>/);
   assert.deepEqual(ids({ ledger: edited, query: "custom <gift>" }), transactionResults);
-  assert.match(retainedPage, /id="refresh-results"[^>]*>Refresh results/);
+  assert.match(retainedPage, /<button id="refresh" aria-label="Refresh"/);
   assert.deepEqual(ids({ ...filteredState, ledger: edited }), []);
   assert.deepEqual(ids({ ...filteredState, transactionResults: [] }), []);
   const removed = structuredClone(edited);
@@ -487,17 +487,17 @@ test("a payment for another month is listed and edited under that month", () => 
 test("Sources shows each bank's login, and other pages say when one is about to end", () => {
   const day = (days: number) => new Date(Date.now() + days * 864e5).toISOString();
   const banks: AppState["banks"] = { callback: "https://finance.example/api/banks/callback", ready: true, logins: {
-    intesa: { validUntil: day(100), fetching: false, fetched: day(0), added: 2, retry: day(1) },
-    paypal: { validUntil: day(2.5), fetching: false, fetched: day(-1), error: "<b>No answer</b>", retry: day(1) },
+    intesa: { validUntil: day(100), fetching: false, fetched: day(0) },
+    paypal: { validUntil: day(2.5), fetching: false, fetched: day(-1), error: "<b>No answer</b>" },
   } };
   const pages = ["revolut", "intesa", "paypal"].map((sourceItem) => renderApp({ ...state, view: "statements", banks, sourceItem }));
   const html = pages.join("");
-  assert.match(pages[1], /Updated [^<]+ · login until/);
+  assert.match(pages[1], /<small>Login until [^<]+<\/small>[^]*<span>Updated [^<]+<\/span><button [^>]*aria-label="Refresh"/);
   assert.match(html, /data-source-item="intesa"[^>]*><span>Intesa Sanpaolo<small>Updated \d{4}-\d\d-\d\d<\/small>/);
   assert.match(html, /data-source-item="paypal"[^>]*><span>PayPal<span class="tag">Not updating<\/span>/);
   assert.match(html, /&lt;b&gt;No answer/);
   const actions = [...html.matchAll(/data-bank-action="(\w+)" value="(\w+)"/g)].map(([, action, bank]) => `${bank} ${action}`);
-  assert.deepEqual(actions, ["revolut connect", "intesa refresh", "intesa disconnect", "paypal connect", "paypal refresh", "paypal disconnect"]);
+  assert.deepEqual(actions, ["revolut connect", "intesa refresh", "intesa disconnect", "paypal refresh", "paypal connect", "paypal disconnect"]);
   assert.doesNotMatch(html, /bank-reminder/);
   assert.match(renderApp({ ...state, view: "activity", banks }), /Bank login for PayPal ends in 3 days/);
   const ended = renderApp({ ...state, view: "activity", banks: { ...banks, logins: { intesa: { ...banks.logins.intesa!, ended: true } } } });
