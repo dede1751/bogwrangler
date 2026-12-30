@@ -389,8 +389,7 @@ export function renderApp(state: AppState, logo: string): string {
     const filtered = internal ? [] : activityTransactions(state);
     const moves = internal ? transfers() : [];
     const payments = paginate(filtered, state.page), pairs = paginate(moves, state.page);
-    return `<section><div class="transaction-filters"><div class="search-control"><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/><button
-        id="refresh-results" aria-label="Refresh" title="Refresh">${icon('<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>', 18)}</button></div>
+    return `<section><div class="transaction-filters"><label><input id="search" type="search" placeholder="Search transactions" value="${escape(state.query)}" aria-label="Search transactions"/></label>
       <label><select id="category-filter" aria-label="Category"><option value="" data-short="Normal">Normal transactions</option>${option("uncategorized", "Uncategorized", filter === "uncategorized")}${option("new", "New from your banks", filter === "new", 'data-short="New"')}${
         option("internal", "Internal transfers", internal, 'data-short="Transfers"')}${option("holidays", "Holiday expenses", filter === "holidays", 'data-short="Holidays"')}${categoryOptions(allCategories(ledger), filter)}</select></label>
       <label><select id="person-filter" aria-label="Payee" data-searchable>${option("", "All payees")}${option("unassigned", "No person or business", state.personFilter === "unassigned")}${payeeOptions(ledger, state.personFilter)}</select></label>

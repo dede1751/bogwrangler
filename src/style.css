@@ -400,10 +400,11 @@ input[type="search"] {
   margin: 0 0 14px;
 }
 .transaction-filters > * { min-width: 0; }
+.transaction-filters input { width: 100%; }
 .transaction-filters > span { align-self: center; font-size: 13px; }
 @media (max-width: 600px) {
   .transaction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .transaction-filters > :is(.search-control, span) { grid-column: 1 / -1; }
+  .transaction-filters > :is(label:first-child, span) { grid-column: 1 / -1; }
   .transaction-filters .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 4px; padding-inline-start: 8px; font-size: 14px; }
   .transaction-filters .select-trigger .full-label { display: none; }
   .transaction-filters .select-trigger .compact-label { display: block; }
@@ -538,6 +539,9 @@ pre {
 .organize-heading .link-button { margin-block: -11px; }
 .source-dialog .organize-heading { flex-wrap: wrap; }
 .source-dialog .organize-heading > div:first-child:not(:only-child):has(small) { flex-basis: 100%; }
+.source-dialog .organize-heading > div:has(small) + .source-actions { flex: 1; }
+.source-dialog .source-actions > * { flex: 1 0 auto; }
+.source-dialog .refresh-control { flex-basis: 100%; }
 .organize-payments.statement-list { grid-template-columns: minmax(0, 1fr) auto; }
 .statement-list > li { min-height: 56px; }
 .file-links { display: flex; justify-content: end; gap: 8px; }
@@ -872,17 +876,17 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
   box-shadow: 0 0 0 4px var(--surface);
 }
 /* The period reads as one control: its menu in the middle, an arrow to the neighbouring months on each side.
-   So does the search, with the button that runs it again. */
-.period-control, .search-control { display: flex; }
+   So does the time of a bank's last fetch, with the button for the next. */
+.period-control, .refresh-control { display: flex; }
 .period-control > button { border-radius: 0; touch-action: manipulation; }
-:is(.period-control, .search-control) > :focus-visible { z-index: 1; }
-:is(.period-control, .search-control) > :first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
-:is(.period-control, .search-control) > button:last-of-type { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
-.search-control input { flex: 1; min-width: 0; }
-.search-control button { margin-inline-start: -1px; }
+:is(.period-control, .refresh-control) > :focus-visible { z-index: 1; }
+:is(.period-control, .refresh-control) > :first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
+:is(.period-control, .refresh-control) > button:last-of-type { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
+.refresh-control > span { flex: 1; align-content: center; padding-inline: 12px; border: 1px solid var(--control-border); white-space: nowrap; }
+.refresh-control button { margin-inline-start: -1px; }
 /* Centred between the arrows, so without the chevron that would push it aside. */
 .filters .period-control > .select-trigger { position: relative; width: 142px; margin-inline: -1px; padding-inline: 4px; background-image: none; text-align: center; }
-.period-arrow, .search-control button { display: grid; place-items: center; flex: none; width: 40px; padding: 0; color: var(--muted); }
+.period-arrow, .refresh-control button { display: grid; place-items: center; flex: none; width: 40px; padding: 0; color: var(--muted); }
 .period-arrow[aria-disabled] { cursor: default; }
 @media (hover: hover) { .period-control > [aria-disabled]:hover { background: var(--surface); border-color: var(--control-border); } }
 .period-arrow[aria-disabled] svg { opacity: 0.35; }
