@@ -401,11 +401,6 @@ input[type="search"] {
 }
 .transaction-filters > * { min-width: 0; }
 .transaction-filters > span { align-self: center; font-size: 13px; }
-/* Joined like the period's arrows, since the button runs the search again. */
-.search-control { display: flex; }
-.search-control input { flex: 1; min-width: 0; border-radius: var(--control-radius) 0 0 var(--control-radius); }
-.search-control button { display: grid; place-items: center; width: 40px; margin-inline-start: -1px; padding: 0; border-radius: 0 var(--control-radius) var(--control-radius) 0; color: var(--muted); }
-.search-control :focus-visible { z-index: 1; }
 @media (max-width: 600px) {
   .transaction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .transaction-filters > :is(.search-control, span) { grid-column: 1 / -1; }
@@ -876,15 +871,18 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
   /* Covers the menu's padding, where options would show above the field. */
   box-shadow: 0 0 0 4px var(--surface);
 }
-/* The period reads as one control: its menu in the middle, an arrow to the neighbouring months on each side. */
-.period-control { display: flex; }
+/* The period reads as one control: its menu in the middle, an arrow to the neighbouring months on each side.
+   So does the search, with the button that runs it again. */
+.period-control, .search-control { display: flex; }
 .period-control > button { border-radius: 0; touch-action: manipulation; }
-.period-control > button:focus-visible { z-index: 1; }
-.period-control > .period-arrow:first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
-.period-control > .period-arrow:last-child { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
+:is(.period-control, .search-control) > :focus-visible { z-index: 1; }
+:is(.period-control, .search-control) > :first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
+:is(.period-control, .search-control) > button:last-of-type { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
+.search-control input { flex: 1; min-width: 0; }
+.search-control button { margin-inline-start: -1px; }
 /* Centred between the arrows, so without the chevron that would push it aside. */
 .filters .period-control > .select-trigger { position: relative; width: 142px; margin-inline: -1px; padding-inline: 4px; background-image: none; text-align: center; }
-.period-arrow { display: grid; place-items: center; flex: none; width: 40px; padding: 0; color: var(--muted); }
+.period-arrow, .search-control button { display: grid; place-items: center; flex: none; width: 40px; padding: 0; color: var(--muted); }
 .period-arrow[aria-disabled] { cursor: default; }
 @media (hover: hover) { .period-control > [aria-disabled]:hover { background: var(--surface); border-color: var(--control-border); } }
 .period-arrow[aria-disabled] svg { opacity: 0.35; }

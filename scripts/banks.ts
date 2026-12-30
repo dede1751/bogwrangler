@@ -90,7 +90,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
 
   async function run(bank: Bank, browser?: string) {
     const { app, connections: { [bank]: connection } } = read();
-    if (!app || !connection || !callback) return;
+    if (!app || !connection) return;
     // A login made or dropped meanwhile leaves this fetch without a connection to report on.
     const current = () => read().connections[bank]?.session === connection.session;
     const report = (change: Partial<Connection>) => { if (current()) edit(({ connections }) => void Object.assign(connections[bank]!, change)); };
@@ -106,7 +106,8 @@ export function createBanks({ load, store, save, callback, call = request, now =
       report({ error: error instanceof Error ? error.message : "The fetch failed.", ended: error instanceof BankError && endedCodes.includes(error.code) || undefined });
     }
   }
-  function refresh(bank: Bank, browser?: string) {
+  async function refresh(bank: Bank, browser?: string) {
+    if (!callback) return;
     const job = running.get(bank) ?? run(bank, browser).catch((error) => console.error(`Could not record the fetch from ${bank}`, error)).finally(() => running.delete(bank));
     running.set(bank, job);
     return job;
@@ -187,7 +188,7 @@ export function createBanks({ load, store, save, callback, call = request, now =
       const { connections } = read();
       for (const bank of banks) {
         const connection = connections[bank];
-        if (callback && connection && daysLeft(connection, now()) && (connection.asked ?? 0) + 12 * hour <= now()) void refresh(bank);
+        if (connection && daysLeft(connection, now()) && (connection.asked ?? 0) + 12 * hour <= now()) void refresh(bank);
       }
       return Promise.all(running.values());
     },
