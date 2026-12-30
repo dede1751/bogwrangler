@@ -12,10 +12,7 @@ export const ledgerFields = ["sources", "currencies", "rates", "transferRules", 
 
 export interface LedgerStore {
   read(known?: number): { revision: number; ledger: Ledger } | undefined;
-  /** With `history`, "keep" keeps the previous sources blob for undo and "drop" drops the snapshot being restored. */
-  save(expected: number, ledger: Ledger, fields: readonly LedgerField[], history?: "keep" | "drop"): boolean;
-  /** The blob before the latest import, if one is kept. */
-  previousSources(): Ledger["sources"] | undefined;
+  save(expected: number, ledger: Ledger, fields: readonly LedgerField[]): boolean;
   /** The bank connections, with their secrets; the ledger never includes them. */
   banks(): BankState | undefined;
   saveBanks(state: BankState): void;
@@ -53,7 +50,6 @@ const schema = `
   CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
   INSERT OR IGNORE INTO revision VALUES (1, 0);
   CREATE TABLE IF NOT EXISTS ledger_sections (name TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
-  CREATE TABLE IF NOT EXISTS sources_history (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
   CREATE TABLE IF NOT EXISTS banks (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL CHECK(json_valid(data))) STRICT;
   CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, gzip BLOB NOT NULL) STRICT;
 `;
@@ -88,7 +84,7 @@ export function restoreSqlite(path: string, bytes: Uint8Array) {
     try {
       db.prepare("ATTACH ? AS copy").run(copy);
       parseSections(db.prepare("SELECT name, data FROM copy.ledger_sections").all());
-      for (const table of ["ledger_sections", "sources_history", "banks", "files"]) db.exec(`INSERT INTO main.${table} SELECT * FROM copy.${table}`);
+      for (const table of ["ledger_sections", "banks", "files"]) db.exec(`INSERT INTO main.${table} SELECT * FROM copy.${table}`);
     } finally {
       db.close();
     }
@@ -106,21 +102,13 @@ export function openSqlite(path: string): LedgerStore {
   const sections = db.prepare("SELECT name, data FROM ledger_sections");
   const upsertSection = db.prepare("INSERT INTO ledger_sections VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data");
   const deleteSection = db.prepare("DELETE FROM ledger_sections WHERE name = ?");
-  const latestSources = db.prepare("SELECT data FROM sources_history ORDER BY id DESC LIMIT 1");
-  // The last five imports can be undone, back to the first saved sources but not to an empty ledger.
-  const keepSources = db.prepare("INSERT INTO sources_history (data) SELECT data FROM ledger_sections WHERE name = 'sources'");
-  const pruneSources = db.prepare("DELETE FROM sources_history WHERE id NOT IN (SELECT id FROM sources_history ORDER BY id DESC LIMIT 5)");
-  const dropSources = db.prepare("DELETE FROM sources_history WHERE id = (SELECT MAX(id) FROM sources_history)");
   const banks = db.prepare("SELECT data FROM banks");
   const saveBanks = db.prepare("INSERT INTO banks VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data");
 
   const fileIds = db.prepare("SELECT id FROM files");
   const file = db.prepare("SELECT gzip FROM files WHERE id = ?");
   const saveFile = db.prepare("INSERT OR IGNORE INTO files VALUES (?, ?)");
-  // An undo can bring back a file that a newer one replaced, so its original stays until no kept import names it.
-  const pruneFiles = db.prepare(`DELETE FROM files WHERE id NOT IN (
-    SELECT key FROM ledger_sections, json_each(data, '$.documents') WHERE name = 'sources'
-    UNION SELECT key FROM sources_history, json_each(data, '$.documents'))`);
+  const pruneFiles = db.prepare("DELETE FROM files WHERE id NOT IN (SELECT value FROM json_each(?))");
 
   function transaction<T>(begin: string, run: () => T) {
     db.exec(begin);
@@ -150,23 +138,19 @@ export function openSqlite(path: string): LedgerStore {
         return { revision: current, ledger: parseSections(sections.all()) };
       });
     },
-    save(expected, ledger, fields, history) {
+    save(expected, ledger, fields) {
       return transaction("BEGIN IMMEDIATE", () => {
         if (bump.run(expected).changes !== 1) return false;
-        if (history === "drop") dropSources.run();
-        if (history === "keep") { keepSources.run(); pruneSources.run(); }
         // The first save also keeps what every ledger starts with, such as the categories.
         for (const field of expected ? fields : ledgerFields) {
           if (ledger[field] === undefined) deleteSection.run(field);
           else upsertSection.run(field, JSON.stringify(ledger[field]));
         }
-        if (history) pruneFiles.run();
+        // An undo can bring back a file that a newer one replaced, so its original stays as long.
+        const { documents, imports } = ledger.sources;
+        if (fields.includes("sources")) pruneFiles.run(JSON.stringify([...Object.keys(documents), ...imports.flatMap(({ replaced }) => replaced.map(({ id }) => id))]));
         return true;
       });
-    },
-    previousSources() {
-      const row = latestSources.get();
-      return row ? JSON.parse(String(row.data)) : undefined;
     },
     banks() {
       const row = banks.get();

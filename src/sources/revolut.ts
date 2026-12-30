@@ -25,7 +25,7 @@ export function revolutCsv(input: Input) {
     const fee = minor(cells.Fee || "0");
     if (cells.State !== "COMPLETED") throw new Error(`Unknown Revolut state ${cells.State} at row ${row}`);
     const name = counterpartyName(cells.Description), card = /^Card (Payment|Refund)$/.test(cells.Type);
-    return observation(input, `row ${row}`, {
+    return observation(`row ${row}`, {
       account: owner.id, amount: minor(cells.Amount) - fee,
       kind: cells.Type === "Exchange" ? "exchange" : /^(Topup|Deposit)$/.test(cells.Type) ? "transfer" : kind(cells.Description, card),
       dates: { started: cells["Started Date"].replace(" ", "T"), completed: cells["Completed Date"].replace(" ", "T") },
@@ -81,7 +81,7 @@ export function revolutPdf(input: Input, lines: PdfLine[]) {
     const out = text(line, 330, 410), into = text(line, 410, 500), balance = text(line, 500);
     if (currencyOf(out || into) !== currency) throw new Error(`Unexpected currency at ${line.page}:${line.row} in ${input.filename}`);
     const date = isoDate(line.cells[0].text);
-    const o = observation(input, `${line.page}:${line.row}`, {
+    const o = observation(`${line.page}:${line.row}`, {
       account: owner.id, amount: out ? -minor(out) : minor(into), kind: "payment",
       dates: { completed: date },
       description: text(line, 120, 330), balanceAfter: balance ? minor(balance) : undefined,

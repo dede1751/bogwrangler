@@ -1,7 +1,7 @@
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { sourceLabels, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
 import { isFeed, changes, collisions, reportDate, type Blob, type FieldValue } from "../core/sources";
-import { accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
+import { accountIndex, accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
 import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers } from "../core/transfers";
 import { applyImportDraft, previewImport } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
@@ -20,7 +20,6 @@ import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedD
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
 import type { Agent } from "../core/agents";
-import type { ImportUndo } from "../core/storage";
 import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
 import { sourcesPage, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
@@ -86,8 +85,6 @@ export interface AppState {
   agentCommand?: AgentCommand;
   /** A backup waiting for a yes to replace the ledger. */
   backup?: File;
-  /** What undoing the last import would change, asked before its dialog opens. */
-  undo?: ImportUndo;
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -185,7 +182,7 @@ export function renderApp(state: AppState, logo: string): string {
       matchesQuery(transaction, query, transactionLabel(draft, transaction)),
     );
     const { shown, buttons } = paginate(rows, state.importPage, "importPage", 25);
-    const changedValue = (account: string, value: FieldValue) => typeof value === "number" ? moneyLabel(value, merged.sources.accounts[account].currency)
+    const changedValue = (account: string, value: FieldValue) => typeof value === "number" ? moneyLabel(value, accountIndex(merged).get(account)!.currency)
       : typeof value === "string" ? statementText(value) : Array.isArray(value) ? statementText(value.join(", ")) : amountLabel(value);
     const editing = state.linking ? undefined : newTransactions.find(({ id }) => id === state.editing);
     return `<section>${heading}
@@ -472,7 +469,7 @@ export function renderApp(state: AppState, logo: string): string {
   }
 
   const statements = () => sourcesPage(ledger, state.banks, state.files,
-    transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport && state.undo ? undoDialog(state.undo) : "");
+    transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport ? undoDialog(ledger) : "");
   const payments = state.loading ? undefined : transactions.length;
   const settings = () => settingsPage(ledger.currencies, payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
 

@@ -19,11 +19,12 @@ ledger with the deployed version's rules.
 
 ```sh
 sqlite3 -json "file:<backup>.sqlite?mode=ro" "
-  SELECT o.key, o.value FROM ledger_sections, json_each(data, '\$.observations') o
+  SELECT json_extract(d.value, '\$.filename') AS file, o.value FROM ledger_sections,
+    json_each(data, '\$.documents') d, json_each(d.value, '\$.observations') o
   WHERE name = 'sources' AND json_extract(o.value, '\$.description') LIKE '%<text>%'"
 ```
 
-Each key is `<entry ID>|<format>`. Two formats under one ID are one payment. Two
+Rows with the same `entry` are one payment, unless `aliases` joins two IDs. Two
 IDs with the same account, amount and date are two payments to the app.
 
 **What the user stored for it:**
@@ -42,7 +43,7 @@ sqlite3 "file:<backup>.sqlite?mode=ro" "
 
 | Symptom | Check | Cause and fix |
 |---|---|---|
-| **Missing** | the observations query | *No row:* the file wasn't imported, or it was pending when exported. Look at the bank's coverage on the Sources page. *Only an `-api` row, or none:* the feed's row was dropped because a file covers that day and doesn't list it (`unlisted`). *A row is there:* it is hidden by a filter, has amount 0, or matches `neutral` in `src/core/ledger.ts` |
+| **Missing** | the observations query | *No row:* the file wasn't imported, or it was pending when exported. Look at the bank's coverage on the Sources page. *No row in a file, but the bank had it:* the feed's row was dropped because a file covers that day and doesn't list it (`unlisted`). *A row is there:* it is hidden by a filter, has amount 0, or matches `neutral` in `src/core/ledger.ts` |
 | **Listed twice** | the IDs of both | *A file and the feed:* `matchFeed` missed the pair; compare amount, date and shop (`bog-banks`). *Two files:* the formats give different IDs; the Sources page offers to join them. *Two wallets, such as PayPal and the bank:* a transfer that wasn't recognized (next row) |
 | **Counts as spending, but is a transfer** | the Internal transfers category filter, or `list_transfers` | *Waiting for review:* the user confirms it. *Not listed:* `findTransfers` has no evidence. If the other bank never prints its side, the answer is a transfer rule (`bog-reports`) |
 | **Lost its label** | the stored annotation, and "Needs a look" on Sources | *The label exists under another ID:* the ID changed. Find what changed it (`bog-imports`, "The ID trap") |

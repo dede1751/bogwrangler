@@ -22,7 +22,7 @@ Shown under the file's name in the import review, and by `check:statements`.
 | `Intesa balance summary missing`, `Intesa transaction detail section missing` | the layout changed, or another Intesa document | compare with an older statement |
 | `Unrecognized Intesa row at ...`, `Unrecognized Intesa dates at ...`, `Unexpected Intesa row ...` | a row type not seen before | add its pattern in `src/sources/intesa.ts` |
 | `... movement at ... has no anchor date` | the parser leaves out the date that `identities` needs | set it in the parser |
-| `Two movements share entry ... in ...` | two rows of one file got the same ID | `identify` numbers twins, so the parser made the ID itself or ran twice on a row |
+| `Two movements share an entry in ...` | two rows of one file got the same ID | `identify` numbers twins, so the parser made the ID itself or ran twice on a row |
 
 ## Import and Sources page (`src/core/ledger.ts`, `scripts/server.ts`)
 
@@ -91,7 +91,7 @@ Saves: `bog-debug`, "A save fails". Agents: `bog-mcp`, "Check the result".
 | Message | Cause |
 |---|---|
 | `Shared server unavailable. Reconnect to save changes.` | the regular refresh failed. The page goes on showing the ledger it has, and says `Shared server reconnected.` when the server is back |
-| `Another device changed the ledger. Try again.` | an undo met a newer save. It isn't repeated by itself, since it would undo something else |
+| `Another device changed the imports. Try again.` | the last import is no longer the one the undo dialog named |
 | `Shared server did not supply a ledger revision.`, `Shared server did not confirm the saved revision.` | a proxy removes the `ETag` header |
 
 ## Starting up

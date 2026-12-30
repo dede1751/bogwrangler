@@ -3,7 +3,7 @@ import { shift } from "../src/core/dates";
 import { emptyLedger, type Account, type Ledger, type PlaceDefinition, type SourceId, type Transaction } from "../src/core/model";
 import { savePlace } from "../src/core/organize";
 import { findPlace } from "../src/core/gazetteer";
-import { documentBlob, merge, type Blob, type Format } from "../src/core/sources";
+import { accounts, documentBlob, merge, type Blob, type Format } from "../src/core/sources";
 import { monthPeriod } from "../src/core/period";
 
 export function movement(id: string, accountId: string, minor: number, currency = "CHF", kind: Transaction["kind"] = "transfer"): Transaction {
@@ -23,12 +23,13 @@ export function statement(id: string, transactions: Transaction[], {
 const formats: Record<SourceId, Format> = { ubs: "ubs-csv", revolut: "revolut-csv", intesa: "intesa-xlsx", wise: "wise-csv", paypal: "paypal-csv" };
 
 export function blob({ id, source, period, opening, accounts: [account], transactions }: Fixture): Blob {
-  return documentBlob({ id, format: formats[source], filename: "synthetic.csv", generated: period.to, coverage: [{ account: account.id, from: period.from, to: period.to }] },
+  // As it comes back from the server, without the fields a movement lacks.
+  return JSON.parse(JSON.stringify(documentBlob({ id, format: formats[source], filename: "synthetic.csv", generated: period.to, coverage: [{ account: account.id, from: period.from, to: period.to }] },
     [{ id: account.id, institution: account.source, currency: account.currency, kind: "current", identifiers: account.identifiers }],
     transactions.map((t, i) => {
       const [description, ...details] = t.description.split("\n");
       return {
-        entry: t.id, seen: [{ document: id, position: `row ${i + 1}` }], account: t.accountId, amount: t.amount.minor,
+        entry: t.id, position: `row ${i + 1}`, account: t.accountId, amount: t.amount.minor,
         kind: t.kind, dates: { booked: t.bookedOn, value: t.valuedOn, started: t.paidOn },
         description, details: details.length ? details : undefined,
         counterparty: t.counterparty || t.counterpartyAccount || t.counterpartyType ? { name: t.counterparty, account: t.counterpartyAccount, type: t.counterpartyType } : undefined,
@@ -38,11 +39,11 @@ export function blob({ id, source, period, opening, accounts: [account], transac
       };
     }),
     [{ account: account.id, date: shift(period.from, -1), amount: opening },
-      { account: account.id, date: period.to, amount: transactions.reduce((total, t) => total + t.amount.minor, opening) }]);
+      { account: account.id, date: period.to, amount: transactions.reduce((total, t) => total + t.amount.minor, opening) }])));
 }
 
 /** Gives every account's currency the same rate each day: 1, or the one given, such as { EURCHF: 0.93 }. */
-export const withRates = (data: Ledger, rates: Record<string, number> = {}): Ledger => ({ ...data, rates: Object.fromEntries(Object.values(data.sources.accounts).map(({ currency }) =>
+export const withRates = (data: Ledger, rates: Record<string, number> = {}): Ledger => ({ ...data, rates: Object.fromEntries([...accounts(data.sources).values()].map(({ currency }) =>
   [currency, { from: "2020-01-01", values: Object.fromEntries(data.currencies.filter((main) => main !== currency).map((main) => [main, [rates[currency + main] ?? 1]])) }])) });
 
 export const ledger = (statements: Fixture[], rates?: Record<string, number>): Ledger =>

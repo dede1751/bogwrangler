@@ -1,6 +1,6 @@
 import type { Bank } from "../core/banks";
 import { shift } from "../core/dates";
-import { bookedDate, documentBlob, entries, identify, joined, listedDays, matchFeed, type Blob, type Parsed } from "../core/sources";
+import { bookedDate, entries, identify, joined, listedDays, matchFeed, type Blob, type Observation } from "../core/sources";
 import { kindOf, minor, rawAccount } from "./common";
 import { intesaAccount, intesaFields } from "./intesa";
 import { revolutAccount } from "./revolut";
@@ -32,7 +32,7 @@ const signed = ({ transaction_amount: { amount }, credit_debit_indicator }: ApiT
   minor(amount.replace(/^-/, "")) * (credit_debit_indicator === "DBIT" ? -1 : 1);
 
 /** The fields each bank's movements fill, beyond those every one has. */
-const readers: Record<Bank, (o: Parsed, t: ApiTransaction) => void> = {
+const readers: Record<Bank, (o: Observation, t: ApiTransaction) => void> = {
   // The same words as the statements, on one line and cut at 140 characters.
   intesa(o, t) {
     o.dates = { booked: t.booking_date ?? undefined, value: t.value_date ?? t.booking_date ?? undefined };
@@ -78,7 +78,7 @@ const readers: Record<Bank, (o: Parsed, t: ApiTransaction) => void> = {
  */
 export function addFeed(blob: Blob, { bank, iban, since, day, transactions, balances }: Feed): Blob {
   const format = `${bank}-api` as const;
-  const observations = Object.values(blob.observations), all = entries(blob), listed = listedDays(blob);
+  const observations = Object.values(blob.documents).flatMap((document) => document.observations), all = entries(blob), listed = listedDays(blob);
   const currencies = new Set([...transactions.map((t) => t.transaction_amount.currency),
     ...balances.filter(({ balance_amount }) => Number(balance_amount.amount)).map(({ balance_amount }) => balance_amount.currency)]);
   let next = blob;
@@ -86,52 +86,46 @@ export function addFeed(blob: Blob, { bank, iban, since, day, transactions, bala
     const owner = bank === "intesa" ? intesaAccount(iban ?? "") : bank === "paypal" ? rawAccount("paypal", "wallet", currency, "wallet")
       : revolutAccount(currency, iban ? [iban] : []);
     const id = `${format}:${owner.id}`;
-    const mine = observations.filter((o) => o.account === owner.id);
+    const mine = observations.filter((o) => o.account === owner.id), before = blob.documents[id];
     // A feed joins a shop's name and town; one a statement printed apart is split the same way, so its defaults apply.
-    const shops = new Map<string, Parsed["merchant"]>(mine.flatMap(({ merchant }) => merchant?.town ? [[`${merchant.name} ${merchant.town}`, merchant] as const] : []));
-    const read = (t: ApiTransaction): Parsed => {
+    const shops = new Map<string, Observation["merchant"]>(mine.flatMap(({ merchant }) => merchant?.town ? [[`${merchant.name} ${merchant.town}`, merchant] as const] : []));
+    const read = (t: ApiTransaction): Observation => {
       if (!t.entry_reference) throw new Error("The bank sent a payment without a reference.");
       const description = (t.remittance_information ?? []).join(" ").trim();
-      const o: Parsed = { entry: "", seen: [{ document: id, position: t.entry_reference }], account: owner.id, amount: signed(t),
+      const o: Observation = { entry: "", position: t.entry_reference, account: owner.id, amount: signed(t),
         kind: kindOf(description), dates: {}, description };
       readers[bank](o, t);
       o.merchant = shops.get(o.merchant?.name ?? "") ?? o.merchant;
       return o;
     };
-    const reference = (o: Parsed) => o.seen[0].position;
     const own = transactions.filter((t) => t.transaction_amount.currency === currency);
-    const known = new Map(mine.filter((o) => o.format === format).map(({ format: _, ...o }) => [reference(o), o]));
+    const known = new Map(before?.observations.map((o) => [o.position, o]));
     // Pending movements are skipped until they book.
-    const rows = new Map([...known, ...own.filter((t) => t.status === "BOOK").map(read).map((o) => [reference(o), o] as const)].map(([key, o]) => [key, { ...o }]));
+    const rows = new Map([...known, ...own.filter((t) => t.status === "BOOK").map(read).map((o) => [o.position, o] as const)].map(([key, o]) => [key, { ...o }]));
     const stated = all.filter((e) => e.account === owner.id && !e.formats.includes(format)), ids = new Set(stated.map(({ entry }) => entry));
     let named = identify([...rows.values()], bank);
-    for (const o of named) o.entry = known.get(reference(o))?.entry ?? o.entry;
+    for (const o of named) o.entry = known.get(o.position)?.entry ?? o.entry;
     // A movement a statement already lists goes under its ID, and one it should list but doesn't is left out.
-    const fresh = named.filter((o) => !known.has(reference(o)) && !ids.has(o.entry));
+    const fresh = named.filter((o) => !known.has(o.position) && !ids.has(o.entry));
     const matches = matchFeed(fresh, stated), extra = new Set(fresh.filter((o) => !matches.has(o.entry) && listed(o)));
     named = named.filter((o) => !extra.has(o));
     for (const o of fresh) o.entry = matches.get(o.entry) ?? o.entry;
 
     const first = own.map((t) => t.booking_date ?? t.transaction_date ?? day).sort()[0] ?? day;
     const from = since ?? first;
-    const coverage = joined([...blob.documents[id]?.coverage ?? [], ...from <= day ? [{ from, to: day }] : []]).map((range) => ({ account: owner.id, ...range }));
+    const coverage = joined([...before?.coverage ?? [], ...from <= day ? [{ from, to: day }] : []]).map((range) => ({ account: owner.id, ...range }));
     // The bank reports the balance now, so yesterday's closing balance leaves out what moved since. Only an available balance counts pending payments.
     const balance = balances.filter((b) => b.balance_amount.currency === currency).sort((a, b) => Number(b.balance_type === "CLBD") - Number(a.balance_type === "CLBD"))[0];
-    const yesterday = shift(day, -1), key = `${owner.id}|${yesterday}`;
-    const closing: { account: string; date: string; amount: number }[] = [];
-    if (balance && (blob.balances[key]?.documents ?? []).every((document) => document === id)) {
+    const yesterday = shift(day, -1), closing: Record<string, number> = {};
+    if (balance) {
       const today = named.filter((o) => bookedDate(o) > yesterday).reduce((sum, o) => sum + o.amount, 0);
       const pending = balance.balance_type === "ITAV" ? own.filter((t) => t.status === "PDNG").reduce((sum, t) => sum + signed(t), 0) : 0;
-      closing.push({ account: owner.id, date: yesterday, amount: minor(balance.balance_amount.amount) - today - pending });
+      closing[`${owner.id}|${yesterday}`] = minor(balance.balance_amount.amount) - today - pending;
     }
-    const feed = documentBlob({ id, format, filename: "Bank connection", generated: day, coverage }, [owner], named, closing);
-    const identifiers = [...new Set([...blob.accounts[owner.id]?.identifiers ?? [], ...owner.identifiers])].sort();
+    const identifiers = [...new Set([...before?.accounts[0].identifiers ?? [], ...owner.identifiers])].sort();
     next = {
       ...next,
-      accounts: { ...next.accounts, [owner.id]: { ...next.accounts[owner.id] ?? owner, identifiers } },
-      documents: { ...next.documents, ...feed.documents },
-      observations: { ...next.observations, ...feed.observations },
-      balances: { ...next.balances, ...feed.balances },
+      documents: { ...next.documents, [id]: { id, format, filename: "Bank connection", generated: day, coverage, accounts: [{ ...owner, identifiers }], observations: named, balances: { ...before?.balances, ...closing } } },
     };
   }
   return next;

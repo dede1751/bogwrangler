@@ -4,7 +4,7 @@ import { withRates } from "./fixtures";
 import { strToU8, zipSync } from "fflate";
 import { emptyLedger, type PdfLine } from "../src/core/model";
 import { validateLedger } from "../src/core/ledger-state";
-import { entries, merge, reconcile, type Blob } from "../src/core/sources";
+import { accounts, balances, entries, merge, reconcile, type Blob } from "../src/core/sources";
 import { isoDate, kindOf, minor, type Input } from "../src/sources/common";
 import { revolutCsv, revolutPdf } from "../src/sources/revolut";
 import { intesaPdf, intesaXlsx } from "../src/sources/intesa";
@@ -161,7 +161,7 @@ test("a Revolut PDF made on its last day keeps no closing balance, since later m
   const made = (generated: string, more: Parameters<typeof pdf>[0] = []) => {
     const rows = [...revolutPdfRows(), ...pdf(more)];
     rows[1] = { ...rows[1], text: `Generated on ${generated}`, cells: [{ ...rows[1].cells[0], text: `Generated on ${generated}` }] };
-    return Object.keys(revolutPdf(input("revolut.pdf", ""), rows).balances).map((key) => key.split("|")[1]);
+    return [...balances(revolutPdf(input("revolut.pdf", ""), rows)).keys()].map((key) => key.split("|")[1]);
   };
   assert.deepEqual(made("Feb 1, 2026"), ["2025-12-31", "2026-01-31"]);
   assert.deepEqual(made("Jan 31, 2026"), ["2025-12-31"]);
@@ -223,9 +223,9 @@ test("Revolut CSVs and extensionless PDFs share one account across an IBAN chang
     input("old", chfStatement("IT00OLD")), input("new", chfStatement("CH00NEW")),
     input("account-statement_2026-01-01_2026-01-31_en-us_x.csv", `\uFEFF${revolutCsvText}`),
   ]);
-  const { accounts, documents } = merge(...results.map(({ result }) => { if (result instanceof Error) throw result; return result; }));
-  assert.deepEqual(Object.values(documents).map(d => d.format).sort(), ["revolut-csv", "revolut-pdf", "revolut-pdf"]);
-  assert.deepEqual(Object.values(accounts).map(({ id, identifiers }) => [id, identifiers]), [["revolut:current:CHF", ["CH00NEW", "IT00OLD"]]]);
+  const merged = merge(...results.map(({ result }) => { if (result instanceof Error) throw result; return result; }));
+  assert.deepEqual(Object.values(merged.documents).map(d => d.format).sort(), ["revolut-csv", "revolut-pdf", "revolut-pdf"]);
+  assert.deepEqual([...accounts(merged).values()].map(({ id, identifiers }) => [id, identifiers]), [["revolut:current:CHF", ["CH00NEW", "IT00OLD"]]]);
 });
 
 test("an Intesa conversion fee is read in cents however the export punctuates it", () => {
@@ -256,7 +256,7 @@ Trade date;Trade time;Booking date;Value date;Currency;Debit;Credit;Individual a
   assert.deepEqual(shop.dates, { started: "2026-01-05T10:15:00", booked: "2026-01-05", value: "2026-01-05" });
   assert.deepEqual([shop.kind, shop.merchant?.name], ["transfer", "Example Shop"]);
   assert.deepEqual([salary.dates.started, salary.kind, salary.reference, salary.counterparty?.account], ["2026-01-25", "transfer", "January", "CH0000000000000000000"]);
-  assert.deepEqual(Object.keys(blob.balances), ["ubs:current:CHF|2025-12-31", "ubs:current:CHF|2026-01-31"]);
+  assert.deepEqual([...balances(blob).keys()], ["ubs:current:CHF|2025-12-31", "ubs:current:CHF|2026-01-31"]);
   assert.deepEqual(reconcile(blob).problems, []);
   validateLedger(withRates({ ...emptyLedger(), sources: blob }));
 });

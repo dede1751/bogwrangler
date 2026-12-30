@@ -17,7 +17,7 @@ export function paypalCsv(input: Input) {
     const fee = minor(cells.Tariffa, ",");
     const kind = /^(Bonifico bancario sul conto PayPal|Versamento generico con carta|Trasferimento avviato)/.test(description) ? "transfer"
       : description === "Conversione di valuta generica" ? "exchange" : "payment";
-    return observation(input, `row ${row}`, {
+    return observation(`row ${row}`, {
       account: owner.id, amount: minor(cells.Netto, ","), kind,
       dates: { started: `${isoDate(cells.Data)}T${cells.Ora}` },
       description,

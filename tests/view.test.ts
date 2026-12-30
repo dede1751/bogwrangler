@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { emptyLedger } from "../src/core/model";
 import { cashFlows } from "../src/core/flows";
 import { allTransactions } from "../src/core/ledger";
-import { merge } from "../src/core/sources";
+import { addStatements, merge } from "../src/core/sources";
 import { saveCategory } from "../src/core/categories";
 import { widgetTitles } from "../src/core/dashboard";
 import { periodPicker, yearMenu } from "../src/ui/period";
@@ -222,7 +222,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   assert.deepEqual(ids({ ...filteredState, ledger: edited }), []);
   assert.deepEqual(ids({ ...filteredState, transactionResults: [] }), []);
   const removed = structuredClone(edited);
-  delete removed.sources.observations["Unlabeled payment|ubs-csv"];
+  for (const document of Object.values(removed.sources.documents)) document.observations = document.observations.filter(({ entry }) => entry !== "Unlabeled payment");
   assert.deepEqual(ids({ ...retained, ledger: removed }), []);
 
   const [withPerson, person] = savePerson(renamed, "Alice Example", ["Example market"]);
@@ -360,8 +360,12 @@ test("import review shows on every page with only the new transactions, and a fi
     const html = renderApp({ ...state, view, ledger: data, pending: [pending] });
     assert.match(html, /<h2>Import review<\/h2>[\s\S]*<small>2026-02-01 to 2026-03-31<\/small>[\s\S]*1 new transaction\./, view);
   }
-  assert.match(renderApp({ ...state, view: "statements", ledger: data }), /id="undo-import"/);
-  const asking = renderApp({ ...state, view: "statements", ledger: data, editing: "undo-import", undo: { removes: ["<new>.csv"], restores: ["old.csv"] } });
+  assert.doesNotMatch(renderApp({ ...state, view: "statements", ledger: data }), /id="undo-import"/);
+  const [old, added] = ["old", "new"].map((id) => blob(statement(id, [movement("kept", "account", -100, "CHF", "payment")])));
+  [old.documents.old.filename, added.documents.new.filename, added.documents.new.generated] = ["old.csv", "<new>.csv", "2026-02-28"];
+  const imported = { ...data, sources: addStatements(old, [added]) };
+  assert.match(renderApp({ ...state, view: "statements", ledger: imported }), /id="undo-import"/);
+  const asking = renderApp({ ...state, view: "statements", ledger: imported, editing: "undo-import" });
   assert.match(asking, /<dialog[\s\S]*Undo last import\?[\s\S]*this file and the payments only it has[\s\S]*&lt;new&gt;\.csv[\s\S]*old\.csv[\s\S]*Undo import</);
 });
 
@@ -397,8 +401,6 @@ test("import review reports details known movements gain, and Sources offers to 
 
   const other = blob(statement("other", [{ ...movement("shop-2", "account", -100, "CHF", "payment"), bookedOn: "2026-01-16" }]));
   other.documents.other.format = "revolut-pdf";
-  for (const o of Object.values(other.observations)) o.format = "revolut-pdf";
-  other.observations = Object.fromEntries(Object.values(other.observations).map((o) => [`${o.entry}|revolut-pdf`, o]));
   const sources = makeLedger([live]);
   const html = renderApp({ ...state, view: "statements", ledger: { ...sources, sources: merge(sources.sources, other) } });
   assert.match(html, /<h2>Needs a look<\/h2>/);

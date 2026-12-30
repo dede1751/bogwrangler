@@ -26,7 +26,7 @@ export function ubsCsv(input: Input) {
     const twint = /UBS TWINT$/.test(party.at(-1)!);
     const amount = minor(cells.Debit || cells.Credit || cells["Individual amount"]);
     const name = party[0].replace(/^, /, "");
-    return observation(input, `row ${row}`, {
+    return observation(`row ${row}`, {
       account: owner.id, amount, 
       kind: /^Interest calculation\b/i.test(cells.Description1) ? "interest"
         : /\b(?:TWINT|e-banking|SIC-payment|salary payment)\b|(?:^|; )Credit$/i.test(`${cells.Description1}; ${cells.Description2}`) ? "transfer" : kindOf(cells.Description1),
@@ -58,7 +58,7 @@ export function ubsCardCsv(input: Input) {
     // A wallet such as TWINT pads its own name before the merchant's, as in "TWINT  *BAR CENTRALE  Zurich  CHE".
     const [name, town, country] = parts[1]?.startsWith("*") ? [parts[1].slice(1).trim(), ...parts.slice(2)] : parts;
     const amount = cells.Debit ? -minor(cells.Debit) : minor(cells.Credit);
-    return observation(input, `row ${row}`, {
+    return observation(`row ${row}`, {
       account: owner.id, amount, kind: "payment",
       dates: { started: isoDate(cells["Purchase date"]), booked: isoDate(cells.Booked) },
       description: cells["Booking text"].replace(/\s{2,}/g, " ").trim(),

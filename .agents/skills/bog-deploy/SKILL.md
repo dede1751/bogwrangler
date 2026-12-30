@@ -105,9 +105,8 @@ code. Put the full path of this checkout for `<repo>`, and run it from there wit
    Deploy the new code, which can't read the old ledger, and restore the converted copy.
 4. Compare again in the app. Delete the script and the working copy; keep the backup.
 
-If a migration changes what `sources` contains, the five undo copies in
-`sources_history` still have the old shape. Convert them the same way, or delete
-them and tell the user that older imports can't be undone.
+If a migration changes what a document in `sources` contains, change the documents in
+`sources.imports` too. An undo puts them back.
 
 ## Users
 

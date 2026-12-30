@@ -8,7 +8,7 @@ import { allTransactions, balanceOn, sourceIssues } from "../src/core/ledger";
 import { transactionValueIn } from "../src/core/fx";
 import { validateLedger } from "../src/core/ledger-state";
 import { emptyLedger, type Ledger } from "../src/core/model";
-import { addStatements, emptyBlob, entries, withFeeds, type Blob } from "../src/core/sources";
+import { accounts, addStatements, balances, emptyBlob, entries, removeLastImport, type Blob } from "../src/core/sources";
 import { addFeed, type ApiTransaction, type Feed } from "../src/sources/enablebanking";
 import { parseAll } from "../src/sources";
 import { activityTransactions, type AppState } from "../src/ui/view";
@@ -38,11 +38,11 @@ test("an Intesa feed reads the statements' words, grows without duplicates, and 
     [-100, "fee", undefined, "2026-12-22"], [-2000, "payment", "LIBRERIA ESEMPIO ROMA", "2026-12-19"],
     [-850, "payment", "BAR CENTRALE", "2026-12-18"], [5000, "transfer", "MARIO ROSSI", "2026-12-22"]].sort());
   // Today's 49.00 is taken off the balance now; pending payments are no part of a booked balance.
-  assert.equal(balanceOn(ledger, Object.keys(once.accounts)[0], "2026-12-21"), 7150);
+  assert.equal(balanceOn(ledger, [...accounts(once).keys()][0], "2026-12-21"), 7150);
   assert.deepEqual(addFeed(once, feed("intesa", [card, visa, cut, fee], { iban, balances: balance("120.50", "CLBD") })), once);
   const later = addFeed(once, feed("intesa", [{ ...fee, remittance_information: ["COMM. INVIO B.PAY corretta"] }, row("e", "-3", "2026-12-23")], { iban, since: "2026-12-09", day: "2026-12-23" }));
   assert.equal(entries(later).length, 5);
-  assert.ok(Object.keys(once.observations).every((key) => key in later.observations));
+  assert.ok(entries(once).every(({ entry }) => entries(later).some((e) => e.entry === entry)));
   assert.deepEqual(Object.values(later.documents)[0].coverage.map(({ from, to }) => [from, to]), [["2026-12-09", "2026-12-23"]]);
   assert.deepEqual(sourceIssues(withSources(later)), { collisions: [], gaps: [], balances: [], orphans: [] });
 });
@@ -70,25 +70,26 @@ test("statements outrank a Revolut feed, whichever comes first", async () => {
     card("new", "-7", "2026-12-21"), card("twin", "-7", "2026-12-21"), card("pending", "-2", "2026-12-22", "PDNG"),
     row("transfer", "10", "2026-12-21", { bank_transaction_code: { code: "TRANSFER" }, remittance_information: ["Dinner"], debtor: { name: "Alex Example" }, debtor_account: { iban } })],
   { iban: "LT000000000000000001", balances: balance("82.00", "ITAV") }));
-  const ledger = withSources(sources), [account] = Object.keys(sources.accounts);
+  const ledger = withSources(sources), [account] = accounts(sources).values();
   assert.deepEqual(allTransactions(ledger).map((t) => t.amount.minor).sort((a, b) => a - b), [-700, -700, -700, -500, 1000]);
   const transfer = allTransactions(ledger).find((t) => t.amount.minor > 0)!;
   assert.deepEqual([transfer.description, transfer.counterparty, transfer.counterpartyAccount, transfer.reference], ["Transfer from Alex Example", "Alex Example", iban, "Dinner"]);
-  assert.deepEqual([account, sources.accounts[account].identifiers], ["revolut:current:EUR", ["LT000000000000000001"]]);
+  assert.deepEqual([account.id, account.identifiers], ["revolut:current:EUR", ["LT000000000000000001"]]);
   // An available balance already leaves out the pending 2.00.
-  assert.equal(balanceOn(ledger, account, "2026-12-21"), 8400);
+  assert.equal(balanceOn(ledger, account.id, "2026-12-21"), 8400);
   assert.deepEqual(entries(addStatements(sources, [csv])).length, entries(sources).length);
 
   // The next statement settles one -7.00 the day after, prints the town, and never lists the other two or the transfer.
   const january = await file("account-statement_2026-12-15_2026-12-31_en-us_x.csv",
     revolutCsv("Card Payment,Current,2026-12-21 09:00:00,2026-12-22 10:00:00,Example Shop,-7.00,0.00,EUR,COMPLETED,88.00"));
-  const id = (reference: string) => Object.values(sources.observations).find((o) => o.seen[0].position === reference)!.entry;
+  const id = (reference: string) => entries(sources).find((e) => e.seen.some(({ position }) => position === reference))!.entry;
   const joined = addStatements(sources, [january], new Set([id("transfer")]));
   const shown = allTransactions(withSources(joined));
   assert.deepEqual(shown.map((t) => t.amount.minor).sort((a, b) => a - b), [-700, -500, 1000], "an edited payment stays, for you to check");
   const settled = shown.find((t) => t.amount.minor === -700)!;
   assert.deepEqual([["new", "twin", "evening"].map(id).includes(settled.id), settled.paidOn, settled.bookedOn], [true, "2026-12-21", "2026-12-22"]);
   assert.deepEqual(sourceIssues(withSources(joined)).gaps.map(({ entry }) => entry.entry), [id("transfer")]);
+  assert.deepEqual(entries(removeLastImport(joined)), entries(sources), "undoing it brings back what it left out");
   // The bank still sends the payments the statement dropped, but they stay out.
   const again = addFeed(joined, feed("revolut", [card("new", "-7", "2026-12-21"), card("twin", "-7", "2026-12-21"), card("late", "-4", "2027-01-02")], { iban, since: "2026-12-20", day: "2027-01-03" }));
   assert.deepEqual(allTransactions(withSources(again)).map((t) => t.amount.minor).sort((a, b) => a - b), [-700, -500, -400, 1000]);
@@ -99,10 +100,10 @@ test("undoing an import keeps what the bank sent since", async () => {
   const intesa = (reference: string) => feed("intesa", [row(reference, "-3", "2026-12-20", { remittance_information: [`PAGAMENTO ${reference}`] })], { iban, balances: balance("5", "CLBD") });
   const before = addFeed(emptyBlob(), intesa("a"));
   const now = addFeed(addStatements(before, [csv]), intesa("b"));
-  const undone = withFeeds(before, now);
-  assert.equal(allTransactions(withSources(undone)).length, 2);
-  assert.deepEqual(undone.balances, now.balances);
-  assert.ok(!undone.documents["paypal.csv"]);
+  const undone = withSources(removeLastImport(now)).sources;
+  assert.equal(entries(undone).length, 2);
+  assert.deepEqual(balances(undone), balances(now));
+  assert.deepEqual([Object.keys(undone.documents).length, accounts(undone).size], [1, 1]);
 });
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();

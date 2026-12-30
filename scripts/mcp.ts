@@ -7,14 +7,14 @@ import { banks as bankIds } from "../src/core/banks";
 import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
 import type { withRates } from "../src/core/fx";
 import { labelImport } from "../src/core/imports";
-import { previewImport } from "../src/core/ledger-state";
+import { previewImport, undoImport } from "../src/core/ledger-state";
 import { accountIndex, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "../src/core/ledger";
 import { linkMatches, linkPayments, linkTrip, linkTypes, suggestedLinkType, tripMatches } from "../src/core/links";
 import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
 import { ensureTrip, labelPayment, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "../src/core/organize";
 import { removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
 import { placeLevels, type PlaceLevel } from "../src/core/places";
-import { changes, collisions, withFeeds, type Blob, type FieldValue } from "../src/core/sources";
+import { changes, collisions, type Blob, type FieldValue } from "../src/core/sources";
 import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core/transfers";
 import { parseAll } from "../src/sources";
 import { sha256 } from "../src/sources/common";
@@ -26,12 +26,11 @@ import type { Banks } from "./banks";
 interface AgentAccess {
   user: string;
   ledger: () => Ledger;
-  /** Saves a change to the latest ledger; with `undo` it restores the sources from before the last import. */
-  edit: (change: (ledger: Ledger) => Ledger | Promise<Ledger>, undo?: boolean) => Promise<{ before: Ledger; after: Ledger }>;
+  /** Saves a change to the latest ledger. */
+  edit: (change: (ledger: Ledger) => Ledger | Promise<Ledger>) => Promise<{ before: Ledger; after: Ledger }>;
   /** Saves new payments with the labels and exchange rates they need, and returns how many that added. */
   addPayments: (change: (ledger: Ledger) => Ledger) => Promise<number>;
   loadRates: typeof withRates;
-  previousSources: () => Blob | undefined;
   saveFile: (bytes: Uint8Array) => void;
   /** Copies the ledger's database and returns the copy's name. */
   backup: () => string;
@@ -325,17 +324,13 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
     write("save_import", "Saves a reviewed import with its original files and the exchange rates it needs.", { import: importId }, async ({ import: key }) => {
       const { blobs, files } = pending(key);
       if (!blobs.length) throw new Error("Upload at least one file first.");
-      for (const bytes of files) access.saveFile(bytes);
       const added = await access.addPayments((ledger) => previewImport(ledger, blobs).ledger);
+      for (const bytes of files) access.saveFile(bytes);
       imports.delete(key);
       return { saved: true, new_payments: added };
     });
     remove("undo_import", "Removes the last imported files and the payments only they had. Labels stay. Repeat to go back further, up to five imports.", {}, async () => {
-      const { before, after } = await access.edit((ledger) => {
-        const earlier = access.previousSources();
-        if (!earlier) throw new Error("There is no import to undo.");
-        return { ...ledger, sources: withFeeds(earlier, ledger.sources) };
-      }, true);
+      const { before, after } = await access.edit((ledger) => undoImport(ledger));
       return { removed: Object.values(before.sources.documents).filter(({ id }) => !after.sources.documents[id]).map(({ filename }) => filename) };
     });
 
@@ -367,7 +362,7 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       if (result instanceof Error) throw result;
       target.blobs.push(result);
       target.files.push(bytes);
-      return { file: result.documents[id].filename, movements: Object.keys(result.observations).length };
+      return { file: result.documents[id].filename, movements: result.documents[id].observations.length };
     },
   };
 }

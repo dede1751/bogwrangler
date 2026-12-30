@@ -11,5 +11,6 @@ const inputs = await Promise.all(files.map(async ({ parentPath, name }) => {
   return { filename: name, bytes, id: await sha256(bytes) };
 }));
 const keys = new Set<string>();
-for (const { result } of await parseAll(inputs)) if (!(result instanceof Error)) for (const key of Object.keys(result.observations)) keys.add(key);
+for (const { result } of await parseAll(inputs)) if (!(result instanceof Error)) for (const { format, observations } of Object.values(result.documents))
+  for (const { entry } of observations) keys.add(`${entry}|${format}`);
 console.log([...keys].sort().join("\n"));

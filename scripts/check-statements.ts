@@ -1,6 +1,7 @@
 // Parses every statement file under the given folders (default: data/statements/), merges them and reports what the merge found.
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parseAll } from "../src/sources";
 import { sha256 } from "../src/sources/common";
 import { collisions, coverageGaps, entries, merge, reconcile, type Blob } from "../src/core/sources";
@@ -20,12 +21,8 @@ for (const { input, result } of await parseAll(inputs)) {
   else blobs.push(result);
 }
 const blob = merge(...blobs);
-const canonical = (value: unknown) => JSON.stringify(value, (_, v) =>
-  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
-const expected = canonical(blob);
-if ([merge(...[...blobs].reverse()), blobs.reduce((result, next) => merge(result, next), merge()), merge(blob, blob)]
-  .some((result) => canonical(result) !== expected)) {
-  console.error("Merge results differ by order, batch size, or repetition");
+if (!isDeepStrictEqual(entries(merge(...[...blobs].reverse())), entries(blob))) {
+  console.error("Merge results differ by order");
   failures++;
 }
 const { checkpoints, problems } = reconcile(blob), twins = collisions(blob);

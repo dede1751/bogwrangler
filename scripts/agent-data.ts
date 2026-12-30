@@ -120,7 +120,7 @@ export function transfers(ledger: Ledger, currency: string) {
 
 /** Everything about one payment, with each statement's own fields. */
 export function paymentDetails(ledger: Ledger, id: string, currency: string) {
-  const payment = paymentOf(ledger, id), { observations, documents, aliases } = ledger.sources;
+  const payment = paymentOf(ledger, id), { documents } = ledger.sources;
   return {
     ...shown(payment, currency), booked_on: payment.booked_on, kind: payment.kind, category_id: payment.category_id, trip_id: payment.trip_id ?? undefined,
     person_id: payment.person_id ?? undefined, business_id: payment.business_id ?? undefined, counterparty: payment.counterparty ?? undefined,
@@ -128,11 +128,15 @@ export function paymentDetails(ledger: Ledger, id: string, currency: string) {
       link, ...ends, trip: trip && ledger.trips[trip], person: paymentOf(ledger, ends.receipt).person ?? undefined, amount: amount / 100, settled: settled / 100,
     })),
     transfers: transfers(ledger, currency).filter(({ from, to }) => from.id === id || to.id === id),
-    statements: Object.values(observations).filter(({ entry }) => (aliases[entry] ?? entry) === id).map(({ entry: _, seen, fieldSources: __, amount, balanceAfter, fee, original, ...fields }) => ({
-      ...fields, amount: amount / 100, balance_after: balanceAfter === undefined ? undefined : balanceAfter / 100,
-      fee: fee && { amount: fee.minor / 100, currency: fee.currency }, original: original && { amount: original.minor / 100, currency: original.currency },
-      files: seen.map(({ document, position }) => `${documents[document].filename}, ${position}`),
-    })),
+    statements: transactionById(ledger, id)!.seen.map(({ document, position }) => {
+      const { format, filename, observations } = documents[document];
+      const { entry: _, position: __, amount, balanceAfter, fee, original, ...fields } = observations.find((o) => o.position === position)!;
+      return {
+        ...fields, format, amount: amount / 100, balance_after: balanceAfter === undefined ? undefined : balanceAfter / 100,
+        fee: fee && { amount: fee.minor / 100, currency: fee.currency }, original: original && { amount: original.minor / 100, currency: original.currency },
+        file: `${filename}, ${position}`,
+      };
+    }),
   };
 }
 

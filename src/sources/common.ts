@@ -1,5 +1,5 @@
 import { unzipSync, strFromU8 } from "fflate";
-import type { Format, Parsed, RawAccount, RawDocument } from "../core/sources";
+import type { DocumentHeader, Format, Observation, RawAccount } from "../core/sources";
 
 /** A file to parse. */
 export interface Input { filename: string; bytes: Uint8Array<ArrayBuffer>; id: string }
@@ -35,7 +35,7 @@ export function isoDate(text: string): string {
 }
 
 /** A movement's kind from its printed text. */
-export function kindOf(text: string): Parsed["kind"] {
+export function kindOf(text: string): Observation["kind"] {
   if (/exchang/i.test(text)) return "exchange";
   if (/interest/i.test(text)) return "interest";
   if (/\bfees?\b|commission|spese/i.test(text)) return "fee";
@@ -58,7 +58,7 @@ export const sha256 = async (bytes: Uint8Array) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** A document named after its bank, kind and the days it covers, such as "UBS card 2026-09-01 to 2026-09-30.csv". */
-export function document(input: Input, format: Format, title: string, generated: string, coverage: RawDocument["coverage"]): RawDocument {
+export function document(input: Input, format: Format, title: string, generated: string, coverage: DocumentHeader["coverage"]): DocumentHeader {
   if (!coverage.length) throw new Error("This file lists no movements, so there is nothing to import");
   const from = coverage.map((c) => c.from).sort()[0], to = coverage.map((c) => c.to).sort().at(-1);
   return { id: input.id, format, filename: `${title} ${from} to ${to}.${/pdf|xlsx|csv/.exec(format)![0]}`, generated, coverage };
@@ -70,10 +70,8 @@ export function listing(input: Input, format: Format, title: string, accounts: s
   return document(input, format, title, to, to ? accounts.map((account) => ({ account, from, to })) : []);
 }
 
-/** An observation at a position in the input; the entry ID is given later by `identify`. */
-export function observation(input: Input, position: string, fields: Omit<Parsed, "entry" | "seen">): Parsed {
-  return { entry: "", seen: [{ document: input.id, position }], ...fields };
-}
+/** An observation at a position in a file; the entry ID is given later by `identify`. */
+export const observation = (position: string, fields: Omit<Observation, "entry" | "position">): Observation => ({ entry: "", position, ...fields });
 
 /** A delimited text file's rows, honouring quotes and doubled quotes. */
 export function csv(input: Input, separator = ",", encoding = "utf-8"): string[][] {
