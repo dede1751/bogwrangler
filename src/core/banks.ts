@@ -13,9 +13,7 @@ export interface BankLogin {
   ended?: boolean;
   fetching: boolean;
   fetched?: string;
-  added?: number; // payments the last fetch added
   error?: string;
-  retry: string; // when the server fetches next
 }
 export interface BankStatus {
   /** Where banks send you back after a login; missing when the server has no HTTPS address. */

@@ -6,7 +6,7 @@ import type { Blob } from "../src/core/sources";
 import { addFeed, type ApiBalance, type ApiTransaction, type Feed } from "../src/sources/enablebanking";
 
 interface App { id: string; key: string }
-interface Connection extends Omit<BankLogin, "fetching"> { session: string; accounts: { uid: string; iban?: string }[]; failures: number }
+interface Connection extends Omit<BankLogin, "fetching"> { session: string; accounts: { uid: string; iban?: string }[]; asked?: number }
 /** What the server keeps to fetch from banks. It holds the app's private key, so only the server and a backup file have it. */
 export interface BankState { app?: App; pending: Record<string, { bank: Bank; expires: number }>; connections: Partial<Record<Bank, Connection>> }
 
@@ -52,8 +52,8 @@ async function request(app: App, method: string, path: string, body?: unknown, b
 export function createBanks({ load, store, save, callback, call = request, now = Date.now }: {
   load: () => BankState | undefined;
   store: (state: BankState) => void;
-  /** Saves changed sources to the ledger and returns how many payments that added. */
-  save: (change: (sources: Blob) => Blob) => Promise<number>;
+  /** Saves changed sources to the ledger. */
+  save: (change: (sources: Blob) => Blob) => Promise<unknown>;
   /** Where banks send you back, which must be HTTPS. Without it, as on a development copy, no bank is contacted. */
   callback?: string;
   call?: typeof request;
@@ -94,20 +94,16 @@ export function createBanks({ load, store, save, callback, call = request, now =
     // A login made or dropped meanwhile leaves this fetch without a connection to report on.
     const current = () => read().connections[bank]?.session === connection.session;
     const report = (change: Partial<Connection>) => { if (current()) edit(({ connections }) => void Object.assign(connections[bank]!, change)); };
-    // Stored first, so a restart halfway doesn't spend the bank's daily allowance on retries.
-    report({ retry: iso(now() + 6 * hour) });
+    // Stored first, so a failure or a restart halfway doesn't spend the bank's daily allowance on retries.
+    report({ asked: now() });
     try {
       const feeds = await fetchFeed(app, bank, connection, browser);
       if (!current()) return;
-      const added = await save((sources) => feeds.reduce(addFeed, sources));
-      report({ fetched: iso(now()), added, failures: 0, error: undefined, retry: iso(now() + (11.5 + Math.random()) * hour) });
+      await save((sources) => feeds.reduce(addFeed, sources));
+      report({ fetched: iso(now()), error: undefined });
     } catch (error) {
       if (!(error instanceof BankError)) console.error(`Could not fetch from ${bank}`, error);
-      const code = error instanceof BankError ? error.code : "", failures = connection.failures + 1;
-      report({
-        failures, error: error instanceof Error ? error.message : "The fetch failed.", ended: endedCodes.includes(code) || undefined,
-        retry: iso(now() + 6 * hour * (code === "ASPSP_RATE_LIMIT_EXCEEDED" ? Math.min(4, 2 ** (failures - 1)) : 1)),
-      });
+      report({ error: error instanceof Error ? error.message : "The fetch failed.", ended: error instanceof BankError && endedCodes.includes(error.code) || undefined });
     }
   }
   function refresh(bank: Bank, browser?: string) {
@@ -127,8 +123,8 @@ export function createBanks({ load, store, save, callback, call = request, now =
       const { app, connections } = read();
       return {
         callback, ready: Boolean(app && callback),
-        logins: Object.fromEntries(Object.entries(connections).map(([bank, { validUntil, ended, fetched, added, error, retry }]) =>
-          [bank, { validUntil, ended, fetched, added, error, retry, fetching: running.has(bank as Bank) }])),
+        logins: Object.fromEntries(Object.entries(connections).map(([bank, { validUntil, ended, fetched, error }]) =>
+          [bank, { validUntil, ended, fetched, error, fetching: running.has(bank as Bank) }])),
       };
     },
     /** Takes the key file Enable Banking downloads for an app, which is named after the app's ID, once the app is right. */
@@ -175,10 +171,9 @@ export function createBanks({ load, store, save, callback, call = request, now =
         uid ? [{ uid, iban: account_id?.iban ?? undefined }] : []);
       if (!accounts.length) throw new BankError(`None of your ${sourceLabels[bank]} accounts is linked to the app. Link them at Enable Banking, then connect again.`);
       edit(({ connections }) => {
-        connections[bank] = { session: session.session_id, accounts, validUntil: session.access.valid_until, retry: iso(now()), failures: 0 };
+        connections[bank] = { session: session.session_id, accounts, validUntil: session.access.valid_until };
       });
-      // An earlier login's fetch may still run; it would answer for this one.
-      void (running.get(bank) ?? Promise.resolve()).then(() => refresh(bank, browser));
+      void refresh(bank, browser);
     },
     refresh,
     async disconnect(bank: Bank) {
@@ -187,17 +182,18 @@ export function createBanks({ load, store, save, callback, call = request, now =
       // The bank forgets the login on its own in time, so a failure here changes nothing.
       if (app && connection && callback) await call(app, "DELETE", `/sessions/${connection.session}`).catch(() => {});
     },
-    /** Fetches every bank whose time has come. */
-    async tick() {
+    /** Starts a fetch from each bank not asked for 12 hours, and waits for all that run. */
+    fetchDue() {
       const { connections } = read();
-      await Promise.all(banks.map(async (bank) => {
+      for (const bank of banks) {
         const connection = connections[bank];
-        if (connection && daysLeft(connection, now()) && Date.parse(connection.retry) <= now()) await refresh(bank);
-      }));
+        if (callback && connection && daysLeft(connection, now()) && (connection.asked ?? 0) + 12 * hour <= now()) void refresh(bank);
+      }
+      return Promise.all(running.values());
     },
   };
 }
-type Banks = ReturnType<typeof createBanks>;
+export type Banks = ReturnType<typeof createBanks>;
 
 /** Runs one of the Sources page's bank actions; each answers with the status, and `connect` also with the bank's address. */
 export async function bankAction(connections: Banks, action: string, body: Record<string, unknown>, browser?: string): Promise<BankStatus & { url?: string }> {

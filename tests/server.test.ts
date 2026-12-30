@@ -495,13 +495,13 @@ test("sessions and agent tokens end 30 days after the last sign-in, and the data
   const days = (count: number) => t.mock.timers.tick(count * 86400 * 1000);
   const cookie = () => auth.signIn(username).split(";")[0];
   const first = cookie(), token = auth.newAgentToken(username, "claude"), bearer = `Bearer ${token}`;
-  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.users()], [username, username, [username]]);
+  assert.deepEqual([auth.session(first), auth.agent(bearer)], [username, username]);
   for (const wrong of ["", "Bearer ", `Bearer ${token}x`, `Basic ${token}`, `Bearer ${first.split("=")[1]}`]) assert.equal(auth.agent(wrong), undefined, wrong);
   assert.equal(auth.session(`__Host-bogwrangler=${token}`), undefined);
   days(29);
   assert.equal(auth.session(first), username);
   days(2);
-  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.users()], [undefined, undefined, []]);
+  assert.deepEqual([auth.session(first), auth.agent(bearer)], [undefined, undefined]);
   // Signing in again brings the agent back, but not the old session.
   const second = cookie();
   assert.deepEqual([auth.session(first), auth.agent(bearer), auth.session(second)], [undefined, username, username]);
@@ -744,10 +744,11 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   const [known, personId] = savePerson(emptyLedger(), "Alice Example");
   assert.equal((await patch({ connections: known.connections })).status, 204);
   const send = globalThis.fetch;
-  let state = "";
+  let state = "", fetches = 0;
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
     const target = new URL(String(input), base);
     if (target.hostname !== "api.enablebanking.com") return send(input, init);
+    if (target.pathname.endsWith("/transactions")) fetches++;
     assert.match(new Headers(init.headers).get("Authorization")!, /^Bearer \S+\.\S+\.\S+$/);
     if (target.pathname === "/application") return Response.json({ environment: "PRODUCTION", active: true, redirect_urls: ["https://finance.example.ts.net/api/banks/callback"] });
     if (target.pathname === "/auth") return state = JSON.parse(String(init.body)).state, Response.json({ url: "https://bank.example/" });
@@ -774,7 +775,6 @@ test("a bank login returns without the session cookie, finishes with it, and kee
 
   let status;
   do status = await (await fetch(base + "/api/banks")).json(); while (status.logins.paypal.fetching);
-  assert.equal(status.logins.paypal.added, 1);
   const saved = await (await fetch(url)).text();
   // New payments get the known people they name and the rates they need, as an import's do.
   const fetched: Ledger = JSON.parse(saved);
@@ -786,5 +786,13 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   const store = openStore(username);
   t.after(() => store.close());
   assert.equal(store.previousSources(), undefined);
-  assert.match(store.banks()!.app!.key, /PRIVATE KEY/);
+  const kept = store.banks()!;
+  assert.match(kept.app!.key, /PRIVATE KEY/);
+  // Opening the app starts the next fetch, once the last one is long enough ago.
+  await fetch(url);
+  assert.equal(fetches, 1);
+  delete kept.connections.paypal!.asked;
+  store.saveBanks(kept);
+  await fetch(url);
+  assert.equal(fetches, 2);
 });

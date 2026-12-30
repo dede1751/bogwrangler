@@ -27,13 +27,13 @@ Run `ghcr.io/dede1751/bogwrangler:<version>` with:
 | `/data` | a volume that user 1000 can write. It holds everything the app keeps: see [Data](#data) |
 | port 8787 | plain HTTP, for a proxy that adds HTTPS |
 
-Run one copy of the container at a time: two would write to the same SQLite files. The proxy must allow requests of 64 MB for imports and backups.
+Run one copy of the container at a time: two would write to the same SQLite files. The proxy must allow requests of 64 MB for imports and backups, and a few minutes for an answer to an agent, which can wait for a bank.
 
 Everyone the provider lets in gets a ledger of their own, named after the token's `preferred_username`. That has to be unique, never change, and use only lowercase letters, digits, dots, `-` and `_`. A sign-in lasts 30 days.
 
 ### Bank connections (optional)
 
-Bogwrangler can fetch Intesa Sanpaolo, PayPal and Revolut payments twice a day through [Enable Banking](https://enablebanking.com), which is free for your own accounts. Open **Settings** in the menu and follow the steps:
+Bogwrangler can fetch Intesa Sanpaolo, PayPal and Revolut payments through [Enable Banking](https://enablebanking.com), which is free for your own accounts. It does so when you or an agent use it, at most every 12 hours. Open **Settings** in the menu and follow the steps:
 
 1. Register a production app at Enable Banking with the redirect URL shown, letting the browser generate the key.
 2. Link your accounts to the app there.

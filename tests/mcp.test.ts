@@ -1,5 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -69,6 +70,31 @@ test("the MCP endpoint needs an agent token and keeps users apart", async (t) =>
   assert.equal(tools.find(({ name }: any) => name === "delete_item").annotations.destructiveHint, true);
   assert.equal((await call("overview")).payments, 4);
   assert.equal((await call("overview", {}, bobToken)).payments, 0);
+});
+
+test("an agent's first question in a while waits for the bank, and the next ones don't ask it again", async (t) => {
+  const { directory, call } = await fixture(t);
+  const store = openSqlite(join(directory, "users", "alice", "ledger.sqlite")), send = globalThis.fetch;
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  store.saveBanks({ app: { id: "app", key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() }, pending: {}, connections: {
+    paypal: { session: "session", accounts: [{ uid: "a" }], validUntil: "2099-01-01T00:00:00Z", fetched: "2026-01-20T00:00:00Z" },
+  } });
+  store.close();
+  let asked = 0;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const { hostname, pathname } = new URL(String(input));
+    if (hostname !== "api.enablebanking.com") return send(input, init);
+    if (pathname.endsWith("/balances")) return Response.json({ balances: [] });
+    asked++;
+    return Response.json({ transactions: [{ entry_reference: "CODE1", transaction_amount: { currency: "EUR", amount: "12.00" }, credit_debit_indicator: "DBIT",
+      status: "BOOK", transaction_date: "2026-01-20", creditor: { name: "Example Shop" } }] });
+  });
+  const answers = await Promise.all([call("search_payments", { text: "example shop" }), call("search_payments", { text: "example shop" })]);
+  assert.deepEqual(answers.map(({ count }) => count), [1, 1]);
+  await call("overview");
+  assert.equal(asked, 1);
+  assert.equal((await call("refresh_bank", { bank: "paypal" })).fetching, false);
+  assert.equal(asked, 2);
 });
 
 test("agents read payments, reports and SQL without bank secrets", async (t) => {

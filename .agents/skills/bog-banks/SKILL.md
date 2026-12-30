@@ -1,6 +1,6 @@
 ---
 name: bog-banks
-description: Use when a bank connection through Enable Banking fails, stops or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or to connect another bank or change the schedule.
+description: Use when a bank connection through Enable Banking fails, stops or asks for a login ("The bank allows no more fetches for now", "None of your accounts is linked"), when a fetched payment is wrong, doubled or missing, or to connect another bank or change when it fetches.
 ---
 
 # Bank connections
@@ -10,7 +10,7 @@ stay the record**: when one covers a day, it replaces what the connection said
 about it (`bog-imports`, "Merging"). So a small inaccuracy in a feed is
 acceptable; a feed that changes payments a statement already has isn't.
 
-`scripts/banks.ts` has the requests, logins and schedule, `src/sources/enablebanking.ts` the
+`scripts/banks.ts` has the requests and logins, `src/sources/enablebanking.ts` the
 reading of rows (`addFeed`, with one reader per bank in `readers`).
 
 The key, sessions and pending logins are in the SQLite table `banks` (`bog-storage`,
@@ -37,22 +37,25 @@ accounts has no documented interface, and Enable Banking's terms restrict it.
 
 ## When it fetches
 
+Nothing runs on a timer. Any request from the app or an agent's read tool calls `fetchDue`,
+which asks each bank that was not asked for 12 hours:
+
+- **The app** doesn't wait. It shows what the ledger has, and loads the new payments with its
+  next refresh, within 30 seconds.
+- **An agent** waits for the banks, since it would not come back later.
+
 | Event | What the server does | In `scripts/banks.ts` |
 |---|---|---|
-| every 5 minutes | looks for banks whose next attempt is due | `tick` |
 | first fetch after a login | asks for all the bank offers (`strategy: "longest"`) | `fetchFeed` |
 | later fetches | ask for the last 14 days, since payments book late | `fetchFeed` |
-| before each fetch | stores "try again in 6 hours", so a crash can't use up the day's allowance | `run` |
-| success | next one in 11.5 to 12.5 hours | `run` |
-| failure | next one in 6 hours | `run` |
-| rate limit | in 6, 12, then 24 hours | `run` |
+| before each fetch | stores the time (`asked`), so a failure or a crash also waits 12 hours | `run` |
 | ended login (`endedCodes`) | none until the user logs in again | `run` |
 | the user presses Refresh | fetches now, and sends the browser's name | `refresh` |
 
 EU rules allow a bank to refuse more than four fetches a day that the user
 didn't ask for. The browser's name in `Psu-User-Agent` marks one that the user
-asked for. **Never send it for a scheduled fetch**, and don't shorten the
-schedule: two fetches a day leave room for retries.
+asked for. **Never send it for a fetch that `fetchDue` starts**, and don't shorten the 12 hours:
+two fetches a day leave room for an agent's `refresh_bank`.
 
 ## How a row becomes a payment
 
@@ -96,7 +99,7 @@ in the server's log. Messages that explain themselves are not listed.
 | `This server has no HTTPS address yet.` | the server runs without `PUBLIC_URL`, as `npm run preview` does | |
 | `The app is not active yet. ...`, `No accounts are linked to your Enable Banking app yet.` | no account linked | the user links one at Enable Banking |
 | `None of your ... accounts is linked to the app. ...` | logged in, but this bank's account isn't linked there | the user links it, then connects again |
-| `The bank allows no more fetches for now.` | the daily limit | wait: the server tries again by itself |
+| `The bank allows no more fetches for now.` | the daily limit | wait 12 hours; the app then tries again when it is used |
 | `The bank didn't answer.`, `The bank reported an error.` | a fault at the bank | wait. If it lasts for days, try a new login |
 | `Enable Banking answered “...”.` | an error code without a message of its own | look the code up in Enable Banking's documentation; add it to `messages` if it can come back |
 | `Couldn't reach Enable Banking.` | no network, or the container's name server | the log has the reason; `bog-deploy`, "When it is down" |

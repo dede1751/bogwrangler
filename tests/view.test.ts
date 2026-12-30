@@ -487,8 +487,8 @@ test("a payment for another month is listed and edited under that month", () => 
 test("Sources shows each bank's login, and other pages say when one is about to end", () => {
   const day = (days: number) => new Date(Date.now() + days * 864e5).toISOString();
   const banks: AppState["banks"] = { callback: "https://finance.example/api/banks/callback", ready: true, logins: {
-    intesa: { validUntil: day(100), fetching: false, fetched: day(0), added: 2, retry: day(1) },
-    paypal: { validUntil: day(2.5), fetching: false, fetched: day(-1), error: "<b>No answer</b>", retry: day(1) },
+    intesa: { validUntil: day(100), fetching: false, fetched: day(0) },
+    paypal: { validUntil: day(2.5), fetching: false, fetched: day(-1), error: "<b>No answer</b>" },
   } };
   const pages = ["revolut", "intesa", "paypal"].map((sourceItem) => renderApp({ ...state, view: "statements", banks, sourceItem }));
   const html = pages.join("");

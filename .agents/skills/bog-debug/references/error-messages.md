@@ -70,7 +70,7 @@ These protect the ledger's consistency. Fix the edit or the order of steps, neve
 
 | Message | Cause |
 |---|---|
-| `Couldn't load exchange rates, so nothing was saved. ...` | Frankfurter is down, changed its answer or can't be reached. An import can be saved again; a bank fetch runs again in 6 hours. For a bank fetch, the log has the reason: `ENOTFOUND` means the container's name server (`bog-deploy`) |
+| `Couldn't load exchange rates, so nothing was saved. ...` | Frankfurter is down, changed its answer or can't be reached. An import can be saved again; a bank fetch runs again when the app is used after 12 hours, or with **Refresh**. For a bank fetch, the log has the reason: `ENOTFOUND` means the container's name server (`bog-deploy`) |
 | `There are no exchange rates from ... to ....` | the ledger has an account in the first currency without its `rates`: Frankfurter doesn't know that currency, the ledger or backup is from before `rates` existed (`bog-deploy`, "Migrate a ledger"), or code added payments without `withRates` |
 
 ## Requests (`scripts/server.ts`)

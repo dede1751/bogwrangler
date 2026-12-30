@@ -179,14 +179,13 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
 
   /** Saves a change made here. Another device may save meanwhile, so a stale revision starts again on the newer ledger. */
   async function edit(change: (ledger: Ledger) => Ledger | Promise<Ledger>, undo = false) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (;;) {
       const base = current();
       const next = validateLedger(await change(base.ledger));
       const saved = commit(base, next, ledgerFields.filter((field) => next[field] !== base.ledger[field]), undo);
       if (!saved) throw new Error(saveFailed);
       if (saved !== "stale") return { before: base.ledger, after: next };
     }
-    throw new Error("The shared ledger kept changing. Please try again.");
   }
 
   /** Saves new payments with the labels and rates they need, and returns how many that added. */
@@ -201,7 +200,7 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
   });
   const agent = createAgent({
     user, edit, addPayments, loadRates, ledger: () => current().ledger, previousSources: store.previousSources, saveFile: (bytes) => store.saveFile(hash(bytes), bytes),
-    backup: store.backup, bankStatus: banks.status, refreshBank: (bank) => void banks.refresh(bank),
+    backup: store.backup, banks,
   });
   return { store, current, commit, banks, agent };
 }
@@ -239,12 +238,6 @@ export function createAppServer(options: {
     ledgers.delete(user);
     void ledger?.agent.close();
     ledger?.store.close();
-  }
-  // Opened now, so that their banks are fetched before they next open the app. One that is damaged leaves the others working.
-  for (const user of auth.users()) try {
-    ledgerOf(user);
-  } catch (error) {
-    console.error(`Could not open the ledger of ${user}`, error);
   }
   const staticRoot = resolve(options.staticRoot);
   const assets = new Map<string, ReturnType<typeof representations>>();
@@ -398,6 +391,7 @@ export function createAppServer(options: {
       return response.writeHead(204, { "Cache-Control": "no-store" }).end();
     }
     const ledger = ledgerOf(user);
+    void ledger.banks.fetchDue(); // the page loads the new payments once they are saved
     if (pathname === "/api/backup") {
       const copy = ledger.store.download();
       response.writeHead(200, {
@@ -494,10 +488,7 @@ export function createAppServer(options: {
   });
   // Longer than a proxy keeps an idle connection, which is an hour for Envoy, so it never sends a save on one closing here.
   server.keepAliveTimeout = 65 * 60_000;
-  const fetching = setInterval(() => {
-    for (const { banks } of ledgers.values()) void banks.tick().catch((error) => console.error("Could not fetch from banks", error));
-  }, 5 * 60_000).unref();
-  server.once("close", () => { clearInterval(fetching); [...ledgers.keys()].forEach(closeLedger); auth.close(); });
+  server.once("close", () => { [...ledgers.keys()].forEach(closeLedger); auth.close(); });
   return server;
 }
 
