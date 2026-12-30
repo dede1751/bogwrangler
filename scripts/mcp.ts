@@ -7,17 +7,15 @@ import { banks as bankIds } from "../src/core/banks";
 import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
 import type { withRates } from "../src/core/fx";
 import { labelImport } from "../src/core/imports";
-import { previewImport, undoImport } from "../src/core/ledger-state";
+import { reviewImport, undoImport } from "../src/core/ledger-state";
 import { accountIndex, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "../src/core/ledger";
 import { linkMatches, linkPayments, linkTrip, linkTypes, suggestedLinkType, tripMatches } from "../src/core/links";
 import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
 import { ensureTrip, labelPayment, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "../src/core/organize";
 import { removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
 import { placeLevels, type PlaceLevel } from "../src/core/places";
-import { changes, collisions, type Blob, type FieldValue } from "../src/core/sources";
+import type { Blob, FieldValue } from "../src/core/sources";
 import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core/transfers";
-import { parseAll } from "../src/sources";
-import { sha256 } from "../src/sources/common";
 import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
 import { runSql } from "./agent-sql";
 import type { Banks } from "./banks";
@@ -28,10 +26,11 @@ interface AgentAccess {
   ledger: () => Ledger;
   /** Saves a change to the latest ledger. */
   edit: (change: (ledger: Ledger) => Ledger | Promise<Ledger>) => Promise<{ before: Ledger; after: Ledger }>;
-  /** Saves new payments with the labels and exchange rates they need, and returns how many that added. */
-  addPayments: (change: (ledger: Ledger) => Ledger) => Promise<number>;
+  /** What a new statement file holds, or nothing when only its original was missing. */
+  readStatement: (file: File) => Promise<Statement | undefined>;
+  /** Saves statements with the labels and exchange rates their payments need, and returns how many payments that added. */
+  saveImport: (statements: Statement[]) => Promise<{ added: number }>;
   loadRates: typeof withRates;
-  saveFile: (bytes: Uint8Array) => void;
   /** Copies the ledger's database and returns the copy's name. */
   backup: () => string;
   banks: Pick<Banks, "status" | "refresh" | "fetchDue">;
@@ -79,7 +78,9 @@ function withDefaults(ledger: Ledger, id: string, { expense_default, income_defa
   return savePayeeDefaults(ledger, id, { expense: chosen("expense", expense_default), income: chosen("income", income_default) });
 }
 
-interface PendingImport { expires: number; blobs: Blob[]; files: Uint8Array[] }
+/** A statement file and what it holds. */
+export interface Statement { id: string; bytes: Uint8Array; blob: Blob }
+interface PendingImport { expires: number; statements: Statement[] }
 const importLifetime = 60 * 60_000;
 
 export function createAgent(access: AgentAccess) {
@@ -305,27 +306,26 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
     write("start_import", "Starts importing statement files. Returns a curl command that uploads an original file, unchanged and under its own name, which can hold its period. Never retype a statement.", {}, () => {
       const id = randomBytes(24).toString("base64url");
       if (imports.size >= 5) imports.delete(imports.keys().next().value!);
-      imports.set(id, { expires: Date.now() + importLifetime, blobs: [], files: [] });
+      imports.set(id, { expires: Date.now() + importLifetime, statements: [] });
       return { import: id, upload: `curl --fail-with-body -T "<file>" "${origin}${uploadPath}${id}/"`, next: "Upload each file, then call review_import. The address works for an hour." };
     });
     const importId = z.string().describe("The ID start_import returned");
     read("review_import", "Shows what the uploaded files add before saving: new payments, values that differ from earlier files, and possible duplicates.",
       { import: importId, currency, limit: z.int().min(1).max(500).default(100), offset: z.int().min(0).default(0) }, async ({ import: key, currency, limit, offset }) => {
-        const ledger = access.ledger(), { blobs } = pending(key), preview = previewImport(ledger, blobs);
+        const blobs = pending(key).statements.map(({ blob }) => blob), preview = reviewImport(access.ledger(), blobs);
         const next = await access.loadRates(labelImport(preview.ledger)), added = new Set(preview.newTransactions.map(({ id }) => id));
-        const { enriched, changed } = changes(ledger.sources, preview.ledger.sources), rows = payments(next).filter(({ id }) => added.has(id));
+        const { enriched, changed, twins } = preview, rows = payments(next).filter(({ id }) => added.has(id));
         const value = (v: FieldValue) => typeof v === "number" ? major(v) : v;
         return {
           files: blobs.flatMap(({ documents }) => Object.values(documents).map(({ filename }) => filename)), new_payments: rows.length, payments_with_added_details: enriched.length,
           changed_values: changed.map(({ entry, field, from, to }) => ({ payment: entry.entry, field, from: value(from), to: value(to) })),
-          possible_duplicates: collisions(preview.ledger.sources).length - collisions(ledger.sources).length, payments: rows.slice(offset, offset + limit).map((p) => shown(p, currency)),
+          possible_duplicates: twins, payments: rows.slice(offset, offset + limit).map((p) => shown(p, currency)),
         };
       });
     write("save_import", "Saves a reviewed import with its original files and the exchange rates it needs.", { import: importId }, async ({ import: key }) => {
-      const { blobs, files } = pending(key);
-      if (!blobs.length) throw new Error("Upload at least one file first.");
-      const added = await access.addPayments((ledger) => previewImport(ledger, blobs).ledger);
-      for (const bytes of files) access.saveFile(bytes);
+      const { statements } = pending(key);
+      if (!statements.length) throw new Error("Upload at least one file first.");
+      const { added } = await access.saveImport(statements);
       imports.delete(key);
       return { saved: true, new_payments: added };
     });
@@ -353,16 +353,13 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
     /** Whether an upload address still names an import here. */
     awaits: (key: string) => (imports.get(key)?.expires ?? 0) > Date.now(),
     /** Reads a statement file into the import its upload address names. */
-    async upload(key: string, filename: string, bytes: Uint8Array<ArrayBuffer>) {
-      const target = pending(key), id = await sha256(bytes);
-      if (access.ledger().sources.documents[id] || target.blobs.some(({ documents }) => documents[id])) throw new Error("This file is already imported.");
-      // Without this, pdf.js looks for its worker in a file next to the server's bundle.
-      Object.assign(globalThis, { pdfjsWorker: await import("pdfjs-dist/legacy/build/pdf.worker.mjs") });
-      const [{ result }] = await parseAll([{ filename, bytes, id }]);
-      if (result instanceof Error) throw result;
-      target.blobs.push(result);
-      target.files.push(bytes);
-      return { file: result.documents[id].filename, movements: result.documents[id].observations.length };
+    async upload(key: string, file: File) {
+      const { statements } = pending(key), statement = await access.readStatement(file);
+      if (!statement) return { added_original: file.name };
+      if (statements.some(({ id }) => id === statement.id)) throw new Error("This file is already uploaded.");
+      statements.push(statement);
+      const [document] = Object.values(statement.blob.documents);
+      return { file: document.filename, movements: document.observations.length };
     },
   };
 }

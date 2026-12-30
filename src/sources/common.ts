@@ -54,9 +54,6 @@ export function oneCurrency(values: string[], what: string): string | undefined 
 export const rawAccount = (institution: RawAccount["institution"], product: string, currency: string, kind: RawAccount["kind"],
   identifiers: string[] = []): RawAccount => ({ id: `${institution}:${product}:${currency}`, institution, currency, kind, identifiers });
 
-export const sha256 = async (bytes: Uint8Array) =>
-  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))), (b) => b.toString(16).padStart(2, "0")).join("");
-
 /** A document named after its bank, kind and the days it covers, such as "UBS card 2026-09-01 to 2026-09-30.csv". */
 export function document(input: Input, format: Format, title: string, generated: string, coverage: DocumentHeader["coverage"]): DocumentHeader {
   if (!coverage.length) throw new Error("This file lists no movements, so there is nothing to import");

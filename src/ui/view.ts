@@ -1,9 +1,9 @@
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { sourceLabels, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
-import { isFeed, changes, collisions, reportDate, type Blob, type FieldValue } from "../core/sources";
+import { isFeed, reportDate, type Blob, type FieldValue } from "../core/sources";
 import { accountIndex, accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
 import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers } from "../core/transfers";
-import { applyImportDraft, previewImport } from "../core/ledger-state";
+import { applyImportDraft, reviewImport, type ImportDraft } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../core/insights";
 import {
@@ -61,15 +61,14 @@ export interface AppState {
   loading?: boolean; // no ledger has arrived yet, so there is nothing to show
   notice: string;
   pending: Blob[]; // parsed files awaiting review
-  pendingFiles: Uint8Array<ArrayBuffer>[]; // and their contents
+  pendingFiles: File[]; // and the files themselves
   banks?: BankStatus;
   /** The imported statements whose original file the server keeps. */
   files: string[];
   /** The bank selected on the Sources page. */
   sourceItem?: string;
   importMessages: string[];
-  draftAnnotations?: Ledger["annotations"];
-  draftTrips?: Ledger["trips"];
+  importDraft: ImportDraft;
   importPage?: number;
   importQuery?: string;
   basis?: "allocated" | "booked";
@@ -173,10 +172,10 @@ export function renderApp(state: AppState, logo: string): string {
       return `<section>${heading}<p class="error">${escape(errorMessage(error))}</p>
         <button id="save-import" class="primary-button" disabled>Save import</button></section>`;
     }
-    const { ledger: merged, newTransactions, report, twins } = preview;
+    const { ledger: merged, newTransactions, enriched, changed, twins } = preview;
     const gained = new Map<string, number>();
-    for (const { fields } of report.enriched) for (const field of fields) gained.set(field, (gained.get(field) ?? 0) + 1);
-    const { ledger: draft } = applyImportDraft(merged, state.draftAnnotations, state.draftTrips);
+    for (const { fields } of enriched) for (const field of fields) gained.set(field, (gained.get(field) ?? 0) + 1);
+    const { ledger: draft } = applyImportDraft(merged, state.importDraft);
     const query = fold((state.importQuery ?? "").trim());
     const rows = !query ? newTransactions : newTransactions.filter((transaction) =>
       matchesQuery(transaction, query, transactionLabel(draft, transaction)),
@@ -189,10 +188,10 @@ export function renderApp(state: AppState, logo: string): string {
       ${state.pending.flatMap((blob) => Object.values(blob.documents)).map((document) => `<div class="import-row"><strong>${escape(document.filename)}</strong>
         <small>${span(document.coverage)}</small></div>`).join("")}
       <p>${plural(newTransactions.length, "new transaction")}.</p>
-      ${report.enriched.length ? `<p>Details added to ${plural(report.enriched.length, "known movement")}: ${[...gained].map(([field, count]) => `${fieldName(field)} (${count})`).join(", ")}.</p>` : ""}
-      ${report.changed.length ? `<p>${plural(report.changed.length, "value")} changed since earlier files. The newer file is kept:</p>
-        <ul>${report.changed.slice(0, 5).map(({ entry, field, from, to }) => `<li>${reportDate(entry)} ${statementText(entry.description)}: ${fieldName(field)} ${changedValue(entry.account, from)} → ${changedValue(entry.account, to)}</li>`).join("")}</ul>
-        ${report.changed.length > 5 ? `<p>and ${report.changed.length - 5} more.</p>` : ""}` : ""}
+      ${enriched.length ? `<p>Details added to ${plural(enriched.length, "known movement")}: ${[...gained].map(([field, count]) => `${fieldName(field)} (${count})`).join(", ")}.</p>` : ""}
+      ${changed.length ? `<p>${plural(changed.length, "value")} changed since earlier files. The newer file is kept:</p>
+        <ul>${changed.slice(0, 5).map(({ entry, field, from, to }) => `<li>${reportDate(entry)} ${statementText(entry.description)}: ${fieldName(field)} ${changedValue(entry.account, from)} → ${changedValue(entry.account, to)}</li>`).join("")}</ul>
+        ${changed.length > 5 ? `<p>and ${changed.length - 5} more.</p>` : ""}` : ""}
       ${twins ? `<p class="error">After saving, check ${plural(twins, "movement")} on the Sources page: found in two files of one format that cover different days.</p>` : ""}
       <button id="save-import" class="primary-button">Save import</button>
       ${newTransactions.length ? `<h2>Annotate new transactions</h2>
@@ -577,14 +576,8 @@ const fieldName = (field: string) => {
   return escape(fieldNames[name] ?? name.replace(/([A-Z])/g, " $1").toLowerCase());
 };
 
-function preview(ledger: Ledger, pending: Blob[]) {
-  const value = previewImport(ledger, pending);
-  return { ...value, report: changes(ledger.sources, value.ledger.sources),
-    twins: collisions(value.ledger.sources).length - collisions(ledger.sources).length };
-}
-
-const previews = new WeakMap<Ledger, WeakMap<Blob[], ReturnType<typeof preview>>>();
+const previews = new WeakMap<Ledger, WeakMap<Blob[], ReturnType<typeof reviewImport>>>();
 export function importEntries({ ledger, pending }: AppState) {
   const reviews = getOrAdd(previews, ledger, () => new WeakMap());
-  return getOrAdd(reviews, pending, () => preview(ledger, pending));
+  return getOrAdd(reviews, pending, () => reviewImport(ledger, pending));
 }

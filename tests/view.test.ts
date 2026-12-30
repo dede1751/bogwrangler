@@ -32,6 +32,7 @@ const state: AppState = {
   notice: "",
   pending: [],
   pendingFiles: [],
+  importDraft: {},
   files: [],
   importMessages: [],
 };

@@ -1,9 +1,9 @@
 // Parses every statement file under the given folders (default: data/statements/), merges them and reports what the merge found.
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { parseAll } from "../src/sources";
-import { sha256 } from "../src/sources/common";
+import { parse } from "../src/sources";
 import { collisions, coverageGaps, entries, merge, reconcile, type Blob } from "../src/core/sources";
 
 const folders = process.argv.slice(2).length ? process.argv.slice(2) : ["data/statements"];
@@ -12,13 +12,12 @@ const files = (await Promise.all(folders.map(async (folder) => (await readdir(fo
 if (!files.length) throw new Error(`No statement files found under ${folders.join(", ")}`);
 const blobs: Blob[] = [];
 let failures = 0;
-const inputs = await Promise.all(files.map(async (file) => {
+for (const file of files) try {
   const bytes = new Uint8Array(await readFile(file));
-  return { filename: basename(file), bytes, id: await sha256(bytes) };
-}));
-for (const { input, result } of await parseAll(inputs)) {
-  if (result instanceof Error) { console.error(input.filename, result.message); failures++; }
-  else blobs.push(result);
+  blobs.push(await parse({ filename: basename(file), bytes, id: createHash("sha256").update(bytes).digest("hex") }));
+} catch (error) {
+  console.error(basename(file), error instanceof Error ? error.message : error);
+  failures++;
 }
 const blob = merge(...blobs);
 if (!isDeepStrictEqual(entries(merge(...[...blobs].reverse())), entries(blob))) {

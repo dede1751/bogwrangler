@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node --import tsx scripts/server.ts",
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build && esbuild scripts/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=build/server.mjs '--external:*?url'",
+    "build": "tsc --noEmit && vite build && esbuild scripts/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=build/server.mjs",
     "preview": "sh scripts/preview.sh",
     "test": "node --import tsx --test tests/*.test.ts",
     "lint": "eslint . --max-warnings 0",

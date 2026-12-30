@@ -6,15 +6,14 @@ import { observeWidgetLayout } from "./ui/widget-layout";
 import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
-import { labelImport } from "./core/imports";
 import { withRates } from "./core/fx";
 import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
-import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, restoreBackup, saveFile, signedInUser, signOut, updateLedger } from "./core/storage";
+import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
 import { replaceToken, restoreLedger } from "./ui/settings";
 import { undoLastImport } from "./ui/sources";
-import { applyImportDraft, previewImport, undoImport } from "./core/ledger-state";
+import { undoImport } from "./core/ledger-state";
 import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "./core/ledger";
 import { addTransferRule, decideTransfer, removeTransferRule } from "./core/transfers";
 import { isLinkType, linkPayments, linkTrip, suggestedLinkType } from "./core/links";
@@ -26,7 +25,6 @@ import { today, transactionDate } from "./core/dates";
 import { attachPeriodPicker } from "./ui/period";
 import { ensureTrip, labelPayment, moveTrip, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "./core/organize";
 import { isDashboardWidget, type DashboardWidget } from "./core/dashboard";
-import type { Input } from "./sources/common";
 import { importEntries, activityTransactions, errorMessage, renderApp, setWidgetChoice, type AppState } from "./ui/view";
 import {
   isDirection, isSpendingGroup, monthFor, moveCategory, payeeFor, resolveAnnotation, removeCategory, saveCategory,
@@ -73,6 +71,7 @@ const state: AppState = {
   notice: "",
   pending: [],
   pendingFiles: [],
+  importDraft: {},
   files: [],
   importMessages: [],
 };
@@ -316,8 +315,7 @@ function clearImport() {
   state.pending = [];
   state.pendingFiles = [];
   state.importMessages = [];
-  state.draftAnnotations = undefined;
-  state.draftTrips = undefined;
+  state.importDraft = {};
   state.importPage = 0;
   state.importQuery = "";
 }
@@ -363,27 +361,22 @@ const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
 }, form);
 
 async function importFiles(files: File[]) {
-  const { parseAll, sha256 } = await import("./sources");
   // On a phone the selected bank is a dialog, which would cover the review.
   if (state.compactChart) state.sourceItem = undefined;
-  const inputs: Input[] = [];
-  for (const file of files) {
-    if (file.size > 50 * 1024 * 1024) { state.importMessages.push(`${file.name}: Exceeds the 50 MB limit`); continue; }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const id = await sha256(bytes);
-    if (state.ledger.sources.documents[id] && !state.files.includes(id)) {
-      await saveFile(bytes);
-      state.files = [...state.files, id];
+  for (const picked of files) try {
+    // A copy, since the picked file can change or go away during the review.
+    const file = new File([await picked.arrayBuffer()], picked.name), blob = await readStatement(file);
+    if (!blob) {
+      state.files = await loadFileIds();
       showToast("Added the original file.");
-    } else if (state.ledger.sources.documents[id] || state.pending.some((blob) => blob.documents[id])) state.importMessages.push(`${file.name}: Already imported`);
-    else inputs.push({ filename: file.name, bytes, id });
-  }
-  for (const { input, result } of await parseAll(inputs))
-    if (result instanceof Error) state.importMessages.push(`${input.filename}: ${result.message}`);
-    else {
-      state.pending = [...state.pending, result];
-      state.pendingFiles.push(input.bytes);
+      continue;
     }
+    if (state.pending.some(({ documents }) => Object.keys(blob.documents).some((id) => documents[id]))) throw new Error("This file is already in the review.");
+    state.pending = [...state.pending, blob];
+    state.pendingFiles.push(file);
+  } catch (error) {
+    state.importMessages.push(`${picked.name}: ${errorMessage(error)}`);
+  }
 }
 
 function organizeItem(item?: string) {
@@ -476,13 +469,8 @@ const actions: Record<string, () => void> = {
   "save-import": () =>
     void act(async () => {
       const firstImport = !allTransactions(state.ledger).length;
-      let skipped = 0;
-      state.ledger = await updateLedger((current) => {
-        const preview = current === state.ledger ? importEntries(state) : previewImport(current, state.pending);
-        const result = applyImportDraft(preview.ledger, state.draftAnnotations, state.draftTrips);
-        skipped = result.skipped;
-        return withRates(labelImport(result.ledger));
-      }, state.pendingFiles);
+      const { ledger, skipped } = await saveImport(state.pendingFiles, state.importDraft);
+      state.ledger = ledger;
       state.files = await loadFileIds().catch(() => { state.banks = undefined; return state.files; });
       if (firstImport) selectDefaultMonth();
       clearImport();
@@ -544,7 +532,7 @@ root.addEventListener("submit", (event) => {
       places: () => removePlace(current, removed),
     })[tab](), removed === "holiday" ? "Payments moved." : `${singular[tab][0].toUpperCase()}${singular[tab].slice(1)} deleted.`, form, () => {
       const move = tab === "categories" ? moveCategory : tab === "trips" ? moveTrip : undefined;
-      if (move && state.draftAnnotations) state.draftAnnotations = move(state.draftAnnotations, removed, into);
+      if (move && state.importDraft.annotations) state.importDraft.annotations = move(state.importDraft.annotations, removed, into);
       return organizeSaved(into || undefined);
     });
   }
@@ -577,14 +565,14 @@ root.addEventListener("submit", (event) => {
     // A draft edit saves nothing, so act() does not clear an earlier error.
     state.notice = "";
     try {
-      const trips = { ...state.draftTrips, ...state.ledger.trips };
+      const trips = { ...state.importDraft.trips, ...state.ledger.trips };
       const draft = annotate(
-        { ...state.ledger, trips, annotations: state.draftAnnotations ?? {} },
+        { ...state.ledger, trips, annotations: state.importDraft.annotations ?? {} },
         importEntries(state).newTransactions.find((transaction) => transaction.id === key),
       );
-      state.draftAnnotations = draft.annotations;
+      state.importDraft.annotations = draft.annotations;
       const added = Object.entries(draft.trips).find(([id]) => !Object.hasOwn(trips, id));
-      if (added) state.draftTrips = { ...state.draftTrips, [added[0]]: added[1] };
+      if (added) state.importDraft.trips = { ...state.importDraft.trips, [added[0]]: added[1] };
       focus = closeEditor();
     } catch (error) {
       state.notice = errorMessage(error);

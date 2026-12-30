@@ -205,10 +205,10 @@ test('PayPal funding uses recipients to resolve equal charges and pairs balanced
 
 test("a label drafted in import review joins a payee set before, and gives way to a saved label", () => {
   const [data, person] = savePerson(ledger([statement("file", [transaction("dinner", "bank", -4000, "CHF", "payment")])]), "Ada Example");
-  const draft = { dinner: { category: "expense:eating-out", cadence: "once" as const } };
+  const draft = { annotations: { dinner: { category: "expense:eating-out", cadence: "once" as const } } };
   const { ledger: labelled, skipped } = applyImportDraft(setPayee(data, "dinner", person), draft);
-  assert.deepEqual([labelled.annotations.dinner, skipped], [{ ...draft.dinner, payee: person }, 0]);
-  assert.equal(applyImportDraft(labelled, { dinner: { category: "", cadence: "once" } }).skipped, 1);
+  assert.deepEqual([labelled.annotations.dinner, skipped], [{ ...draft.annotations.dinner, payee: person }, 0]);
+  assert.equal(applyImportDraft(labelled, { annotations: { dinner: { category: "", cadence: "once" } } }).skipped, 1);
 });
 
 test("a purchase with a linked repayment counts as edited when joining movements and clearing orphans", () => {

@@ -10,7 +10,7 @@ import { validateLedger } from "../src/core/ledger-state";
 import { emptyLedger, type Ledger } from "../src/core/model";
 import { accounts, addStatements, balances, emptyBlob, entries, removeLastImport, type Blob } from "../src/core/sources";
 import { addFeed, type ApiTransaction, type Feed } from "../src/sources/enablebanking";
-import { parseAll } from "../src/sources";
+import { parse } from "../src/sources";
 import { activityTransactions, type AppState } from "../src/ui/view";
 
 const iban = "IT60X0306909606100000012345";
@@ -21,11 +21,7 @@ const row = (entry_reference: string, amount: string, day: string, more: Partial
 const feed = (bank: Feed["bank"], transactions: ApiTransaction[], more: Partial<Feed> = {}): Feed => ({ bank, day: "2026-12-22", transactions, balances: [], ...more });
 const balance = (amount: string, balance_type: string) => [{ balance_type, balance_amount: { currency: "EUR", amount } }];
 const withSources = (sources: Blob): Ledger => validateLedger(withRates({ ...emptyLedger(), currencies: ["CHF"], sources }, { EURCHF: 0.92 }));
-async function file(filename: string, text: string) {
-  const [{ result }] = await parseAll([{ filename, id: filename, bytes: new TextEncoder().encode(text) }]);
-  if (result instanceof Error) throw result;
-  return result;
-}
+const file = (filename: string, text: string) => parse({ filename, id: filename, bytes: new TextEncoder().encode(text) });
 
 test("an Intesa feed reads the statements' words, grows without duplicates, and gives yesterday's balance", () => {
   const card = row("a", "-8.5", "2026-12-20", { remittance_information: ["PAGAM. TRAMITE POS Pagamento su POS BAR CENTRALE 18/12-12:00 - Carta n.4000 XXXX XXXX XX00"] });

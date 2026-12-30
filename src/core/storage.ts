@@ -1,8 +1,9 @@
 import type { Agent } from "./agents";
 import type { BankStatus } from "./banks";
-import { validateLedger } from "./ledger-state";
+import { validateLedger, type ImportDraft } from "./ledger-state";
 import { recordSections, reuseReports } from "./memo";
 import type { Ledger } from "./model";
+import type { Blob as Statements } from "./sources";
 
 const revisions = new WeakMap<Ledger, string>();
 // The last ledger the server sent or confirmed. A save starts from it, and If-Match rejects it if another device saved meanwhile.
@@ -10,16 +11,16 @@ let latest: Ledger | undefined;
 // Cookies are shared between tabs. Never replay a pending edit under a different login.
 export let signedInUser: string | undefined;
 
-async function request(init?: RequestInit, url = "/api/ledger") {
+async function request(init?: RequestInit, url = "/api/ledger", time?: number) {
   // A save can go again when its answer is lost: if it did arrive, If-Match rejects the repeat.
   const save = init?.method === "PATCH";
-  // Files and compressed saves get time for 10 KB a second.
+  // Backups and compressed saves get time for 10 KB a second.
   const { byteLength = 0 } = (init?.body ?? {}) as { byteLength?: number };
   const headers = new Headers(init?.headers);
   if (signedInUser) headers.set("X-Bogwrangler-User", signedInUser);
   let response: Response | undefined;
   for (let left = save ? 3 : 1; !response; left--) try {
-    response = await fetch(url, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout((save ? 10_000 : 30_000) + Math.ceil(byteLength / 10)) });
+    response = await fetch(url, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout(Math.ceil(time ?? (save ? 10_000 : 30_000) + byteLength / 10)) });
   } catch {
     if (left === 1) throw new Error("Shared server unavailable. Check your connection and try again.");
   }
@@ -67,12 +68,10 @@ function ledgerPatch(current: Ledger, next: Ledger) {
 
 const gzip = (text: string) => new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
 
-export async function updateLedger(change: (current: Ledger) => Ledger | Promise<Ledger>, files: Uint8Array<ArrayBuffer>[] = []): Promise<Ledger> {
+export async function updateLedger(change: (current: Ledger) => Ledger | Promise<Ledger>): Promise<Ledger> {
   let current = latest ?? await loadLedger();
   for (let attempt = 0; attempt < 5; attempt++) {
     const next = await change(current);
-    // A competing import can prune unreferenced uploads, so retry the files with the ledger.
-    for (const bytes of files) await saveFile(bytes);
     const patch = ledgerPatch(current, next);
     if (!Object.keys(patch).length) {
       // The edit may still be needed if another device changed the same data.
@@ -81,7 +80,7 @@ export async function updateLedger(change: (current: Ledger) => Ledger | Promise
       current = refreshed;
       continue;
     }
-    const body = JSON.stringify(patch), large = body.length > 100_000; // an import sends every statement
+    const body = JSON.stringify(patch), large = body.length > 100_000; // undoing an import sends every statement
     const response = await request({
       method: "PATCH",
       headers: { "Content-Type": "application/json", "If-Match": revisions.get(current)!, ...(large && { "Content-Encoding": "gzip" }) },
@@ -118,4 +117,18 @@ export const bankAction = async (action: string, body: Record<string, string>): 
   (await request({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, `/api/banks/${action}`)).json();
 /** The IDs of the imported statements whose original file the server keeps. */
 export const loadFileIds = async (): Promise<string[]> => (await request(undefined, "/api/files")).json();
-export const saveFile = async (bytes: Uint8Array<ArrayBuffer>) => void await request({ method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes }, "/api/files");
+
+async function sendFiles(url: string, files: File[], draft: ImportDraft = {}) {
+  const body = new FormData();
+  for (const file of files) body.append("file", file);
+  body.append("draft", JSON.stringify(draft));
+  // The server also reads the files and loads exchange rates.
+  return (await request({ method: "POST", body }, url, files.reduce((time, { size }) => time + size / 10, 120_000))).json();
+}
+/** What a statement file holds, or nothing when it was imported before and only its original was missing. */
+export const readStatement = async (file: File): Promise<Statements | undefined> => (await sendFiles("/api/import/review", [file])).blob;
+/** Imports statement files with the labels drafted for them, and returns how many of those gave way to saved ones. */
+export async function saveImport(files: File[], draft: ImportDraft) {
+  const { skipped } = await sendFiles("/api/import", files, draft) as { skipped: number };
+  return { ledger: await loadLedger(), skipped };
+}

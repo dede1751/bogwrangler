@@ -77,7 +77,8 @@ and don't put payment text into a description or into `instructions`.
 for one hour. The agent uploads the user's original file there, `review_import`
 shows what it would add, and `save_import` saves it. The model never retypes a
 statement, since it would make mistakes in the numbers. Uploads wait in the server's
-memory, so a restart loses them.
+memory, so a restart loses them. The browser keeps its files itself during a review, and sends them
+again to save. Both use the same functions (`bog-imports`).
 
 ## Add or change a tool
 
