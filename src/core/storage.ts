@@ -1,7 +1,7 @@
 import type { Agent } from "./agents";
 import type { BankStatus } from "./banks";
 import { validateLedger } from "./ledger-state";
-import { reuseReports } from "./memo";
+import { recordSections, reuseReports } from "./memo";
 import type { Ledger } from "./model";
 
 const revisions = new WeakMap<Ledger, string>();
@@ -51,20 +51,16 @@ export async function loadLedger(current = latest): Promise<Ledger> {
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
-/** The sections an edit changed. Labels and links are most of what you edit, so those send only the changed payments. */
+/** What an edit changed: of a record section only the items, with null for a removed one, and any other section whole. */
 function ledgerPatch(current: Ledger, next: Ledger) {
   const patch: Record<string, unknown> = {};
-  for (const field of Object.keys({ ...current, ...next }) as (keyof Ledger)[]) {
-    if (current[field] === next[field]) continue;
-    if (field !== "annotations" && field !== "connections" || !current[field] || !next[field]) {
-      if (!same(current[field], next[field])) patch[field] = next[field] ?? null;
-      continue;
-    }
-    const { transactions: before, ...rest } = current[field], { transactions: after, ...nextRest } = next[field];
+  for (const field of Object.keys({ ...current, ...next }) as (keyof Ledger)[])
+    if (!(recordSections as readonly string[]).includes(field) && !same(current[field], next[field])) patch[field] = next[field] ?? null;
+  for (const section of recordSections) {
+    if (current[section] === next[section]) continue;
+    const before: Record<string, unknown> = current[section], after: Record<string, unknown> = next[section];
     const changed = Object.keys({ ...before, ...after }).filter((id) => !same(before[id], after[id]));
-    // The server may hold the same records in another order, which is no change.
-    const metadata = same(rest, nextRest) ? undefined : nextRest;
-    if (changed.length || metadata) patch[field] = { ...metadata, transactionChanges: Object.fromEntries(changed.map((id) => [id, after[id] ?? null])) };
+    if (changed.length) patch[section] = Object.fromEntries(changed.map((id) => [id, after[id] ?? null]));
   }
   return patch;
 }

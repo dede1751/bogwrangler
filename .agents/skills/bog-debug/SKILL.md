@@ -30,8 +30,8 @@ IDs with the same account, amount and date are two payments to the app.
 
 ```sh
 sqlite3 "file:<backup>.sqlite?mode=ro" "
-  SELECT name, json_extract(data, '\$.transactions.\"<entry ID>\"') FROM ledger_sections
-  WHERE name IN ('annotations', 'connections')"
+  SELECT name, key, value FROM ledger_sections, json_each(data)
+  WHERE name IN ('annotations', 'repayments', 'transfers') AND (key = '<entry ID>' OR value LIKE '%<entry ID>%')"
 ```
 
 **What the server logged:** failures only. Errors that the user can solve appear on the page.
@@ -46,7 +46,7 @@ sqlite3 "file:<backup>.sqlite?mode=ro" "
 | **Listed twice** | the IDs of both | *A file and the feed:* `matchFeed` missed the pair; compare amount, date and shop (`bog-banks`). *Two files:* the formats give different IDs; the Sources page offers to join them. *Two wallets, such as PayPal and the bank:* a transfer that wasn't recognized (next row) |
 | **Counts as spending, but is a transfer** | the Internal transfers category filter, or `list_transfers` | *Waiting for review:* the user confirms it. *Not listed:* `findTransfers` has no evidence. If the other bank never prints its side, the answer is a transfer rule (`bog-reports`) |
 | **Lost its label** | the stored annotation, and "Needs a look" on Sources | *The label exists under another ID:* the ID changed. Find what changed it (`bog-imports`, "The ID trap") |
-| **Has a label nobody set** | `get_payment`, or `resolveAnnotation` | it comes from a statement default, or from its person's or business's default |
+| **Has a label nobody set** | `get_payment`, or `resolveAnnotation` | it comes from its person's or business's default |
 | **In the wrong month** | its dates, and `month` in its annotation | reports use the day it was paid, not booked; a recurring payment can name another month (`reportedOn`) |
 | **Wrong shop, person or town** | the observation's `merchant` and `counterparty` | *Wrong there:* the parser. *Right there:* another business's name is a longer match (`payeeFor`), or the place rules (`bog-reports`) |
 

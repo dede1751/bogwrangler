@@ -13,11 +13,9 @@ export const placeKey = (value: string) =>
   fold(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 const indexes = new WeakMap<object, Map<string, Place>>();
-const noPlaces: NonNullable<Ledger["places"]> = {};
 /** The ledger's places by each of their names and other names. */
 function placeIndex(ledger: Pick<Ledger, "places">) {
-  const stored = ledger.places ?? noPlaces;
-  return getOrAdd(indexes, stored, () => new Map(Object.entries(stored).flatMap(([id, { name, country, region, lat, lon, aliases }]) => {
+  return getOrAdd(indexes, ledger.places, () => new Map(Object.entries(ledger.places).flatMap(([id, { name, country, region, lat, lon, aliases }]) => {
     const place = { id, name, country, region: region || countryName(country), lat, lon };
     return [name, ...aliases].map((alias): [string, Place] => [placeKey(alias), place]);
   })));

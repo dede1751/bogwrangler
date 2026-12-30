@@ -5,7 +5,7 @@ import { attachSelectMenus, enhanceSelects, filterList, setSelectValue, syncSele
 import { observeWidgetLayout } from "./ui/widget-layout";
 import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
-import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, identifyPeople, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
+import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { labelImport } from "./core/imports";
 import { withRates } from "./core/fx";
 import { connectCommand, type Agent } from "./core/agents";
@@ -24,13 +24,13 @@ import { mountSunburst } from "./ui/insights";
 import { attachMap, mountMap } from "./ui/places";
 import { today, transactionDate } from "./core/dates";
 import { attachPeriodPicker } from "./ui/period";
-import { ensureTrip, labelPayment, moveTrip, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "./core/organize";
+import { ensureTrip, labelPayment, moveTrip, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "./core/organize";
 import { isDashboardWidget, type DashboardWidget } from "./core/dashboard";
 import type { Input } from "./sources/common";
 import { importEntries, activityTransactions, errorMessage, renderApp, setWidgetChoice, type AppState } from "./ui/view";
 import {
-  categoryIndex, categories, isDirection, isSpendingGroup, mergeAnnotations, monthFor, payeeFor, resolveAnnotation, normalizeLabel, removeCategory, saveCategory,
-  businessNamed, printedName, startsPayeeText, isCadence
+  isDirection, isSpendingGroup, monthFor, moveCategory, payeeFor, resolveAnnotation, removeCategory, saveCategory,
+  businessNamed, isPerson, printedName, startsPayeeText, isCadence
 } from "./core/categories";
 
 /** The Repeats field of a transaction or default form; missing means one-time. */
@@ -502,19 +502,18 @@ root.addEventListener("submit", (event) => {
   const person = form.dataset.personEditor;
   const business = form.dataset.businessEditor;
   if (person !== undefined || business !== undefined) {
-    const id = person || business;
+    const existing = person || business || undefined;
     const name = text("name");
     const aliases = text("aliases").split("\n");
+    let id = "";
     return void save((current) => {
-      const next = person !== undefined
-        ? identifyPeople(savePerson(current, name, aliases, id || undefined)[0])
-        : saveBusiness(current, name, aliases, id || undefined, text("location"))[0];
-      return id ? savePayeeDefaults(next, id, {
+      const [next, saved] = person !== undefined ? savePerson(current, name, aliases, existing) : saveBusiness(current, name, aliases, existing, text("location"));
+      id = saved;
+      return existing ? savePayeeDefaults(next, id, {
         expense: { category: text("expense"), cadence: cadence(fields) },
         income: { category: text("income"), cadence: "once" },
       }) : next;
-    }, person !== undefined ? "Person saved." : "Business saved.", form,
-      () => organizeSaved(id || (person !== undefined ? ensurePerson : ensureBusiness)(state.ledger, name)[1]));
+    }, person !== undefined ? "Person saved." : "Business saved.", form, () => organizeSaved(id));
   }
   const trip = form.dataset.tripEditor;
   if (trip !== undefined)
@@ -530,14 +529,6 @@ root.addEventListener("submit", (event) => {
       return next;
     }, "Place saved.", form, () => organizeSaved(id));
   }
-  const rule = form.dataset.ruleEditor;
-  if (rule) {
-    const category = text("category");
-    return void save((current) => saveRule(current, rule, category === "remove" ? undefined : { category, cadence: cadence(fields) }),
-      category === "remove" ? "Statement default removed." : "Statement default saved.", form,
-      // One listed on its own; those inside a business stay with it.
-      () => state.organize?.item === rule ? organizeSaved(category === "remove" ? undefined : rule) : undefined);
-  }
   const { confirmed } = form.dataset;
   if (confirmed === undoLastImport) return void undo(form);
   if (confirmed === restoreLedger) return void restore(form);
@@ -549,44 +540,38 @@ root.addEventListener("submit", (event) => {
     return void save((current) => ({
       trips: () => removeTrip(current, removed, into),
       categories: () => removeCategory(current, removed, into),
-      people: () => removePerson(current, removed, into),
-      businesses: () => removeBusiness(current, removed, into),
+      people: () => removePayee(current, removed, into),
+      businesses: () => removePayee(current, removed, into),
       places: () => removePlace(current, removed),
     })[tab](), removed === "holiday" ? "Payments moved." : `${singular[tab][0].toUpperCase()}${singular[tab].slice(1)} deleted.`, form, () => {
-      if (tab === "categories" && state.draftAnnotations)
-        state.draftAnnotations = mergeAnnotations(state.draftAnnotations, { from: removed, into });
-      if (tab === "trips" && state.draftAnnotations)
-        state.draftAnnotations = { ...state.draftAnnotations, transactions: Object.fromEntries(Object.entries(state.draftAnnotations.transactions)
-          .map(([key, annotation]) => [key, moveTrip(annotation, removed, into)])) };
+      const move = tab === "categories" ? moveCategory : tab === "trips" ? moveTrip : undefined;
+      if (move && state.draftAnnotations) state.draftAnnotations = move(state.draftAnnotations, removed, into);
       return organizeSaved(into || undefined);
     });
   }
   if (form.dataset.transferRule !== undefined)
     return void save((current) => addTransferRule(current, { from: text("from"), to: text("to"), text: text("text"), since: text("since") }), "Transfer rule added.", form);
   if (form.matches(".category-form")) {
-    const existingId = form.dataset.categoryId;
+    let id = form.dataset.categoryId;
     return void save((current) => {
-      const existing = existingId ? categoryIndex(current).get(existingId) : undefined;
-      const direction = existing?.direction ?? fields.get("direction");
+      const direction = current.categories[form.dataset.categoryId ?? ""]?.direction ?? fields.get("direction");
       if (!isDirection(direction)) throw new Error("Choose a valid direction.");
       const group = fields.get("spending-group");
-      return saveCategory(current, {
+      const [next, saved] = saveCategory(current, {
         name: text("name"), icon: text("icon"), direction, ...(isSpendingGroup(group) ? { spendingGroup: group } : {}),
-      }, existingId);
-    }, "Category saved.", form, () => {
-      const direction = fields.get("direction");
-      return organizeSaved(existingId ?? (isDirection(direction)
-        ? categories(state.ledger, direction).find(category => normalizeLabel(category.name) === normalizeLabel(text("name")))?.id : undefined));
-    });
+      }, form.dataset.categoryId);
+      id = saved;
+      return next;
+    }, "Category saved.", form, () => organizeSaved(id));
   }
   const key = form.dataset.annotation;
   if (!key) return;
   const repeats = cadence(fields);
-  const annotate = (ledger: Ledger, transaction: Transaction | undefined, previous: AppState["draftAnnotations"]) => {
+  const annotate = (ledger: Ledger, transaction: Transaction | undefined) => {
     if (!transaction) throw new Error("This transaction is no longer available.");
     let trip = text("trip");
     if (trip.startsWith("new:")) [ledger, trip] = ensureTrip(ledger, trip.slice(4));
-    return labelPayment(ledger, transaction, { category: text("category"), cadence: repeats, description: text("description"), trip, month: text("month") }, previous);
+    return labelPayment(ledger, transaction, { category: text("category"), cadence: repeats, description: text("description"), trip, month: text("month") });
   };
   if (form.hasAttribute("data-draft")) {
     let focus: string | undefined;
@@ -595,12 +580,11 @@ root.addEventListener("submit", (event) => {
     try {
       const trips = { ...state.draftTrips, ...state.ledger.trips };
       const draft = annotate(
-        { ...state.ledger, trips },
+        { ...state.ledger, trips, annotations: state.draftAnnotations ?? {} },
         importEntries(state).newTransactions.find((transaction) => transaction.id === key),
-        state.draftAnnotations,
       );
       state.draftAnnotations = draft.annotations;
-      const added = Object.entries(draft.trips ?? {}).find(([id]) => !Object.hasOwn(trips, id));
+      const added = Object.entries(draft.trips).find(([id]) => !Object.hasOwn(trips, id));
       if (added) state.draftTrips = { ...state.draftTrips, [added[0]]: added[1] };
       focus = closeEditor();
     } catch (error) {
@@ -623,7 +607,7 @@ root.addEventListener("submit", (event) => {
           state.ledger = current;
           throw new Error("This transaction changed on another device. Review the updated fields before saving again.");
         }
-        let annotated: Ledger = annotate(current, transaction, current.annotations);
+        let annotated: Ledger = annotate(current, transaction);
         let payee = text("payee");
         if (payee.startsWith("new:")) [annotated, payee] = ensurePerson(annotated, payee.slice(4));
         else if (payee.startsWith("new-business:")) [annotated, payee] = ensureBusiness(annotated, payee.slice(13));
@@ -663,7 +647,7 @@ root.addEventListener("click", (event) => {
   if (element.dataset.currencies) return void saveCurrencies(element.dataset.currencies);
   const value = (element as HTMLButtonElement).value;
   const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, openTrip, widgetChoice: choice } = element.dataset;
-  if (repayment) return void save((current) => removeRepayment(current, element.dataset.key!, repayment), "Payment unlinked.");
+  if (repayment) return void save((current) => removeRepayment(current, repayment), "Payment unlinked.");
   if (openLink) return leaveEditor(() => openLinkPicker(openLink));
   if (openTrip) return leaveEditor(() => {
     closeEditor();
@@ -816,7 +800,7 @@ root.addEventListener("change", (event) => {
     const field = input.form!.querySelector<HTMLInputElement>('input[name="printed"]')!;
     const transaction = transactionById(state.ledger, input.form!.dataset.annotation!)!;
     const added = input.value.startsWith("new-business:") ? input.value.slice(13) : "";
-    const business = state.ledger.connections?.businesses?.[added ? businessNamed(state.ledger, added) : input.value];
+    const business = state.ledger.payees[added ? businessNamed(state.ledger, added) : isPerson(input.value) ? "" : input.value];
     const names = business ? [business.name, ...business.aliases] : added ? [added] : [];
     const known = !names.length || names.some((name) => startsPayeeText(transaction, name));
     field.value = known ? "" : printedName(transaction);

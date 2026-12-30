@@ -49,7 +49,7 @@ export function paymentPlaces(ledger: Ledger, transactions: Transaction[], inter
     if (transaction.amount.minor >= 0 || internal.has(transaction.id) || transaction.kind === "fee" || transaction.kind === "exchange") continue;
     const annotation = resolveAnnotation(ledger, transaction).annotation;
     const text = `${transaction.description} ${transaction.counterparty ?? ""}`;
-    const location = ledger.connections?.businesses?.[businessFor(ledger, transaction)]?.location;
+    const location = ledger.payees[businessFor(ledger, transaction)]?.location;
     if (placelessCategories.has(annotation?.category ?? "") || transaction.counterpartyType === "person" || location === "remote" ||
       personFor(ledger, transaction) || toPeople.test(transaction.description) || online.test(text)) continue;
     const tripId = annotation?.tripId;
@@ -70,7 +70,7 @@ export function paymentPlaces(ledger: Ledger, transactions: Transaction[], inter
   }
   const unique = (places: Set<Place> | undefined) => places?.size === 1 ? places.values().next().value : undefined;
   for (const { transaction, tripId, holiday, transit } of pending) {
-    const name = tripId ? ledger.trips?.[tripId] ?? "" : "";
+    const name = ledger.trips[tripId ?? ""] ?? "";
     const trip = name ? findPlace(ledger, name) ?? placeInText(ledger, name) : undefined;
     const sameCountry = (place: Place) => !trip || place.country === trip.country;
     const day = unique(byDay.get(dayKey(transaction)));

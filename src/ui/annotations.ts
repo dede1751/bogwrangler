@@ -5,10 +5,9 @@ import {
 import type { Cadence, Ledger, Transaction } from "../core/model";
 import { amountLabel, bookingDateNote, displayedDate, escape, monthName, monthTitle, option, statementText } from "./html";
 import { linkSection, payeeOptions } from "./people";
-import { expenseContributions, transactionLabel } from "../core/people";
+import { transactionLabel } from "../core/people";
 import { addMonths, monthRange, transactionDate } from "../core/dates";
-import { derived } from "../core/memo";
-import { accountName } from "../core/ledger";
+import { accountName, linksOf } from "../core/ledger";
 import { internalTransactionIds } from "../core/transfers";
 
 const cadences = { once: "One-time", monthly: "Monthly", advance: "Monthly, in advance", yearly: "Yearly" };
@@ -40,7 +39,6 @@ export function categoryForm(category?: Category) {
 }
 
 const editorFocus = (transaction: Transaction, draft: boolean) => `annotation:${draft ? "import" : "saved"}:${escape(transaction.id)}`;
-const contributionsOf = (ledger: Ledger) => derived(ledger, "ui:contributions", () => expenseContributions(ledger));
 
 /** A line that opens to show what the statement says about a payment. */
 export function transactionDetails(ledger: Ledger, transaction: Transaction, mode: "saved" | "import" | "organize" | "editor") {
@@ -62,18 +60,16 @@ export function annotationToggle(ledger: Ledger, transaction: Transaction, draft
   const direction = directionOf(transaction);
   const { annotation, automatic } = resolveAnnotation(ledger, transaction);
   const category = assignedCategory(ledger, transaction);
-  const payee = payeeFor(ledger, transaction);
-  const payeeName = ledger.connections?.people[payee]?.name ?? ledger.connections?.businesses?.[payee]?.name;
-  const repayments = ledger.connections?.transactions[transaction.id]?.repayments;
-  const trip = ledger.trips?.[annotation?.tripId ?? ""];
+  const payeeName = ledger.payees[payeeFor(ledger, transaction)]?.name;
+  const links = linksOf(ledger, transaction.id), link = direction === "income" ? links[0] : undefined;
+  const trip = ledger.trips[annotation?.tripId ?? ""];
   // A purchase counts as shared once someone has paid back part of it.
-  const repaid = direction === "expense" && [...contributionsOf(ledger).get(transaction.id)?.keys() ?? []].some(Boolean);
-  const linked = repayments?.length ? repayments.some(({ person }) => person === undefined) ? "Refund linked" : "Repayment linked" : "";
+  const repaid = direction === "expense" && links.some(({ type }) => type === "repayment");
   const title = [category ? `${category.icon} ${category.name}` : "Uncategorized",
     annotation?.cadence && annotation.cadence !== "once" && (annotation.cadence === "yearly" ? "Yearly" : "Monthly"),
     !trip && annotation?.holiday && direction === "expense" && "Holiday"].filter(Boolean).join(" · ");
   const month = reportedOn(ledger, transaction).slice(0, 7);
-  const notes = [!transactionDate(transaction).startsWith(month) && `For ${monthTitle(month)}`, trip, automatic && "Payee default", payeeName !== transactionLabel(ledger, transaction) && payeeName, repaid && "Shared expense", linked].filter(Boolean);
+  const notes = [!transactionDate(transaction).startsWith(month) && `For ${monthTitle(month)}`, trip, automatic && "Payee default", payeeName !== transactionLabel(ledger, transaction) && payeeName, repaid && "Shared expense", link && (link.type === "refund" ? "Refund linked" : "Repayment linked")].filter(Boolean);
   return editorButton(transaction, title, notes.filter((note) => typeof note === "string"), category?.color, "Edit", draft);
 }
 
@@ -118,7 +114,7 @@ export function annotationDialog(ledger: Ledger, transaction: Transaction, draft
         ${direction === "expense" ? `<label>Trip<select name="trip" data-searchable data-focus="${focus}:trip">
           <option value="">None</option>
           ${option("holiday", "Unnamed holiday", tripId === "holiday")}
-          ${Object.entries(ledger.trips ?? {}).sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => option(id, name, id === tripId)).join("")}
+          ${Object.entries(ledger.trips).sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => option(id, name, id === tripId)).join("")}
           <option data-create>Add trip</option>
         </select></label>
         ${repeatsField(annotation?.cadence, `${focus}:cadence`)}

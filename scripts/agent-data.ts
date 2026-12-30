@@ -1,8 +1,8 @@
 // What agents read from a ledger, built from the same reports as the app. Tools show money in major units; the SQL tables
 // keep minor units, so sums stay exact.
 import {
-  assignedCategory, businessFor, categoryIndex, directionOf, hasHolidayLabel, normalizeLabel, payeeDefault, payeeDefaultKey, payeeDirections, payeeFor, paymentLabel, personFor, reportedCategory,
-  reportedOn, resolveAnnotation, ruleKey,
+  assignedCategory, businessFor, categoryIndex, directionOf, directions, hasHolidayLabel, normalizeLabel, payeeFor, payeesOf, paymentLabel, personFor, reportedCategory,
+  reportedOn, resolveAnnotation,
 } from "../src/core/categories";
 import { daysBetween, isDate, monthRange, today, transactionDate } from "../src/core/dates";
 import { cashFlows, countedMinor, expenseGroups, flowColumns, linksInto, orderByAmount, topPayees } from "../src/core/flows";
@@ -10,7 +10,7 @@ import { transactionValueIn, valueIn } from "../src/core/fx";
 import { fold } from "../src/core/identity";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../src/core/insights";
 import { contributed, investmentHoldings, isContribution } from "../src/core/investments";
-import { accountIndex, accountName, allTransactions, coverage, inSource, latestBalances, latestDate, recentTransactions, sourceIssues, transactionById } from "../src/core/ledger";
+import { accountIndex, accountName, allTransactions, coverage, inSource, latestBalances, latestDate, linksOf, recentTransactions, sourceIssues, transactionById } from "../src/core/ledger";
 import { derived, getOrAdd } from "../src/core/memo";
 import { sourceLabels, type Ledger, type SourceId, type Transaction } from "../src/core/model";
 import { personTotals, repaidPurchases, transactionLabel } from "../src/core/people";
@@ -20,7 +20,7 @@ import { reportDate, type Entry } from "../src/core/sources";
 import { spendingPace, spentBy, yearlyPace } from "../src/core/spending-pace";
 import { statementPlan } from "../src/core/statements";
 import { allocate, subscriptionEnd, subscriptionSlice } from "../src/core/subscriptions";
-import { internalTransactionIds, ledgerTransfers, transferDecision, transferTransactionIds } from "../src/core/transfers";
+import { internalTransactionIds, ledgerTransfers, transferTransactionIds } from "../src/core/transfers";
 
 /** An amount in major units, or null where there is none. */
 export const major = (minor: number | undefined) => minor === undefined ? null : minor / 100;
@@ -48,10 +48,10 @@ export const payments = (ledger: Ledger) => derived(ledger, "agent:payments", ()
       label: transactionLabel(ledger, t), statement_text: t.description, counterparty: t.counterparty ?? null, reference: t.reference ?? null,
       category_id: category?.id ?? null, category: category?.name ?? null, category_from: !category ? null : automatic ? "default" : annotation ? "payment" : "bank fee", spending_group: group,
       repeats: annotation?.cadence ?? "once", month: annotation?.month ?? null, holiday: Number(hasHolidayLabel(annotation)),
-      trip_id: annotation?.tripId ?? null, trip: ledger.trips?.[annotation?.tripId ?? ""] ?? null,
-      person_id: person || null, person: ledger.connections?.people[person]?.name ?? null,
-      business_id: business || null, business: ledger.connections?.businesses?.[business]?.name ?? null,
-      payee: own ? null : (ledger.connections?.people[person] ?? ledger.connections?.businesses?.[business])?.name ?? paymentLabel(t),
+      trip_id: annotation?.tripId ?? null, trip: ledger.trips[annotation?.tripId ?? ""] ?? null,
+      person_id: person || null, person: ledger.payees[person]?.name ?? null,
+      business_id: business || null, business: ledger.payees[business]?.name ?? null,
+      payee: own ? null : ledger.payees[person || business]?.name ?? paymentLabel(t),
       place: place?.name ?? null, region: place?.region ?? null, country: place?.country ?? null,
     };
   });
@@ -113,7 +113,7 @@ export function searchPayments(ledger: Ledger, { text = "", period = "", source,
 export function transfers(ledger: Ledger, currency: string) {
   const index = paymentIndex(ledger);
   return ledgerTransfers(ledger).map((pair) => ({
-    transfer: pair.id, status: transferDecision(pair, ledger.transferDecisions) ?? "needs review", linked_by_hand: pair.link ? true : undefined, confidence: pair.confidence, reasons: pair.reasons,
+    transfer: pair.id, status: pair.decision ?? "needs review", linked_by_hand: pair.linked, confidence: pair.confidence, reasons: pair.reasons,
     from: shown(index.get(pair.debitId)!, currency), to: shown(index.get(pair.creditId)!, currency),
   }));
 }
@@ -121,13 +121,12 @@ export function transfers(ledger: Ledger, currency: string) {
 /** Everything about one payment, with each statement's own fields. */
 export function paymentDetails(ledger: Ledger, id: string, currency: string) {
   const payment = paymentOf(ledger, id), { observations, documents, aliases } = ledger.sources;
-  const connections = Object.entries(ledger.connections?.transactions ?? {});
   return {
     ...shown(payment, currency), booked_on: payment.booked_on, kind: payment.kind, category_id: payment.category_id, trip_id: payment.trip_id ?? undefined,
     person_id: payment.person_id ?? undefined, business_id: payment.business_id ?? undefined, counterparty: payment.counterparty ?? undefined,
-    links: connections.flatMap(([receipt, { repayments = [] }]) => repayments.filter(({ expense }) => receipt === id || expense === id).map(({ id: link, expense, trip, person = "", amount, settled }) => ({
-      link, type: person ? "repayment" : "refund", receipt, expense, trip: trip && ledger.trips?.[trip], person: ledger.connections?.people[person]?.name, amount: amount / 100, settled: settled / 100,
-    }))),
+    links: linksOf(ledger, id).map(({ id: link, trip, amount, settled, ...ends }) => ({
+      link, ...ends, trip: trip && ledger.trips[trip], person: paymentOf(ledger, ends.receipt).person ?? undefined, amount: amount / 100, settled: settled / 100,
+    })),
     transfers: transfers(ledger, currency).filter(({ from, to }) => from.id === id || to.id === id),
     statements: Object.values(observations).filter(({ entry }) => (aliases[entry] ?? entry) === id).map(({ entry: _, seen, fieldSources: __, amount, balanceAfter, fee, original, ...fields }) => ({
       ...fields, amount: amount / 100, balance_after: balanceAfter === undefined ? undefined : balanceAfter / 100,
@@ -263,37 +262,31 @@ export function report(ledger: Ledger, { report, period: selection, currency, so
   return Array.isArray(build) ? { ...head, rows: build } : { ...head, ...build };
 }
 
-export const itemKinds = ["categories", "people", "businesses", "trips", "places", "statement_defaults", "transfer_rules"] as const;
+export const itemKinds = ["categories", "people", "businesses", "trips", "places", "transfer_rules"] as const;
 /** What Organize lists, with the number of payments and what each payment gets by default. */
 export function items(ledger: Ledger, kind: typeof itemKinds[number], text = "") {
-  const byCategory = categoryIndex(ledger), rules = ledger.annotations?.rules ?? {};
+  const byCategory = categoryIndex(ledger);
   const counts = new Map<string, number>();
   const count = (id: string | null) => { if (id) counts.set(id, (counts.get(id) ?? 0) + 1); };
   for (const p of payments(ledger)) if (!p.internal) {
     if (kind === "places") count(places(ledger).get(p.id)?.place.id ?? null);
     else for (const id of kind === "categories" ? [p.category_id] : kind === "trips" ? [p.trip_id] : [payeeFor(ledger, transactionById(ledger, p.id)!)]) count(id);
   }
-  const defaults = (id: string) => Object.fromEntries(payeeDirections.flatMap((direction) => {
-    const rule = payeeDefault(ledger, id, direction);
+  const payees = (kind: "person" | "business") => payeesOf(ledger, kind).map(([id, { name, aliases, location, ...defaults }]) => ({ id, name, other_names: aliases, location, ...Object.fromEntries(directions.flatMap((direction) => {
+    const rule = defaults[direction];
     return rule ? [[`${direction}_default`, { category: byCategory.get(rule.category)?.name, repeats: rule.cadence }]] : [];
-  }));
+  })) }));
   const rows: { id: string; name: string; [field: string]: unknown }[] = {
     categories: () => [...byCategory.values()].map(({ id, name, direction, spendingGroup, icon }) => ({ id, name, direction, spending_group: spendingGroup, icon })),
-    people: () => Object.entries(ledger.connections?.people ?? {}).map(([id, { name, aliases }]) => ({ id, name, other_names: aliases, ...defaults(id) })),
-    businesses: () => Object.entries(ledger.connections?.businesses ?? {}).map(([id, { name, aliases, location }]) => ({ id, name, other_names: aliases, location, ...defaults(id) })),
-    trips: () => Object.entries(ledger.trips ?? {}).map(([id, name]) => ({ id, name })),
-    places: () => Object.entries(ledger.places ?? {}).map(([id, { aliases, ...place }]) => ({ id, ...place, other_names: aliases })),
-    statement_defaults: () => {
-      const payees = Object.keys({ ...ledger.connections?.people, ...ledger.connections?.businesses });
-      const known = new Set(payees.flatMap((id) => payeeDirections.map((direction) => payeeDefaultKey(id, direction))));
-      const names = new Map(allTransactions(ledger).map((t) => [ruleKey(t), paymentLabel(t)]));
-      return Object.entries(rules).filter(([id]) => !known.has(id)).map(([id, { category, cadence }]) => ({ id, name: names.get(id) ?? "no matching payment", category: byCategory.get(category)?.name, repeats: cadence }));
-    },
-    transfer_rules: () => (ledger.transferRules ?? []).map((rule) => ({ id: JSON.stringify(rule), name: rule.text, from: rule.from, to: rule.to, since: rule.since })),
+    people: () => payees("person"),
+    businesses: () => payees("business"),
+    trips: () => Object.entries(ledger.trips).map(([id, name]) => ({ id, name })),
+    places: () => Object.entries(ledger.places).map(([id, { aliases, ...place }]) => ({ id, ...place, other_names: aliases })),
+    transfer_rules: () => ledger.transferRules.map((rule) => ({ id: JSON.stringify(rule), name: rule.text, from: rule.from, to: rule.to, since: rule.since })),
   }[kind]();
   const query = fold(text.trim());
   return rows.filter((row) => !query || fold(JSON.stringify(row)).includes(query))
-    .map((row) => kind === "statement_defaults" || kind === "transfer_rules" ? row : { ...row, payments: counts.get(row.id) ?? 0 });
+    .map((row) => kind === "transfer_rules" ? row : { ...row, payments: counts.get(row.id) ?? 0 });
 }
 
 /** Imported files, what is due, and what the Sources page asks to look at. */
@@ -321,10 +314,10 @@ export function overview(ledger: Ledger, currency: string) {
   return {
     today: today(), payments: all.length, first_payment: dates[0], last_payment: dates.at(-1), accounts: accountBalances(ledger, currency, ""),
     uncategorized_payments: all.filter(({ category_id }) => !category_id).length,
-    transfers_to_review: ledgerTransfers(ledger).filter((pair) => !transferDecision(pair, ledger.transferDecisions)).length,
+    transfers_to_review: ledgerTransfers(ledger).filter(({ decision }) => !decision).length,
     statements_due: due.filter((plan) => plan.due), needs_a_look: Object.fromEntries(Object.entries(needs_a_look).map(([issue, rows]) => [issue, rows.length])),
-    items: { categories: categoryIndex(ledger).size, people: Object.keys(ledger.connections?.people ?? {}).length, businesses: Object.keys(ledger.connections?.businesses ?? {}).length,
-      trips: Object.keys(ledger.trips ?? {}).length, places: Object.keys(ledger.places ?? {}).length },
+    items: { categories: categoryIndex(ledger).size, people: payeesOf(ledger, "person").length, businesses: payeesOf(ledger, "business").length,
+      trips: Object.keys(ledger.trips).length, places: Object.keys(ledger.places).length },
   };
 }
 
@@ -345,8 +338,8 @@ export const sqlTables = (ledger: Ledger, currency: string): Record<string, Tabl
   })),
   coverage: table(["account_id", "source", "first_day", "last_day"], coverage(ledger).map(({ accountId, source, from, to }) => ({ account_id: accountId, source, first_day: from, last_day: to }))),
   transfers: table(["id", "from_payment", "to_payment", "status", "confidence"], ledgerTransfers(ledger).map((pair) =>
-    ({ id: pair.id, from_payment: pair.debitId, to_payment: pair.creditId, status: transferDecision(pair, ledger.transferDecisions) ?? "needs review", confidence: pair.confidence }))),
-  repayments: table(["receipt", "expense", "trip_id", "person_id", "amount_minor", "settled_minor"], Object.entries(ledger.connections?.transactions ?? {}).flatMap(([receipt, { repayments = [] }]) =>
-    repayments.map(({ expense, trip, person, amount, settled }) => ({ receipt, expense: expense ?? null, trip_id: trip ?? null, person_id: person ?? null, amount_minor: amount, settled_minor: settled })))),
+    ({ id: pair.id, from_payment: pair.debitId, to_payment: pair.creditId, status: pair.decision ?? "needs review", confidence: pair.confidence }))),
+  repayments: table(["type", "receipt", "expense", "trip_id", "person_id", "amount_minor", "settled_minor"], Object.values(ledger.repayments).map(({ type, receipt, expense, trip, amount, settled }) =>
+    ({ type, receipt, expense: expense ?? null, trip_id: trip ?? null, person_id: paymentOf(ledger, receipt).person_id, amount_minor: amount, settled_minor: settled }))),
 }));
-export const sqlSchema = `payments(${paymentColumns.join(", ")}); balances(account_id, account, source, currency, balance_minor, date); coverage(account_id, source, first_day, last_day); transfers(id, from_payment, to_payment, status, confidence); repayments(receipt, expense, trip_id, person_id, amount_minor, settled_minor)`;
+export const sqlSchema = `payments(${paymentColumns.join(", ")}); balances(account_id, account, source, currency, balance_minor, date); coverage(account_id, source, first_day, last_day); transfers(id, from_payment, to_payment, status, confidence); repayments(type, receipt, expense, trip_id, person_id, amount_minor, settled_minor)`;

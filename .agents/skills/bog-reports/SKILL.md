@@ -34,15 +34,18 @@ The first that exists wins, for all fields together:
 
 | Order | Source | Set in | Stored in |
 |---|---|---|---|
-| 1 | the payment's own label | the payment editor | `annotations.transactions[<entry ID>]` |
-| 2 | the default of its statement name | Organize, Statement-only defaults | `annotations.rules[ruleKey]` |
-| 3 | the default of its person or business, for that direction | Organize, People or Businesses | `annotations.rules[payeeDefaultKey]` |
+| 1 | the payment's own label | the payment editor | `annotations[<entry ID>]` |
+| 2 | the default of its person or business, for that direction | Organize, People or Businesses | `expense` and `income` of its record in `payees` |
 
+- **The payee is stored only if the user chose it**, as `payee` in the same record; `""` means neither.
+  Otherwise the text decides it each time. A record with only a `payee` still gets the default.
 - **Person before business.** A person matches by name, in any word order and
   without accents. A business matches when its name or another name of it
   **starts** the payee text as whole words, longest name first. A card processor's prefix
   or a store number (`SumUp *`, `0123`) is dropped before that.
-- When a person is the payee and has no default for expenses, the default of the
+- One real shop is one business, even if it has two kinds of payment, such as a gym with a bar. Label the
+  payments that its default doesn't fit.
+- When the text names a person who has no default for expenses, the default of the
   business that the text matches applies.
 - To label many payments of one shop, set the default on its business. A label on each
   payment works too, but the next payment then arrives without one.
@@ -104,8 +107,8 @@ printed original amounts match across currencies. What it knows about the pair d
 - A pair counts once, on the outgoing payment's day, or on the incoming one's
   when the dashboard shows only the receiving bank. A payment that came back to
   the same account is internal too, but draws no flow.
-- What the user decides beats all of it. `transferDecisions` confirms or rejects
-  a detected pair; `transferLinks` pairs two payments by hand.
+- What the user decides beats all of it, and is in `transfers`: a pair confirmed, linked by
+  hand or rejected. Detected pairs that share a payment with a confirmed one disappear.
 - To recognize a new provider, add its texts to `findTransfers`, like `revolutFunding`.
   Give a reason that the review page can show, and test it in `tests/core.test.ts`. Equal amounts alone are never enough: people pay back
   round sums.
@@ -119,11 +122,12 @@ printed original amounts match across currencies. What it knows about the pair d
 - A receipt pays back **one or more purchases, or a trip**. Each link takes what the
   receipt has left, up to what the purchase has left to pay back, converted at the
   receipt's booking date. What stays unlinked (`unlinkedAmount`) counts as income.
-- A repayment needs a person on the receipt. A refund needs none, and labels the
+- A repayment needs a person on the receipt. Linking stores that person there, so a later change of names
+  doesn't move the repayment. A refund needs none, and labels the
   receipt Commercial refund. All links of one receipt are of the same type.
 - A trip repayment covers the same share of each of the trip's purchases, up to
   what they still cost.
-- `validateConnections` (`src/core/people.ts`) enforces this on every save: at most the
+- `validateRepayments` (`src/core/people.ts`) enforces this on every save: at most the
   purchase's amount, only outgoing external purchases, existing people and trips.
 - `linkMatches` (`src/core/links.ts`) ranks what to suggest. It never links by itself.
 - A trip counts in the year of its latest expense. Unnamed holidays are grouped

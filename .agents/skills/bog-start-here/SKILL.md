@@ -19,12 +19,13 @@ does more harm than a missing feature.
   file twice, or a CSV and a PDF of the same month, adds nothing twice.
 - A **transaction** is the merged view of one entry. It is computed from the
   blob each time and never stored.
-- What the user adds is stored separately, by entry ID: **annotations**
-  (category, trip, description, how often it repeats) and **connections** (the
-  person or business, and which receipt pays back which purchase).
+- What the user adds is stored separately, by entry ID: **annotations** (category,
+  trip, description, how often it repeats, and the payee if the user chose it) and
+  **repayments** (which receipt pays back which purchase or trip).
+- **Payees** are the people and businesses, with their default categories.
 - A **transfer** is a pair of transactions between the user's own accounts. It
   is neither income nor spending.
-- The **ledger** is all of this plus exchange rates, trips, places and dashboard
+- The **ledger** is all of this plus categories, exchange rates, trips, places and dashboard
   layouts: one JSON object. The server keeps it in SQLite, one file per user.
   The browser loads it whole, computes every report itself, and sends back the
   sections an edit changed.

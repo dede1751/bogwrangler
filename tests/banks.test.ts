@@ -232,7 +232,7 @@ test("the new filter shows only what a bank connection added and nobody labelled
   const paypal = (code: string) => row(code, "-7.00", "", { booking_date: null, value_date: null, transaction_date: "2026-12-19", creditor: { name: "Example Shop" } });
   const ledger = withSources(addFeed(csv, feed("paypal", [paypal("OLD"), paypal("NEW"), paypal("DONE")])));
   const id = (code: string) => allTransactions(ledger).find((t) => t.reference === code)!.id;
-  ledger.annotations = { categories: {}, rules: {}, transactions: { [id("DONE")]: { category: "expense:gifts", cadence: "once" } } };
+  ledger.annotations = { [id("DONE")]: { category: "expense:gifts", cadence: "once" } };
   const show = (categoryFilter: string) => activityTransactions({ ledger, period: "", source: "", query: "", categoryFilter } as AppState).map((t) => t.id);
   assert.deepEqual(show("new"), [id("NEW")]);
   assert.equal(show("uncategorized").length, 2);

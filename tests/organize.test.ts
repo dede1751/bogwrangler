@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateLedger } from "../src/core/ledger-state";
 import { allTransactions, transactionById } from "../src/core/ledger";
-import { businessFor, mergeAnnotations, resolveAnnotation, ruleKey, removeCategory, saveCategory, printedName } from "../src/core/categories";
+import { businessFor, moveCategory, resolveAnnotation, removeCategory, saveCategory, printedName } from "../src/core/categories";
 import { ensureBusiness, rememberName, saveBusiness, savePerson } from "../src/core/people";
-import { ensureTrip, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "../src/core/organize";
+import { ensureTrip, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "../src/core/organize";
 import { organizePage } from "../src/ui/organize";
-import { ledger, movement, statement, labels } from "./fixtures";
+import { ledger, movement, statement } from "./fixtures";
 
 test("Organize groups a payment under its assigned person and skips wallet top-ups for businesses", () => {
   const payment = { ...movement("purchase", "bank", -1234, "CHF", "payment"), counterparty: "Example Store" };
   const topUp = { ...movement("top-up", "bank", 10000), description: "Google Pay top-up by *1234" };
   const [withPerson, person] = savePerson(ledger([statement("bank", [payment, topUp])]), "Example Person");
-  const [data] = saveBusiness(saveBusiness(withPerson, "Example Store")[0], "Google");
-  data.connections!.transactions.purchase = { personId: person };
-  const business = businessFor(data, payment);
-  assert.ok(business);
+  const [withBusiness, business] = saveBusiness(withPerson, "Example Store");
+  const [data] = saveBusiness(withBusiness, "Google");
+  data.annotations.purchase = { payee: person };
+  assert.equal(businessFor(data, payment), "");
   assert.equal(businessFor(data, topUp), "");
   assert.match(organizePage(data, "CHF", { tab: "businesses", item: business }), /No default · 0 payments/);
   assert.match(organizePage(data, "CHF", { tab: "people", item: person }), /1 payment/);
@@ -28,7 +28,7 @@ test("renaming a business keeps matching old statement names under the same busi
   const [transaction] = allTransactions(data);
   assert.equal(businessFor(data, transaction), id);
   const [renamed] = saveBusiness(data, "New Gym", ["Old Gym Cafe"], id);
-  assert.deepEqual(renamed.connections?.businesses?.[id], { name: "New Gym", aliases: ["Old Gym Cafe", "Old Gym"] });
+  assert.deepEqual(renamed.payees[id], { name: "New Gym", aliases: ["Old Gym Cafe", "Old Gym"], expense: { category: "expense:sports", cadence: "once" } });
   assert.equal(businessFor(renamed, transaction), id);
   assert.equal(resolveAnnotation(renamed, transaction).annotation?.category, "expense:sports");
   assert.match(organizePage(renamed, "CHF", { tab: "businesses", item: id }), /Sports · 1 payment/);
@@ -41,12 +41,11 @@ test("renaming a business keeps matching old statement names under the same busi
 });
 
 test("a business's default applies when a person is the payee, also after the business is saved again", () => {
-  const purchase = { ...movement("lesson", "bank", -5000, "CHF", "payment"), counterparty: "Lake Gym Example Person" };
-  let [data, person] = savePerson(ledger([statement("bank", [purchase])]), "Example Person");
+  const purchase = { ...movement("lesson", "bank", -5000, "CHF", "payment"), description: "Pagamento POS\nPRESSO Lake Gym", counterparty: "Example Person" };
+  let [data] = savePerson(ledger([statement("bank", [purchase])]), "Example Person");
   let business: string;
   [data, business] = saveBusiness(data, "Lake Gym");
   data = savePayeeDefaults(data, business, { expense: { category: "expense:sports", cadence: "once" }, income: { category: "", cadence: "once" } });
-  data.connections!.transactions.lesson = { personId: person };
   const category = (from: typeof data) => resolveAnnotation(from, transactionById(from, "lesson")!).annotation?.category;
   assert.equal(category(data), "expense:sports");
   const [resaved] = saveBusiness(data, "Lake Gym", [], business);
@@ -56,15 +55,14 @@ test("a business's default applies when a person is the payee, also after the bu
   assert.throws(() => savePayeeDefaults(cleared, business, { expense: { category: "", cadence: "once" }, income: { category: "", cadence: "monthly" } }), /valid category/);
 });
 
-test("payee defaults follow stable IDs, with statement and transaction overrides", () => {
+test("payee defaults follow stable IDs, and a payment's own label comes first", () => {
   const purchase = (id: string, counterparty: string, amount = -1200) =>
     ({ ...movement(id, "bank", amount, "CHF", "payment"), counterparty });
   let data = ledger([statement("bank", [
     purchase("membership", "Example Store"),
-    purchase("fuel", "Example Store Fuel"),
+    purchase("own", "Example Store"),
     purchase("refund", "Example Store", 300),
     purchase("other", "Example Person", 500),
-    purchase("coffee", "Unassigned Cafe"),
   ])]);
   let person: string, business: string;
   [data, person] = savePerson(data, "Example Person");
@@ -74,27 +72,16 @@ test("payee defaults follow stable IDs, with statement and transaction overrides
   const resolve = (id: string) => resolveAnnotation(data, entry(id)).annotation;
   const expense = { category: "expense:sports", cadence: "yearly" } as const;
   const income = { category: "income:commercial-refund", cadence: "once" } as const;
-  const fuel = { category: "expense:transport", cadence: "once" } as const;
-  const unknown = { category: "expense:other", cadence: "once" } as const;
-  const fuelRule = ruleKey(entry("fuel"))!;
-  const coffeeRule = ruleKey(entry("coffee"))!;
-  data.annotations = labels({});
-  data.annotations.rules = { [fuelRule]: fuel, [coffeeRule]: unknown };
   data = savePayeeDefaults(data, business, { expense, income });
   data = savePayeeDefaults(data, person, { expense: { category: "", cadence: "once" }, income: { ...income, category: "income:personal-refunds" } });
   [data] = saveBusiness(data, "New Store", [], business);
   assert.deepEqual(resolve("membership"), expense);
-  assert.deepEqual(resolve("fuel"), fuel);
   assert.deepEqual(resolve("refund"), income);
   assert.equal(resolve("other")?.category, "income:personal-refunds");
-  assert.deepEqual(resolve("coffee"), unknown);
-  const page = organizePage(data, "CHF", { tab: "businesses", item: business });
-  assert.match(page, /Statement-name defaults/);
-  assert.match(page, new RegExp(`data-rule-editor="${fuelRule}"`));
-  assert.match(page, new RegExp(`data-organize-item="${coffeeRule}"`));
-  data = { ...data, annotations: { ...data.annotations!, transactions: { ...data.annotations!.transactions, fuel: { category: "", cadence: "once" } } } };
-  assert.equal(resolve("fuel")?.category, "");
-  data = removePerson(data, person);
+  // A payment for which the user chose only the payee still gets the payee's default.
+  data = { ...data, annotations: { own: { category: "", cadence: "once" }, membership: { payee: business } } };
+  assert.equal(resolve("own")?.category, "");
+  data = removePayee(data, person);
   assert.equal(resolve("other"), undefined);
   assert.deepEqual(resolve("membership"), expense);
   validateLedger(data);
@@ -107,10 +94,10 @@ function trips() {
   let lisbon: string, typo: string;
   [data, lisbon] = ensureTrip(data, "Lisbon 08/26");
   [data, typo] = ensureTrip(data, "Lisbn 08/26");
-  data.annotations = labels({
+  data.annotations = {
     hotel: { category: "", cadence: "once", tripId: typo },
     ferry: { category: "expense:transport", cadence: "once", holiday: true },
-  });
+  };
   return { data, lisbon, typo };
 }
 
@@ -118,47 +105,45 @@ test("renamed trips keep their id and are found by their new name", () => {
   const { data, lisbon, typo } = trips();
   assert.throws(() => renameTrip(data, typo, " lisbon 08/26 "), /already exists/);
   const renamed = renameTrip(data, typo, "Porto 08/26");
-  assert.equal(renamed.trips![typo], "Porto 08/26");
+  assert.equal(renamed.trips[typo], "Porto 08/26");
   assert.deepEqual(ensureTrip(renamed, "porto 08/26"), [renamed, typo]);
   assert.equal(ensureTrip(renamed, "Lisbon 08/26")[1], lisbon);
   // The old name is free again, under another ID.
-  const old = data.trips![typo];
+  const old = data.trips[typo];
   assert.notEqual(ensureTrip(renamed, old)[1], typo);
 });
 
 test("deleting a trip moves its payments, and unnamed holidays can join a trip", () => {
   const { data, lisbon, typo } = trips();
   // A label whose payment has left the statements moves too, or the ledger would name a deleted trip.
-  data.annotations!.transactions.gone = { category: "", cadence: "once", tripId: typo };
+  data.annotations.gone = { category: "", cadence: "once", tripId: typo };
   const merged = validateLedger(removeTrip(data, typo, lisbon));
-  assert.equal(merged.trips![typo], undefined);
-  assert.equal(merged.annotations!.transactions.hotel.tripId, lisbon);
-  assert.equal(merged.annotations!.transactions.gone.tripId, lisbon);
+  assert.equal(merged.trips[typo], undefined);
+  assert.equal(merged.annotations.hotel.tripId, lisbon);
+  assert.equal(merged.annotations.gone.tripId, lisbon);
   const moved = removeTrip(merged, "holiday", lisbon);
-  assert.deepEqual(moved.annotations!.transactions.ferry, { category: "expense:transport", cadence: "once", tripId: lisbon });
+  assert.deepEqual(moved.annotations.ferry, { category: "expense:transport", cadence: "once", tripId: lisbon });
   const cleared = validateLedger(removeTrip(moved, lisbon));
-  for (const { tripId, holiday } of Object.values(cleared.annotations!.transactions))
+  for (const { tripId, holiday } of Object.values(cleared.annotations))
     assert.deepEqual([tripId, holiday], [undefined, undefined]);
 });
 
-test("merging a category relabels its payments and payee rules", () => {
+test("merging a category relabels its payments and payee defaults", () => {
   const { data } = trips();
-  const custom = saveCategory(data, { direction: "expense", name: "Boats", icon: "⛵", spendingGroup: "non-essential" });
-  const boats = Object.keys(custom.annotations!.categories).find((id) => id.startsWith("custom:"))!;
-  const rule = ruleKey(transactionById(custom, "ferry")!)!;
-  custom.annotations!.transactions.ferry.category = boats;
-  custom.annotations!.rules[rule] = { category: boats, cadence: "once" };
+  let [custom, boats] = saveCategory(data, { direction: "expense", name: "Boats", icon: "⛵", spendingGroup: "non-essential" });
+  let ferries: string;
+  [custom, ferries] = saveBusiness(custom, "Ferry Co");
+  custom = savePayeeDefaults(custom, ferries, { expense: { category: boats, cadence: "once" }, income: { category: "", cadence: "once" } });
+  custom = { ...custom, annotations: { ...custom.annotations, ferry: { ...custom.annotations.ferry, category: boats } } };
   assert.throws(() => removeCategory(custom, boats, "income:salary"), /same kind/);
-  const merged = removeCategory(custom, boats, "expense:transport");
-  const draft = mergeAnnotations(labels(custom.annotations!.transactions), { from: boats, into: "expense:transport" });
-  assert.deepEqual(draft.transactions, merged.annotations!.transactions);
-  assert.equal(custom.annotations!.transactions.ferry.category, boats);
-  assert.deepEqual(merged.annotations!.transactions.ferry, { category: "expense:transport", cadence: "once", holiday: true });
-  assert.equal(merged.annotations!.rules[rule].category, "expense:transport");
-  assert.equal(merged.annotations!.categories[boats].deleted, true);
-  assert.equal(merged.annotations!.transactions.hotel.category, "");
-  assert.equal(saveRule(merged, rule, undefined).annotations!.rules[rule], undefined);
-  assert.throws(() => saveRule(merged, rule, { category: "missing", cadence: "once" }), /valid category/);
+  const merged = validateLedger(removeCategory(custom, boats, "expense:transport"));
+  // An import's draft labels move the same way.
+  assert.deepEqual(moveCategory(custom.annotations, boats, "expense:transport"), merged.annotations);
+  assert.equal(custom.annotations.ferry.category, boats);
+  assert.deepEqual(merged.annotations.ferry, { category: "expense:transport", cadence: "once", holiday: true });
+  assert.equal(merged.payees[ferries].expense?.category, "expense:transport");
+  assert.equal(merged.categories[boats], undefined);
+  assert.equal(merged.annotations.hotel.category, "");
 });
 
 test("the organize page lists trips with their payments and offers to move them", () => {
@@ -176,9 +161,9 @@ test("the organize page lists trips with their payments and offers to move them"
 test("places are edited in Organize: a renamed place keeps its old name, names stay unique, and its payments are listed", () => {
   const coffee = { ...movement("coffee", "bank", -500, "CHF", "payment"), counterparty: "Cafe Example", town: "Old Town" };
   let [data, id] = savePlace(ledger([statement("bank", [coffee])]), { name: "Old Town", country: "ch", lat: 47.1, lon: 8.2, aliases: [" OLD TWN ", ""] });
-  assert.deepEqual(data.places?.[id], { name: "Old Town", country: "CH", lat: 47.1, lon: 8.2, aliases: ["OLD TWN"] });
+  assert.deepEqual(data.places[id], { name: "Old Town", country: "CH", lat: 47.1, lon: 8.2, aliases: ["OLD TWN"] });
   [data] = savePlace(data, { name: "New Town", country: "CH", region: "Example Region", lat: 47.1, lon: 8.2, aliases: ["OLD TWN"] }, id);
-  assert.deepEqual(data.places?.[id].aliases, ["OLD TWN", "Old Town"]);
+  assert.deepEqual(data.places[id].aliases, ["OLD TWN", "Old Town"]);
   validateLedger(data);
   assert.throws(() => savePlace(data, { name: "Other", country: "CH", lat: 1, lon: 1, aliases: ["old town"] }), /already called old town/);
   assert.throws(() => savePlace(data, { name: "Other", country: "CHE", lat: 1, lon: 1, aliases: [] }), /two-letter code/);
@@ -216,7 +201,7 @@ test("a business learns the name a payment prints, so the next one is recognized
   assert.throws(() => rememberName(data, id, first, "Esempio"), /BISTRO ESEMPIO SRL VIA PROV/);
   assert.throws(() => rememberName(data, id, first, "*"), /must be how/);
   data = rememberName(data, id, first, " Bistro  Esempio ");
-  assert.deepEqual(data.connections!.businesses![id], { name: "Demo Bistro", aliases: ["Bistro Esempio"], location: "office" });
+  assert.deepEqual(data.payees[id], { name: "Demo Bistro", aliases: ["Bistro Esempio"], location: "office" });
   assert.equal(businessFor(data, next), id);
   const [both, other] = saveBusiness(data, "Other Shop");
   assert.throws(() => rememberName(both, other, first, "bistro esempio"), /Demo Bistro already goes by that name/);

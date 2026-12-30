@@ -1,6 +1,6 @@
 import { dayNumber, isDate, transactionDate } from "./dates";
-import { isRecord, isSourceId, type Ledger, type TransferCandidate, type TransferRule, type Transaction } from "./model";
-import { accountIndex, allTransactions, isPayPalFunding, principal, transactionById } from "./ledger";
+import { isRecord, isSourceId, type Ledger, type TransferCandidate, type TransferDecision, type TransferRule, type Transaction } from "./model";
+import { accountIndex, allTransactions, isPayPalFunding, linksOf, principal, transactionById } from "./ledger";
 import { fold, hash, normalized } from "./identity";
 import { derived, getOrAdd } from "./memo";
 
@@ -125,78 +125,58 @@ export function findTransfers(ledger: Pick<Ledger, "sources">): TransferCandidat
   return candidates.sort((a, b) => a.confidence.localeCompare(b.confidence));
 }
 
-export function transferDecision(candidate: TransferCandidate, decisions: Record<string, "confirmed" | "rejected">) {
-  return decisions[candidate.id] ?? (candidate.confidence === "high" ? "confirmed" : undefined);
-}
-
-type TransferLedger = Pick<Ledger, "sources" | "transferDecisions" | "transferLinks" | "transferRules" | "connections">;
-
 // Detected pairs depend only on the statements, so edits elsewhere in the ledger keep them.
 const detectedTransfers = new WeakMap<object, TransferCandidate[]>();
 
-/** Both sides of every repayment and refund link. */
-const repaidIds = ({ connections }: Pick<Ledger, "connections">) => new Set(Object.entries(connections?.transactions ?? {}).flatMap(([receipt, { repayments = [] }]) =>
-  repayments.length ? [receipt, ...repayments.flatMap(({ expense }) => expense ?? [])] : []));
-
-/** Detected transfers plus the pairs the user linked, which replace any detected pair sharing a leg. */
-export const ledgerTransfers = (ledger: Omit<TransferLedger, "transferDecisions">) => derived(ledger, "transfers", () => {
-  let detected = getOrAdd(detectedTransfers, ledger.sources, () => findTransfers(ledger));
-  // A payment linked as a repayment or refund only becomes a transfer when you confirm it.
-  const repaid = repaidIds(ledger);
-  if (repaid.size) detected = detected.map((candidate) => candidate.confidence === "high" && (repaid.has(candidate.debitId) || repaid.has(candidate.creditId))
-    ? { ...candidate, confidence: "possible" as const, reasons: [...candidate.reasons, "A payment already has a repayment or refund link"] } : candidate);
-  const links = Object.entries(ledger.transferLinks ?? {});
-  if (!links.length) return detected;
-  const linked = links.map(([debitId, creditId]): TransferCandidate => {
+/** The pairs the user confirmed or linked, and the detected ones that share no leg with them, each with its decision. */
+export const ledgerTransfers = (ledger: Ledger) => derived(ledger, "transfers", () => {
+  const linked = Object.entries(ledger.transfers).filter(([, { decision }]) => decision === "confirmed").flatMap(([id, { debitId, creditId, decision }]): TransferCandidate[] => {
     const debit = transactionById(ledger, debitId), credit = transactionById(ledger, creditId);
-    if (!debit || !credit || debit.amount.minor >= 0 || credit.amount.minor <= 0) throw new Error("Invalid transfer link");
+    if (!debit || !credit) return []; // an import that is undone can come back
+    if (debit.amount.minor >= 0 || credit.amount.minor <= 0) throw new Error("Invalid transfer link");
     if (!transferAmountsMatch(debit, credit)) throw new Error("Same-currency transfers must match after fees.");
-    return { id: transferPairId(debitId, creditId), debitId, creditId, confidence: "high", reasons: ["Linked manually"], link: debitId };
+    return [{ id, debitId, creditId, confidence: "high", reasons: ["Linked manually"], decision, linked: true }];
   });
   const legs = new Set(linked.flatMap(({ debitId, creditId }) => [debitId, creditId]));
-  return [...linked, ...detected.filter(({ debitId, creditId }) => !legs.has(debitId) && !legs.has(creditId))];
+  if (legs.size < 2 * linked.length) throw new Error("A payment is in two transfers. Unlink one of them first.");
+  const detected = getOrAdd(detectedTransfers, ledger.sources, () => findTransfers(ledger)).filter(({ debitId, creditId }) => !legs.has(debitId) && !legs.has(creditId));
+  return [...linked, ...detected.map((pair): TransferCandidate => {
+    const { decision } = ledger.transfers[pair.id] ?? {};
+    // A payment linked as a repayment or refund only becomes a transfer when you confirm it.
+    return pair.confidence === "high" && [pair.debitId, pair.creditId].some((id) => linksOf(ledger, id).length)
+      ? { ...pair, decision, confidence: "possible", reasons: [...pair.reasons, "A payment already has a repayment or refund link"] }
+      : { ...pair, decision: decision ?? (pair.confidence === "high" ? "confirmed" : undefined) };
+  })];
 });
 
-/** The pairs that count as transfers: confirmed by a decision, or matched with high confidence. */
-export const confirmedTransfers = (ledger: TransferLedger) => derived(ledger, "confirmed transfers", () =>
-  ledgerTransfers(ledger).filter((candidate) => transferDecision(candidate, ledger.transferDecisions) === "confirmed"));
+/** The pairs that count as transfers: confirmed by the user, or matched with high confidence. */
+export const confirmedTransfers = (ledger: Ledger) => derived(ledger, "confirmed transfers", () =>
+  ledgerTransfers(ledger).filter(({ decision }) => decision === "confirmed"));
 
 /** Both legs of every confirmed transfer. The set is shared for a ledger revision, so callers must not change it. */
-export const confirmedTransactionIds = (ledger: TransferLedger) => derived(ledger, "confirmed transaction IDs", () => {
-  const legs = confirmedTransfers(ledger).flatMap(({ debitId, creditId }) => [debitId, creditId]);
-  const ids = new Set(legs);
-  if (ids.size < legs.length)
-    throw new Error("A transaction is confirmed in multiple transfer pairs. Undo the conflicting pair before confirming another.");
-  return ids;
-});
+export const confirmedTransactionIds = (ledger: Ledger) => derived(ledger, "confirmed transaction IDs", () =>
+  new Set(confirmedTransfers(ledger).flatMap(({ debitId, creditId }) => [debitId, creditId])));
 
 /** Links two payments as one transfer; the outgoing and incoming legs may be given in either order. */
 export function linkTransfer(ledger: Ledger, key: string, other: string): Ledger {
   const amount = (id: string) => transactionById(ledger, id)?.amount.minor ?? 0;
-  const [debit, credit] = [key, other].sort((a, b) => amount(a) - amount(b));
-  if (amount(debit) >= 0 || amount(credit) <= 0) throw new Error("Choose a payment in the opposite direction.");
-  if (Object.entries(ledger.transferLinks ?? {}).flat().some((linked) => linked === debit || linked === credit))
-    throw new Error("Unlink the existing transfer first.");
-  // The link replaces an earlier decision on the same pair.
-  const { [transferPairId(debit, credit)]: _, ...transferDecisions } = ledger.transferDecisions;
-  const next = { ...ledger, transferLinks: { ...ledger.transferLinks, [debit]: credit }, transferDecisions };
-  // Throws when same-currency amounts differ.
+  const [debitId, creditId] = [key, other].sort((a, b) => amount(a) - amount(b));
+  if (amount(debitId) >= 0 || amount(creditId) <= 0) throw new Error("Choose a payment in the opposite direction.");
+  const next: Ledger = { ...ledger, transfers: { ...ledger.transfers, [transferPairId(debitId, creditId)]: { debitId, creditId, decision: "confirmed" } } };
+  // Throws when a payment is in another linked transfer, or when same-currency amounts differ.
   ledgerTransfers(next);
   return next;
 }
 
-/** Confirms or separates a transfer pair; separating a linked pair removes its link. */
-export function decideTransfer(ledger: Ledger, id: string, decision: "confirmed" | "rejected"): Ledger {
-  const candidate = ledgerTransfers(ledger).find((candidate) => candidate.id === id);
-  if (!candidate) throw new Error("This pair has changed. Review the current transfers again.");
-  if (candidate.link && decision === "rejected") {
-    const { [candidate.link]: _, ...transferLinks } = ledger.transferLinks!;
-    return { ...ledger, transferLinks };
-  }
-  const next = { ...ledger, transferDecisions: { ...ledger.transferDecisions, [id]: decision } };
-  // Throws when a leg would be confirmed in two pairs.
-  confirmedTransactionIds(next);
-  return next;
+/** Confirms or separates a transfer pair. */
+export function decideTransfer(ledger: Ledger, id: string, decision: TransferDecision): Ledger {
+  const pair = ledgerTransfers(ledger).find((pair) => pair.id === id);
+  if (!pair) throw new Error("This pair has changed. Review the current transfers again.");
+  const { debitId, creditId } = pair, { [id]: _, ...others } = ledger.transfers;
+  const next = { ...ledger, transfers: others };
+  // A pair that only the user linked is gone without its link, so there is nothing to reject.
+  if (decision === "rejected" && !ledgerTransfers(next).some((pair) => pair.id === id)) return next;
+  return { ...next, transfers: { ...others, [id]: { debitId, creditId, decision } } };
 }
 
 export const isTransferRule = (value: unknown): value is TransferRule => isRecord(value) && isSourceId(value.from) && isSourceId(value.to) &&
@@ -206,30 +186,27 @@ export function addTransferRule(ledger: Ledger, { from, to, text, since }: Recor
   const rule = { from, to, text: text.trim(), since };
   if (from === to) throw new Error("Choose two different sources.");
   if (!isTransferRule(rule)) throw new Error("Enter at least three letters of the statement text and a start date.");
-  const next = { ...ledger, transferRules: [...ledger.transferRules ?? [], rule] };
+  const next = { ...ledger, transferRules: [...ledger.transferRules, rule] };
   if (new Set(next.transferRules.map((rule) => JSON.stringify(rule))).size < next.transferRules.length) throw new Error("That rule already exists.");
   return next;
 }
 
-export function removeTransferRule(ledger: Ledger, key: string): Ledger {
-  const { transferRules = [], ...rest } = ledger;
-  const kept = transferRules.filter((rule) => JSON.stringify(rule) !== key);
-  return kept.length ? { ...rest, transferRules: kept } : rest;
-}
+export const removeTransferRule = (ledger: Ledger, key: string): Ledger =>
+  ({ ...ledger, transferRules: ledger.transferRules.filter((rule) => JSON.stringify(rule) !== key) });
 
 /**
  * Outgoing payments a transfer rule covers that no confirmed pair holds, with their rule: the other side's statement
  * may never list them. Separating a payment's pair, or linking a repayment to it, keeps it out.
  */
-export const ruleTransfers = (ledger: TransferLedger) => derived(ledger, "rule transfers", () => {
+export const ruleTransfers = (ledger: Ledger) => derived(ledger, "rule transfers", () => {
   const found = new Map<string, TransferRule>();
-  const rules = (ledger.transferRules ?? []).map((rule) => ({ rule, text: fold(rule.text.trim()) }));
+  const rules = ledger.transferRules.map((rule) => ({ rule, text: fold(rule.text.trim()) }));
   if (!rules.length) return found;
   const accounts = accountIndex(ledger);
-  const excluded = new Set([...confirmedTransactionIds(ledger), ...repaidIds(ledger),
-    ...ledgerTransfers(ledger).filter((candidate) => transferDecision(candidate, ledger.transferDecisions) === "rejected").map(({ debitId }) => debitId)]);
+  const excluded = new Set([...confirmedTransactionIds(ledger),
+    ...ledgerTransfers(ledger).filter(({ decision }) => decision === "rejected").map(({ debitId }) => debitId)]);
   for (const transaction of allTransactions(ledger)) {
-    if (transaction.amount.minor >= 0 || transaction.kind === "fee" || excluded.has(transaction.id)) continue;
+    if (transaction.amount.minor >= 0 || transaction.kind === "fee" || excluded.has(transaction.id) || linksOf(ledger, transaction.id).length) continue;
     const printed = fold(`${transaction.description}\n${transaction.counterparty ?? ""}`);
     const match = rules.find(({ rule, text }) => accounts.get(transaction.accountId)!.source === rule.from &&
       transactionDate(transaction) >= rule.since && printed.includes(text));
@@ -239,9 +216,9 @@ export const ruleTransfers = (ledger: TransferLedger) => derived(ledger, "rule t
 });
 
 /** Payments out that a confirmed pair or a rule makes transfers, with the pairs' incoming legs. The set is shared, so callers must not change it. */
-export const transferTransactionIds = (ledger: TransferLedger) => derived(ledger, "transfer transaction IDs", () =>
+export const transferTransactionIds = (ledger: Ledger) => derived(ledger, "transfer transaction IDs", () =>
   new Set([...confirmedTransactionIds(ledger), ...ruleTransfers(ledger).keys()]));
 
 /** Transactions that move money between your own accounts. The set is shared for a ledger revision, so callers must not change it. */
-export const internalTransactionIds = (ledger: TransferLedger) => derived(ledger, "internal", () =>
+export const internalTransactionIds = (ledger: Ledger) => derived(ledger, "internal", () =>
   new Set([...transferTransactionIds(ledger), ...allTransactions(ledger).filter(isPayPalFunding).map(({ id }) => id)]));

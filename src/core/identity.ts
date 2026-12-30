@@ -10,3 +10,7 @@ export function hash(text: string): string {
   for (const ch of text) h = BigInt.asUintN(64, (h ^ BigInt(ch.codePointAt(0)!)) * 0x100000001b3n);
   return h.toString(16);
 }
+
+/** A new ID from the name, or a random one when a renamed entry already holds that name's ID. */
+export const newId = (prefix: string, key: string, taken: Record<string, unknown>) =>
+  `${prefix}:${hash(Object.hasOwn(taken, `${prefix}:${hash(key)}`) ? crypto.randomUUID() : key)}`;

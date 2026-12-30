@@ -1,13 +1,13 @@
-import { categories, saveCategory, removeCategory, mergeAnnotations } from "../src/core/categories";
+import { categories, saveCategory, removeCategory } from "../src/core/categories";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { convert } from "../src/core/fx";
 import { format } from "../src/core/money";
-import { emptyLedger } from "../src/core/model";
-import { validateLedger } from "../src/core/ledger-state";
+import { emptyLedger, type Ledger } from "../src/core/model";
+import { applyImportDraft, validateLedger } from "../src/core/ledger-state";
 import { cashFlowAmount, joinMovements, sourceIssues } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
-import { savePerson } from "../src/core/people";
+import { savePerson, setPayee } from "../src/core/people";
 import { findTransfers } from "../src/core/transfers";
 import { blob, ledger, movement as transaction, statement, type Fixture } from "./fixtures";
 
@@ -35,8 +35,8 @@ test("ambiguous transfers are suggestions and cannot both be confirmed", () => {
   const candidates = findTransfers(data);
   assert.equal(candidates.length, 2);
   assert.ok(candidates.every((c) => c.confidence === "possible" && c.reasons.some((r) => r.includes("Multiple"))));
-  for (const candidate of candidates) data.transferDecisions[candidate.id] = "confirmed";
-  assert.throws(() => validateLedger(data), /multiple transfer pairs/);
+  for (const { id, debitId, creditId } of candidates) data.transfers[id] = { debitId, creditId, decision: "confirmed" };
+  assert.throws(() => validateLedger(data), /in two transfers/);
 });
 test("cross-currency matches require statement evidence", () => {
   const debit = transaction("out", "a", -1000, "EUR", "exchange"), credit = transaction("in", "b", 940, "CHF", "exchange");
@@ -130,34 +130,28 @@ test("negative amounts put the sign before both currency prefixes", () => {
 });
 
 test("renaming a category preserves references; deleting it clears them but keeps the cadence", () => {
-  const ledger = emptyLedger();
   const rent = { category: "expense:rent", cadence: "yearly" } as const;
-  ledger.annotations = { categories: {}, rules: { abc: rent }, transactions: { def: rent } };
-  const edited = saveCategory(ledger, { direction: "expense", name: "Housing", icon: "🏘️", spendingGroup: "non-essential" }, "expense:rent");
+  const ledger: Ledger = { ...emptyLedger(), payees: { "business:a": { name: "Landlord", aliases: [], expense: rent } }, annotations: { def: rent } };
+  const [edited] = saveCategory(ledger, { direction: "expense", name: "Housing", icon: "🏘️", spendingGroup: "non-essential" }, "expense:rent");
   const category = categories(validateLedger(edited), "expense").find((category) => category.id === "expense:rent")!;
   assert.deepEqual([category.name, category.icon, category.spendingGroup], ["Housing", "🏘️", "non-essential"]);
-  assert.equal(edited.annotations!.transactions.def.category, "expense:rent");
-  assert.equal(edited.annotations!.rules.abc.category, "expense:rent");
+  assert.equal(edited.annotations.def.category, "expense:rent");
+  assert.equal(edited.payees["business:a"].expense?.category, "expense:rent");
   assert.equal(categories(ledger, "expense")[0].name, "Rent");
   const restored = validateLedger(removeCategory(edited, "expense:rent"));
   assert.ok(!categories(restored, "expense").some((category) => category.id === "expense:rent"));
-  assert.deepEqual(restored.annotations!.transactions.def, { category: "", cadence: "yearly" });
-  assert.deepEqual(restored.annotations!.rules.abc, { category: "", cadence: "yearly" });
-  const incoming = mergeAnnotations({ ...restored.annotations!, transactions: { fed: rent } });
-  assert.equal(incoming.transactions.fed.category, "");
-  assert.equal(ledger.annotations.transactions.def.category, "expense:rent");
+  assert.deepEqual(restored.annotations.def, { category: "", cadence: "yearly" });
+  assert.deepEqual(restored.payees["business:a"].expense, { category: "", cadence: "yearly" });
+  assert.equal(ledger.annotations.def.category, "expense:rent");
 });
 
 test("new categories require a single emoji and names can be reused after deletion", () => {
-  let ledger = saveCategory(emptyLedger(), { direction: "expense", name: "Tools", icon: "🧰", spendingGroup: "essential" });
-  const first = categories(ledger, "expense").find((category) => category.name === "Tools")!;
-  assert.equal(first.icon, "🧰");
+  let [ledger, id] = saveCategory(emptyLedger(), { direction: "expense", name: "Tools", icon: "🧰", spendingGroup: "essential" });
+  assert.equal(ledger.categories[id].icon, "🧰");
   assert.throws(() => saveCategory(ledger, { direction: "expense", name: "Other tools", icon: "🧰🛠️", spendingGroup: "essential" }), /one emoji/);
-  ledger = removeCategory(ledger, first.id);
-  ledger = saveCategory(ledger, { direction: "expense", name: "Tools", icon: "🔧", spendingGroup: "essential" });
-  const second = categories(ledger, "expense").find((category) => category.name === "Tools")!;
-  assert.notEqual(second.id, first.id);
-  assert.equal(validateLedger(ledger).annotations!.categories[second.id].icon, "🔧");
+  ledger = removeCategory(ledger, id);
+  [ledger, id] = saveCategory(ledger, { direction: "expense", name: "Tools", icon: "🔧", spendingGroup: "essential" });
+  assert.equal(validateLedger(ledger).categories[id].icon, "🔧");
 });
 
 test("a matching value date allows Revolut card funding with delayed booking", () => {
@@ -209,6 +203,14 @@ test('PayPal funding uses recipients to resolve equal charges and pairs balanced
   assert.ok(transfers([bank, paypal]).every(pair => pair.confidence === 'possible'));
 });
 
+test("a label drafted in import review joins a payee set before, and gives way to a saved label", () => {
+  const [data, person] = savePerson(ledger([statement("file", [transaction("dinner", "bank", -4000, "CHF", "payment")])]), "Ada Example");
+  const draft = { dinner: { category: "expense:eating-out", cadence: "once" as const } };
+  const { ledger: labelled, skipped } = applyImportDraft(setPayee(data, "dinner", person), draft);
+  assert.deepEqual([labelled.annotations.dinner, skipped], [{ ...draft.dinner, payee: person }, 0]);
+  assert.equal(applyImportDraft(labelled, { dinner: { category: "", cadence: "once" } }).skipped, 1);
+});
+
 test("a purchase with a linked repayment counts as edited when joining movements and clearing orphans", () => {
   const live = ledger([statement("live", [
     { ...transaction("a", "bank", 100), counterparty: "Alice Example" },
@@ -219,12 +221,13 @@ test("a purchase with a linked repayment counts as edited when joining movements
   const quarterly = blob(statement("quarterly", [{ ...transaction("c", "bank", -100, "CHF", "payment"), valuedOn: "2026-01-16" }], { source: "intesa" }));
   quarterly.documents.quarterly.format = "intesa-pdf";
   quarterly.observations = { "c|intesa-pdf": { ...quarterly.observations["c|intesa-xlsx"], format: "intesa-pdf" } };
-  const [data, person] = savePerson({ ...live, sources: merge(live.sources, quarterly) }, "Alice Example");
-  data.connections!.transactions.a = { personId: person, repayments: [{ id: "1", expense: "b", person, amount: 100, settled: 100 }] };
+  const [data] = savePerson({ ...live, sources: merge(live.sources, quarterly) }, "Alice Example");
+  data.annotations = { a: { payee: Object.keys(data.payees)[0] } };
+  data.repayments = { "1": { type: "repayment", receipt: "a", expense: "b", amount: 100, settled: 100 } };
   assert.deepEqual(sourceIssues(validateLedger(data)).gaps.map(({ keep }) => keep), ["b"]);
   assert.throws(() => joinMovements(data, "c", "b"), /Review the match/);
   const joined = validateLedger(joinMovements(data, "b", "c"));
   assert.deepEqual(sourceIssues(joined).orphans, []);
-  assert.equal(joined.connections!.transactions.a.repayments![0].expense, "b");
+  assert.equal(joined.repayments["1"].expense, "b");
 });
 

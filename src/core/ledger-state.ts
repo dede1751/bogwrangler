@@ -1,12 +1,13 @@
-import { isRecord, isSourceId, isTransactionKey, type Ledger } from "./model";
+import { isRecord, isSourceId, isTransactionKey, type Annotation, type Ledger, type PayeeDefault } from "./model";
 import { isDashboardLayouts, isWidgetOptions } from "./dashboard";
 import { isDate } from "./dates";
 import { allTransactions, editedKeys, transactionById } from "./ledger";
 import { addStatements, isFormat, type Blob } from "./sources";
-import { isNamed, validateConnections } from "./people";
+import { isBusinessLocation, isNamed, validateRepayments } from "./people";
 import { internalTransactionIds, isTransferRule } from "./transfers";
-import { annotationValidator, isCategoryId, isCategoryIcon, isDirection, isSpendingGroup, mergeAnnotations, transactionDescriptionLimit } from "./categories";
+import { annotationValidator, directions, isCategoryIcon, isDirection, isPerson, isSpendingGroup, permanentCategories, transactionDescriptionLimit } from "./categories";
 import { ecbCurrencies } from "./fx";
+import { recordSections } from "./memo";
 
 const string = (value: unknown): value is string => typeof value === "string";
 const currency = (value: unknown) => string(value) && /^[A-Z]{3}$/.test(value);
@@ -19,13 +20,13 @@ function check(condition: unknown, message: string): asserts condition {
 
 export function validateLedger(data: unknown): Ledger {
   check(isRecord(data) && data.schemaVersion === 2 &&
-    isRecord(data.transferDecisions) && optional(data.dashboard, isDashboardLayouts) && optional(data.dashboardOptions, isWidgetOptions), "Invalid ledger schema");
-  check(optional(data.trips, (trips) => isRecord(trips) && Object.entries(trips).every(([id, name]) =>
-    /^trip:[a-f0-9]{1,16}$/.test(id) && string(name) && name.trim() !== "" && name.length <= 100)), "Invalid trips");
-  check(optional(data.places, (places) => isRecord(places) && Object.entries(places).every(([id, place]) =>
+    recordSections.every((section) => isRecord(data[section])) && optional(data.dashboard, isDashboardLayouts) && optional(data.dashboardOptions, isWidgetOptions), "Invalid ledger schema");
+  const entries = (section: typeof recordSections[number]) => Object.entries(data[section] as Record<string, unknown>);
+  check(entries("trips").every(([id, name]) => /^trip:[a-f0-9]{1,16}$/.test(id) && string(name) && name.trim() !== "" && name.length <= 100), "Invalid trips");
+  check(entries("places").every(([id, place]) =>
     /^place:[a-f0-9]{1,16}$/.test(id) && isNamed(place) && string(place.country) && /^[A-Z]{2}$/.test(place.country) &&
     optional(place.region, (region) => string(region) && region.trim() !== "" && region.length <= 100) &&
-    typeof place.lat === "number" && Math.abs(place.lat) <= 90 && typeof place.lon === "number" && Math.abs(place.lon) <= 180)), "Invalid places");
+    typeof place.lat === "number" && Math.abs(place.lat) <= 90 && typeof place.lon === "number" && Math.abs(place.lon) <= 180), "Invalid places");
   const sources = data.sources;
   check(isRecord(sources) && sources.version === 1 && isRecord(sources.accounts) && isRecord(sources.documents) &&
     isRecord(sources.observations) && isRecord(sources.balances) && isRecord(sources.aliases), "Invalid sources");
@@ -62,33 +63,28 @@ export function validateLedger(data: unknown): Ledger {
     Object.values(history.values).every((days) => Array.isArray(days) && days.every((rate) => typeof rate === "number" && rate > 0))), "Invalid exchange rates");
   for (const { currency } of Object.values(accounts as Ledger["sources"]["accounts"])) for (const main of currencies)
     check(main === currency || (rates as Ledger["rates"])[currency]?.values[main]?.length, `There are no exchange rates from ${currency} to ${main}.`);
-  check(Object.values(data.transferDecisions).every(oneOf("confirmed", "rejected")), "Invalid transfer decision");
-  check(optional(data.transferLinks, (links) => isRecord(links) && Object.entries(links).every(([debit, credit]) =>
-    isTransactionKey(debit) && isTransactionKey(credit))), "Invalid transfer link");
-  check(optional(data.transferRules, (rules) => Array.isArray(rules) && rules.every(isTransferRule)), "Invalid transfer rule");
+  check(entries("transfers").every(([, pair]) => isRecord(pair) && isTransactionKey(pair.debitId) && isTransactionKey(pair.creditId) &&
+    oneOf("confirmed", "rejected")(pair.decision)), "Invalid transfer");
+  check(Array.isArray(data.transferRules) && data.transferRules.every(isTransferRule), "Invalid transfer rule");
+  for (const [id, c] of entries("categories"))
+    check(isRecord(c) && isDirection(c.direction) && /^(expense|income|custom):[a-z0-9-]{1,30}$/.test(id) && string(c.name) && c.name.trim() && c.name.length <= 60 &&
+      isCategoryIcon(c.icon) && string(c.color) && /^#[a-f0-9]{6}$/.test(c.color) &&
+      (c.direction === "expense" ? isSpendingGroup(c.spendingGroup) : c.spendingGroup === undefined), "Invalid category");
   const ledger = data as unknown as Ledger;
-  const annotations = data.annotations;
-  if (annotations !== undefined) {
-    check(isRecord(annotations) && isRecord(annotations.categories) && isRecord(annotations.transactions) &&
-      isRecord(annotations.rules), "Invalid annotations");
-    for (const [id, c] of Object.entries(annotations.categories))
-      check(isRecord(c) && isDirection(c.direction) && string(c.name) && c.name.trim() && c.name.length <= 60 &&
-        optional(c.spendingGroup, (group) => c.direction === "expense" && isSpendingGroup(group)) &&
-        isCategoryId(id, c.direction) && optional(c.icon, isCategoryIcon) &&
-        optional(c.deleted, (value) => typeof value === "boolean"), "Invalid category");
-    const valid = annotationValidator(ledger);
-    for (const entries of [annotations.transactions, annotations.rules])
-      for (const [key, a] of Object.entries(entries))
-        check(isTransactionKey(key) && isRecord(a) && string(a.category) && valid({ category: a.category, cadence: a.cadence }) &&
-          optional(a.holiday, (value) => typeof value === "boolean") &&
-          optional(a.tripId, (value) => entries === annotations.transactions && string(value) && Object.hasOwn(ledger.trips ?? {}, value)) &&
-          optional(a.month, (value) => entries === annotations.transactions && a.cadence !== "once" && isDate(`${String(value)}-01`)) &&
-          optional(a.description, (value) => entries === annotations.transactions && string(value) && value.trim() !== "" &&
-            value.length <= transactionDescriptionLimit), "Invalid transaction annotation");
-  }
-  // Throws on an invalid transfer link or a transaction confirmed in two pairs.
+  check(permanentCategories.every((id) => id.startsWith(`${ledger.categories[id]?.direction}:`)), "A permanent category is missing");
+  const valid = annotationValidator(ledger);
+  for (const [id, payee] of entries("payees"))
+    check(/^(person|business):[a-f0-9]{1,16}$/.test(id) && isNamed(payee) && optional(payee.location, (location) => !isPerson(id) && isBusinessLocation(location)) &&
+      directions.every((direction) => optional(payee[direction], (label) => isRecord(label) && string(label.category) && valid(label as unknown as PayeeDefault, direction))), "Invalid person or business");
+  for (const [key, a] of entries("annotations"))
+    check(isTransactionKey(key) && isRecord(a) && optional(a.payee, (id) => id === "" || exists(ledger.payees, id)) &&
+      (a.category === undefined ? Object.keys(a).join() === "payee" : string(a.category) && valid(a as unknown as PayeeDefault)) &&
+      optional(a.holiday, (value) => typeof value === "boolean") && optional(a.tripId, (id) => exists(ledger.trips, id)) &&
+      optional(a.month, (value) => a.cadence !== "once" && isDate(`${String(value)}-01`)) &&
+      optional(a.description, (value) => string(value) && value.trim() !== "" && value.length <= transactionDescriptionLimit), "Invalid payment label");
+  // Throws on an invalid transfer link or a payment in two linked transfers.
   internalTransactionIds(ledger);
-  validateConnections(ledger);
+  validateRepayments(ledger);
   return ledger;
 }
 
@@ -99,23 +95,17 @@ export function previewImport(ledger: Ledger, blobs: Blob[]) {
 }
 
 /** Applies labels drafted during import review to their transactions; labels saved meanwhile win. */
-export function applyImportDraft(ledger: Ledger, draft?: Ledger["annotations"], trips?: Ledger["trips"]) {
-  if (!draft) return { ledger, skipped: 0 };
-  const transactions: NonNullable<Ledger["annotations"]>["transactions"] = {};
-  const usedTrips = { ...ledger.trips };
-  const annotations = mergeAnnotations(ledger.annotations);
-  for (const [key, annotation] of Object.entries(draft.transactions)) {
-    if (!transactionById(ledger, key) || ledger.annotations?.transactions[key]) continue;
-    const { tripId, ...label } = annotation;
-    if (tripId && trips?.[tripId]) usedTrips[tripId] ??= trips[tripId];
-    transactions[key] = !tripId || usedTrips[tripId] ? annotation : { ...label, holiday: true };
+export function applyImportDraft(ledger: Ledger, draft: Ledger["annotations"] = {}, trips: Ledger["trips"] = {}) {
+  const added: [string, Annotation][] = [], usedTrips = { ...ledger.trips };
+  for (const [key, annotation] of Object.entries(draft)) {
+    if (!transactionById(ledger, key) || ledger.annotations[key]?.category !== undefined) continue;
+    // Another device may have deleted the category or the trip.
+    const { tripId, category = "", ...rest } = annotation, label = { ...ledger.annotations[key], ...rest, category: ledger.categories[category] ? category : "" };
+    if (tripId && trips[tripId]) usedTrips[tripId] ??= trips[tripId];
+    added.push([key, !tripId ? label : usedTrips[tripId] ? { ...label, tripId } : { ...label, holiday: true }]);
   }
   return {
-    ledger: {
-      ...ledger,
-      trips: Object.keys(usedTrips).length ? usedTrips : ledger.trips,
-      annotations: mergeAnnotations({ ...annotations, transactions: { ...annotations.transactions, ...transactions } }),
-    },
-    skipped: Object.keys(draft.transactions).length - Object.keys(transactions).length,
+    ledger: { ...ledger, trips: usedTrips, annotations: { ...ledger.annotations, ...Object.fromEntries(added) } },
+    skipped: Object.keys(draft).length - added.length,
   };
 }

@@ -1,8 +1,8 @@
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
-import { sourceLabels, type Annotations, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
+import { sourceLabels, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
 import { isFeed, changes, collisions, reportDate, type Blob, type FieldValue } from "../core/sources";
 import { accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
-import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers, transferDecision } from "../core/transfers";
+import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers } from "../core/transfers";
 import { applyImportDraft, previewImport } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
 import { balanceHistory, categoryMovers, categoryVisits, dashboardMonths, holidayTrips, peopleList, recurringPayments, sharedRows } from "../core/insights";
@@ -69,7 +69,7 @@ export interface AppState {
   /** The bank selected on the Sources page. */
   sourceItem?: string;
   importMessages: string[];
-  draftAnnotations?: Annotations;
+  draftAnnotations?: Ledger["annotations"];
   draftTrips?: Ledger["trips"];
   importPage?: number;
   importQuery?: string;
@@ -101,7 +101,7 @@ function matchesQuery(transaction: Transaction, query: string, description = "")
 
 /** The payee filter, unless its person or business has been deleted. */
 const payeeFilter = ({ ledger, personFilter = "" }: AppState) =>
-  personFilter === "unassigned" || ledger.connections?.people[personFilter] || ledger.connections?.businesses?.[personFilter] ? personFilter : "";
+  personFilter === "unassigned" || ledger.payees[personFilter] ? personFilter : "";
 
 /** A value computed once, on first use. */
 function lazy<T>(make: () => T) {
@@ -425,9 +425,9 @@ export function renderApp(state: AppState, logo: string): string {
     };
     const matches = visible.map((candidate) => {
       const debit = transactionById(ledger, candidate.debitId)!, credit = transactionById(ledger, candidate.creditId)!;
-      const decision = transferDecision(candidate, ledger.transferDecisions);
+      const { decision, linked } = candidate;
       const status = decision === "confirmed"
-        ? editorButton(debit, candidate.link ? "Linked manually" : ledger.transferDecisions[candidate.id] ? "Merged" : "Automatically merged", [], undefined, "Open")
+        ? editorButton(debit, linked ? "Linked manually" : "Automatically merged", [], undefined, "Open")
         : `<div class="transfer-review"><span>${decision ? "Separate" : "Needs review"}</span>${decision ? "" : `<button type="button" data-separate="${escape(candidate.id)}">Ignore</button>`}
           <button type="button" class="${decision ? "" : "primary-button"}" data-confirm="${escape(candidate.id)}">Merge</button></div>`;
       return row([debit, credit], `${accountLabel(debit.accountId)} → ${accountLabel(credit.accountId)}`, status, candidate.reasons);
@@ -447,7 +447,7 @@ export function renderApp(state: AppState, logo: string): string {
     <thead><tr><th>Date</th><th>Accounts</th><th>Match</th><th class="number">Amount</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 
   function transferRules() {
-    const rules = ledger.transferRules ?? [];
+    const rules = ledger.transferRules;
     const source = (name: string, title: string, selected: string) => `<label>${title}<select name="${name}" data-focus="transfer-rule:${name}">${
       sources.map(({ id, label }) => option(id, label, id === selected)).join("")}</select></label>`;
     return `<div class="transfer-rules">${sectionHeading("Always transfers")}

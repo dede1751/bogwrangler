@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateLedger } from "../src/core/ledger-state";
-import { ruleKey } from "../src/core/categories";
 import { dashboardLayout, isWidgetOptions, moveWidget, packWidgets, saveDashboard } from "../src/core/dashboard";
 import { cashFlows, expenseGroups, flowColumns, topPayees } from "../src/core/flows";
 import { allTransactions, balanceOn, latestBalances } from "../src/core/ledger";
@@ -15,7 +14,7 @@ import { ensureTrip } from "../src/core/organize";
 import { accountBalances, monthlySpending, paceChart, peopleCashFlow, sharedExpenses, yearPaceChart } from "../src/ui/dashboard";
 import { sankey } from "../src/ui/sankey";
 import { setWidgetChoice, widgetChoice } from "../src/ui/view";
-import { ledger, movement, statement, labels, rows } from "./fixtures";
+import { ledger, movement, statement, rows } from "./fixtures";
 
 test("daily balances start at an unambiguous close, ignore conflicting running values and reset at printed balances", () => {
   const row = (id: string, day: string, amount: number, after?: number) => ({
@@ -47,16 +46,12 @@ test("shared expenses list repaid purchases and separate commercial refunds from
   const reimbursement = movement("Reimbursement", "bank", 3000, "CHF", "payment");
   const data = ledger([statement("january", [...expenses, refund, reimbursement])]);
   const entries = allTransactions(data);
-  const person = "person:a";
-  data.connections = {
-    people: { [person]: { name: "Example Contributor", aliases: [] } },
-    transactions: {
-      [refund.id]: { repayments: [
-        { id: "a", expense: "Purchase 0", amount: 1000, settled: 1000 },
-        { id: "b", expense: "Purchase 1", amount: 1000, settled: 1000 },
-      ] },
-      [reimbursement.id]: { repayments: [{ id: "c", expense: "Purchase 1", person, amount: 3000, settled: 3000 }] },
-    },
+  data.payees = { "person:a": { name: "Example Contributor", aliases: [] } };
+  data.annotations = { [reimbursement.id]: { payee: "person:a" } };
+  data.repayments = {
+    a: { type: "refund", receipt: refund.id, expense: "Purchase 0", amount: 1000, settled: 1000 },
+    b: { type: "refund", receipt: refund.id, expense: "Purchase 1", amount: 1000, settled: 1000 },
+    c: { type: "repayment", receipt: reimbursement.id, expense: "Purchase 1", amount: 3000, settled: 3000 },
   };
   const rows = sharedRows(data, entries, "CHF", new Set());
   // Opening the row lists the purchase with every receipt that paid part of it back.
@@ -77,11 +72,11 @@ test("recurring payments list only payments marked monthly or yearly", () => {
     statement("february", [bill("2026-02-10", "yearly", -24000), bill("2026-02-24", "extra", -4000), bill("2026-02-28")], { month: "2026-02" }),
   ]);
   const entries = allTransactions(data);
-  const rule = ruleKey(entries.find((transaction) => transaction.id === "2026-02-28")!)!;
-  data.annotations = { categories: {}, rules: { [rule]: { category: "expense:subscriptions", cadence: "monthly" } }, transactions: {
+  data.payees = { "business:a": { name: "Example service", aliases: [], expense: { category: "expense:subscriptions", cadence: "monthly" } } };
+  data.annotations = {
     yearly: { category: "expense:subscriptions", cadence: "yearly" },
     extra: { category: "expense:shopping", cadence: "once" },
-  } };
+  };
   const result = (date: string) => recurringPayments(data, entries, new Set(), "CHF", date).rows;
   // The shop charges the same amount every month but is not marked, so it is left out.
   assert.deepEqual(result("2026-02-25").map(({ name, cadence, next, value }) => [name, cadence, next, value]),
@@ -103,9 +98,9 @@ test("named trips include advance bookings across years, count them once, and co
     statement("august", [extra], { month: "2026-08" }),
   ]), "Spain");
   const entries = allTransactions(data);
-  data.annotations = labels(Object.fromEntries(entries.map((transaction) => [transaction.id, { category: { flight: "expense:transport", fuel: "expense:fuel" }[transaction.id] ?? "", cadence: "once",
+  data.annotations = Object.fromEntries(entries.map((transaction) => [transaction.id, { category: { flight: "expense:transport", fuel: "expense:fuel" }[transaction.id] ?? "", cadence: "once",
       ...(transaction.id === extra.id ? { holiday: true } : { tripId }) },
-  ])));
+  ]));
   const trips = holidayTrips(data, entries, new Set(), "CHF", { from: "2026-01-01", to: "2026-12-31" });
   assert.equal(trips.length, 2);
   const trip = trips.find(item => item.id === tripId)!;
@@ -120,11 +115,11 @@ test("treemap amounts match cash-flow expenses and distinguish holiday copies of
   const regular = movement("regular", "bank", -1000, "CHF", "payment");
   const holiday = movement("holiday", "bank", -2000, "CHF", "payment");
   const data = ledger([statement("january", [regular, holiday, movement("hotel", "bank", -5000, "CHF", "payment")])]);
-  data.annotations = labels({
+  data.annotations = {
     regular: { category: "expense:eating-out", cadence: "once" },
     holiday: { category: "expense:eating-out", cadence: "once", holiday: true },
     hotel: { category: "expense:holidays", cadence: "once" },
-  });
+  };
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
   const groups = expenseGroups(flows);
   assert.equal(flows.expenses, 8000);
@@ -222,9 +217,9 @@ test("charts in a full row stretch to its tallest card, while lists and partly f
 test("yearly allocations alone do not turn an uncovered month into a complete comparison", () => {
   const insurance = movement("insurance", "bank", -12000, "CHF", "payment");
   const data = ledger([statement("january", [insurance])]);
-  data.annotations = labels({
+  data.annotations = {
     insurance: { category: "expense:insurance", cadence: "yearly" },
-  });
+  };
   const months = dashboardMonths(data, "2026", "2026-02-28", "CHF", "", "allocated", undefined);
   assert.ok(months[1].expenses > 0);
   assert.match(monthlySpending(months, "2026", "CHF", true), /Feb 2026 · No statement data/);
@@ -237,7 +232,7 @@ test("spending pace uses value dates and reconciles to the filtered cash-flow to
     statement("january", [bill]),
     statement("february", [purchase], { month: "2026-02" }),
   ]);
-  data.annotations = labels(Object.fromEntries(allTransactions(data).map((transaction) => [transaction.id, { category: "expense:insurance", cadence: transaction.id === "bill" ? "yearly" : "once" }])));
+  data.annotations = Object.fromEntries(allTransactions(data).map((transaction) => [transaction.id, { category: "expense:insurance", cadence: transaction.id === "bill" ? "yearly" : "once" }]));
   const result = spendingPace("2026-02", "expense:insurance", "2026-03-01", data, "CHF", "", "allocated", {});
   assert.equal(result.days, 28);
   assert.equal(result.historyCount, 1);
@@ -308,7 +303,7 @@ test("visits and prices compare one-off payments with the same days of the year 
     yearStatement("2026", [["01-10", -1500], ["01-20", -1500], ["02-10", -1500], ["02-11", -70000]], "01-01", "02-20"),
   ]);
   const eating = { category: "expense:eating-out", cadence: "once" as const };
-  data.annotations = labels(Object.fromEntries(allTransactions(data).map(({ id }) => [id, id === "2026-02-11" ? { category: "expense:rent", cadence: "monthly" as const } : eating])));
+  data.annotations = Object.fromEntries(allTransactions(data).map(({ id }) => [id, id === "2026-02-11" ? { category: "expense:rent", cadence: "monthly" as const } : eating]));
   const result = categoryVisits(data, "2026", "2026-02-20", "CHF", "", "allocated", {});
   assert.deepEqual(result.rows.map(({ categoryId, count, average, countBefore, averageBefore, value }) => [categoryId, count, average, countBefore, averageBefore, value]),
     [["expense:eating-out", 3, 1500, 2, 1000, 4500]]);
@@ -380,11 +375,11 @@ test("top payees combine categories and leave investment principal out of the ra
   const dinner = { ...movement("dinner", "bank", -600, "CHF", "payment"), counterparty: "CORNER SHOP" };
   const investment = { ...movement("deposit", "bank", -5000), counterparty: "Broker" };
   const data = ledger([statement("january", [shop, dinner, investment])]);
-  data.annotations = labels({
+  data.annotations = {
     [shop.id]: { category: "expense:shopping", cadence: "once" },
     [dinner.id]: { category: "expense:eating-out", cadence: "once" },
     [investment.id]: { category: "expense:investments", cadence: "once" },
-  });
+  };
   const payees = topPayees(cashFlows(data, monthPeriod("2026-01"), "CHF"));
   assert.equal(payees.length, 1);
   assert.equal(payees[0].value, 1000);
@@ -394,7 +389,7 @@ test("top payees combine categories and leave investment principal out of the ra
 test("an investment account without statements shows what was paid into it as a balance", () => {
   const investment = { ...movement("deposit", "bank", -5000), counterparty: "Broker" };
   const data = ledger([statement("january", [investment])]);
-  data.annotations = labels({ deposit: { category: "expense:investments", cadence: "once" } });
+  data.annotations = { deposit: { category: "expense:investments", cadence: "once" } };
   const html = accountBalances(data, "CHF", "");
   assert.match(html, /Broker<small class="row-tag investment-tag">Investment<\/small><\/span><strong>CHF\s50\.00/);
   const history = balanceHistory(data, ["2025-12", "2026-01"], "CHF", "");

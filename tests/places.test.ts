@@ -8,7 +8,7 @@ import { reportingPeriod } from "../src/core/period";
 import { placeCalendar } from "../src/ui/places";
 import { rootShare } from "../src/ui/html";
 import { flagIcon } from "../src/ui/flags";
-import { ledger, movement, statement, town, withPlaces, labels } from "./fixtures";
+import { ledger, movement, statement, town, withPlaces } from "./fixtures";
 import { savePlace } from "../src/core/organize";
 import { derived } from "../src/core/memo";
 
@@ -50,10 +50,10 @@ function payments() {
   ];
   const data = withPlaces(ledger([statement("revolut", rows, { source: "revolut" })]));
   data.trips = { "trip:a1": "Puglia 01/26" };
-  data.annotations = labels({
+  data.annotations = {
     ferry: { category: "expense:transport", cadence: "once", tripId: "trip:a1" },
     rent: { category: "expense:rent", cadence: "once" },
-  });
+  };
   // An online shop is marked as having no place.
   return saveBusiness(data, "Game Store", [], undefined, "remote")[0];
 }
@@ -95,13 +95,14 @@ test("direct purchases and business place settings resolve multi-stop travel wit
   const entries = allTransactions(data);
   const [tripId, personId] = ["trip:a", "person:a"];
   data.trips = { [tripId]: "Chicago 01/26" };
-  data.annotations = labels(Object.fromEntries(["cafe", "diner", "transit", "hotel", "booking"].map(id =>
-    [id, { category: "", cadence: "once" as const, tripId }])));
+  data.annotations = Object.fromEntries(["cafe", "diner", "transit", "hotel", "booking"].map(id =>
+    [id, { category: "", cadence: "once" as const, tripId }]));
+  data.annotations.friend = { payee: personId };
   // Place settings are the user's: a remote booking, a toll passed on the way, a vending company's head office,
   // and one transit business whose statement names differ.
-  data.connections = { people: { [personId]: { name: "Example Person", aliases: [] } }, transactions: { friend: { personId } }, businesses: {
+  data.payees = { [personId]: { name: "Example Person", aliases: [] },
     "business:1": { name: "Example Air", aliases: [], location: "remote" }, "business:2": { name: "Toll Road Co", aliases: [], location: "transit" },
-    "business:3": { name: "Snack Machines", aliases: [], location: "office" }, "business:4": { name: "Subway Co", aliases: [] } } };
+    "business:3": { name: "Snack Machines", aliases: [], location: "office" }, "business:4": { name: "Subway Co", aliases: [] } };
   const located = paymentPlaces(data, entries, new Set());
   for (const id of ["hotel", "booking", "food-c", "pharmacy", "friend"]) assert.equal(located.has(id), false, id);
   assert.equal(located.get("transit")?.place.name, "New York");
@@ -154,7 +155,7 @@ test("areas stay the same whichever town led the period", () => {
 
 test("a payment labelled Holidays is a trip, an unlabelled one reports as Other, and trip names find their town", () => {
   const data = payments();
-  data.annotations!.transactions.lunch = { category: "expense:holidays", cadence: "once" };
+  data.annotations.lunch = { category: "expense:holidays", cadence: "once" };
   const entries = allTransactions(data);
   const located = paymentPlaces(data, entries, new Set());
   assert.equal(located.get("lunch")?.trip, true);

@@ -14,19 +14,20 @@ import { createAppServer } from "../scripts/server";
 import { openAuth } from "../scripts/auth";
 import { createOidc, type Oidc } from "../scripts/oidc";
 import { emptyLedger, type Ledger } from "../src/core/model";
-import { categories, saveCategory } from "../src/core/categories";
+import { categories, personFor, saveCategory } from "../src/core/categories";
 import { saveDashboard } from "../src/core/dashboard";
 import { DatabaseSync } from "node:sqlite";
 import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
-import { ledger, movement, statement, labels, rows, withRates } from "./fixtures";
+import { internalTransactionIds } from "../src/core/transfers";
+import { ledger, movement, statement, rows, withRates } from "./fixtures";
 import { loadLedger, undoImport, updateLedger } from "../src/core/storage";
 import { saveBusiness, savePerson } from "../src/core/people";
 
 const username = "alice";
 const realFetch = globalThis.fetch;
-const equipment = saveCategory(emptyLedger(), { name: "Equipment", icon: "🔧", direction: "expense", spendingGroup: "essential" });
+const [equipment] = saveCategory(emptyLedger(), { name: "Equipment", icon: "🔧", direction: "expense", spendingGroup: "essential" });
 
 /** Serves on a free loopback port until the test ends, and returns the base URL. */
 async function listen(t: TestContext, server: Server) {
@@ -87,7 +88,7 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   assert.notEqual(plain.headers.get("ETag"), revision);
   assert.deepEqual(await plain.json(), emptyLedger());
   assert.equal((await fetch(url, { headers: { "If-None-Match": revision } })).status, 304);
-  const save = await patch({ annotations: equipment.annotations }, revision);
+  const save = await patch({ categories: equipment.categories }, revision);
   assert.equal(save.status, 204);
   const latestRevision = save.headers.get("ETag")!;
   assert.notEqual(latestRevision, revision);
@@ -118,7 +119,7 @@ test("hashed assets and ledger snapshots negotiate compression without mixing re
   const tag = initial.headers.get("ETag")!;
   const conditional = { ...headers, "If-None-Match": tag };
   assert.equal((await fetch(url, { headers: conditional })).status, 304);
-  assert.equal((await patch({ annotations: equipment.annotations }, tag)).status, 204);
+  assert.equal((await patch({ categories: equipment.categories }, tag)).status, 204);
   const changed = await fetch(url, { headers: conditional });
   assert.deepEqual(await changed.json(), equipment);
   assert.notEqual(changed.headers.get("ETag"), tag);
@@ -159,14 +160,14 @@ test("independent edits retry conflicts and clients observe each other's saved c
   const before = await loadLedger();
   assert.equal(await loadLedger(before), before);
   const save = (name: string) => updateLedger(current =>
-    saveCategory(current, { name, icon: "🔧", direction: "expense", spendingGroup: "essential" }));
+    saveCategory(current, { name, icon: "🔧", direction: "expense", spendingGroup: "essential" })[0]);
   await Promise.all([save("Equipment"), save("Education")]);
   assert.deepEqual(patches.sort(), [204, 204, 412]);
   const refreshed = await loadLedger(before);
   const names = categories(refreshed, "expense").map((category) => category.name);
   assert.ok(names.includes("Equipment") && names.includes("Education"));
   const edited = await updateLedger(current =>
-    saveCategory(current, { name: "Housing", direction: "expense", icon: "🏠", spendingGroup: "essential" }, "expense:rent"));
+    saveCategory(current, { name: "Housing", direction: "expense", icon: "🏠", spendingGroup: "essential" }, "expense:rent")[0]);
   assert.deepEqual(await (await signed!.send(url)).json(), edited);
 });
 
@@ -187,11 +188,11 @@ test("layout saves reuse reports, validate the layout and retry on top of anothe
   assert.equal((await patch({ dashboard: { mobile: rows("summary", "summary") } })).status, 422);
   assert.equal((await patch({ dashboardOptions: { mobile: { sankey: "invalid" } } })).status, 422);
   const desktop = rows("sankey");
-  assert.equal((await patch({ dashboard: { mobile, desktop }, annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ dashboard: { mobile, desktop }, categories: equipment.categories })).status, 204);
   const saved = await updateLedger(current => saveDashboard(current, { changes: { mobile: rows("pace") }, options: {} }));
   assert.deepEqual(requests, ["PATCH 412", "GET 200", "PATCH 204"]);
   assert.deepEqual(saved.dashboard, { mobile: rows("pace"), desktop });
-  assert.deepEqual(saved.annotations, equipment.annotations);
+  assert.deepEqual(saved.categories, equipment.categories);
   assert.deepEqual(await (await fetch(url)).json(), saved);
 });
 
@@ -206,7 +207,7 @@ test("a save whose answer is lost goes again and counts once, even after giving 
     if (init?.method === "PATCH" && lost-- > 0) throw new TypeError("connection lost");
     return response;
   });
-  const category = (name: string) => (current: Ledger) => saveCategory(current, { name, icon: "🔧", direction: "expense", spendingGroup: "essential" });
+  const category = (name: string) => (current: Ledger) => saveCategory(current, { name, icon: "🔧", direction: "expense", spendingGroup: "essential" })[0];
   const saved = await updateLedger(category("Equipment"));
   assert.deepEqual(requests.splice(0), ["PATCH 204", "PATCH 412", "GET 200"]);
   assert.deepEqual(await (await signed!.send(url)).json(), saved);
@@ -215,7 +216,7 @@ test("a save whose answer is lost goes again and counts once, even after giving 
   await updateLedger((current) => ({ ...current, sources }));
   requests.length = 0;
   lost = 1;
-  await updateLedger((current) => ({ ...current, annotations: { transactions: { paid: { category: "expense:groceries", cadence: "once" } }, categories: current.annotations!.categories, rules: {} } }));
+  await updateLedger((current) => ({ ...current, annotations: { paid: { cadence: "once", category: "expense:groceries" } } }));
   assert.deepEqual(requests, ["PATCH 204", "PATCH 412", "GET 200"]);
   // Every try fails, though the first arrived. Saving the same form again finds it done instead of a duplicate.
   lost = 3;
@@ -247,33 +248,23 @@ test("payment edits send only changed records and preserve unrelated labels and 
   const { patch, signed, url } = await fixture(t);
   const label = { category: "expense:groceries", cadence: "once" as const };
   const sources = ledger([statement("bank", [movement("paid", "a", -500, "EUR"), movement("refund", "a", 100, "EUR")])]).sources;
-  const connections = { people: savePerson(emptyLedger(), "Alice Example")[0].connections!.people, transactions: {
-    paid: { personId: "" }, refund: { repayments: [{ id: "a", expense: "paid", amount: 100, settled: 100 }] },
-  } };
-  const annotations = { ...labels({ paid: { ...label, description: "Old" }, other: label }), rules: { market: label } };
-  assert.equal((await patch({ sources, annotations, connections })).status, 204);
+  const repayments = { a: { type: "refund", receipt: "refund", expense: "paid", amount: 100, settled: 100 } };
+  assert.equal((await patch({ sources, repayments, annotations: { paid: { ...label, description: "Old" }, refund: { payee: "" }, other: label } })).status, 204);
   await loadLedger();
   signed!.fetch.mock.resetCalls();
-  const saved = await updateLedger(current => ({
-    ...current, annotations: { ...annotations, transactions: { paid: label, other: label } },
-    connections: { ...connections, transactions: { refund: connections.transactions.refund } },
-  }));
+  const saved = await updateLedger(current => ({ ...current, annotations: { paid: label, other: label } }));
   assert.equal(signed!.fetch.mock.callCount(), 1);
   const [, request] = signed!.fetch.mock.calls[0].arguments;
-  assert.deepEqual(JSON.parse(String(request?.body)), {
-    annotations: { transactionChanges: { paid: label } },
-    connections: { transactionChanges: { paid: null } },
-  });
+  assert.deepEqual(JSON.parse(String(request?.body)), { annotations: { paid: label, refund: null } });
   assert.deepEqual(await (await fetch(url)).json(), saved);
-  assert.equal((await patch({ annotations: { ...annotations, transactionChanges: {} } })).status, 422);
-  assert.equal((await patch({ annotations: { rules: {}, transactionChanges: {} } })).status, 422);
-  assert.equal((await patch({ connections: { people: {}, transactionChanges: { refund: { personId: "missing" } } } })).status, 422);
+  assert.equal((await patch({ annotations: null })).status, 422);
+  assert.equal((await patch({ annotations: { paid: { payee: "person:missing" } } })).status, 422);
   assert.deepEqual(await (await fetch(url)).json(), saved);
 });
 
 test("a refresh that finishes after a save does not bring back the older ledger", async (t) => {
   const { patch, signed } = await fixture(t);
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ categories: equipment.categories })).status, 204);
   const before = await loadLedger();
   const requests: string[] = [];
   let release = () => {};
@@ -310,7 +301,7 @@ test("failed SQLite writes leave the shared ledger and revision unchanged", asyn
   t.mock.method(console, "error", () => {});
   const result = await patch({
     sources: ledger([statement("bank", [movement("fee", "a", -100, "EUR", "fee")])]).sources,
-    annotations: equipment.annotations,
+    categories: equipment.categories,
   });
   assert.equal(result.status, 500);
   const unchanged = await fetch(url);
@@ -328,10 +319,9 @@ test("another SQLite connection keeps its edits", async (t) => {
   const [withPerson, person] = savePerson(JSON.parse(JSON.stringify(ledger([primary, overlapping]))), "Example Person");
   const [data] = saveBusiness(withPerson, "Example Store");
   const key = allTransactions(data)[0].id;
-  data.connections!.transactions[key] = { personId: person };
-  data.annotations = labels({
-    [key]: { category: "expense:eating-out", cadence: "once", holiday: true, description: "My notes" },
-  });
+  data.annotations = {
+    [key]: { category: "expense:eating-out", cadence: "once", holiday: true, description: "My notes", payee: person },
+  };
   data.dashboard = { desktop: [{ id: "monthly", width: "column" }, { id: "trips", width: "wide", expanded: true }], mobile: [] };
 
   const external = openSqlite(databasePath);
@@ -349,12 +339,12 @@ test("another SQLite connection keeps its edits", async (t) => {
 
 test("a backup restored under a running server, with an older revision, is served and accepts writes", async (t) => {
   const { url, databasePath, patch } = await fixture(t);
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ categories: equipment.categories })).status, 204);
   const db = new DatabaseSync(databasePath);
   db.exec("UPDATE revision SET value = 0; DELETE FROM ledger_sections");
   db.close();
   assert.deepEqual(await (await fetch(url)).json(), emptyLedger());
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ categories: equipment.categories })).status, 204);
 });
 
 test("only the sign-in page, health check, and install files are reachable without a session", async (t) => {
@@ -472,7 +462,7 @@ test("an unreachable provider fails the sign-in and nothing else, and is asked a
 
 test("each user signs in to their own ledger", async (t) => {
   const { base, url, patch, signed, cookieOf } = await fixture(t);
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ categories: equipment.categories })).status, 204);
   assert.deepEqual(await (await fetch(base + "/api/session")).json(), { user: username, agents: [] });
   const bob = cookieOf("bob");
   assert.deepEqual(await (await realFetch(url, { headers: { cookie: bob } })).json(), emptyLedger());
@@ -554,7 +544,7 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   const bytes = Buffer.from("Date;Amount\n"), id = createHash("sha256").update(bytes).digest("hex");
   assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100, "EUR")])]).sources })).status, 204);
   assert.equal((await fetch(base + "/api/files", { method: "POST", body: bytes })).status, 204);
-  assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200, "EUR")])]).sources, annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200, "EUR")])]).sources, categories: equipment.categories })).status, 204);
   const store = openStore(username);
   store.saveBanks({ app: { id: "app", key: "SECRET" }, pending: {}, connections: {} });
   const previous = store.previousSources();
@@ -585,7 +575,12 @@ test("a downloaded backup restores the whole ledger into another account, and a 
 
   t.mock.method(console, "error", () => {});
   const before = await revision();
-  for (const body of [Buffer.from("not a database"), Buffer.alloc(0), await readFile(authPath), backup.subarray(0, backup.length / 2)])
+  const old = join(staticRoot, "..", "old.sqlite");
+  await writeFile(old, backup);
+  const db = new DatabaseSync(old);
+  db.exec("INSERT INTO ledger_sections VALUES ('connections', '{}')");
+  db.close();
+  for (const body of [await readFile(old), Buffer.from("not a database"), Buffer.alloc(0), await readFile(authPath), backup.subarray(0, backup.length / 2)])
     assert.equal((await fetch(base + "/api/backup", { method: "PUT", body: new Uint8Array(body) })).status, 422);
   assert.equal(await revision(), before);
   // The ledger a restore replaces stays on the server, and nothing else is left behind.
@@ -596,7 +591,7 @@ test("a downloaded backup restores the whole ledger into another account, and a 
 
 test("a backup replaces a ledger that the server can't read or open, and the old file is kept", async (t) => {
   const { base, url, databasePath, ledgerPath, staticRoot, authPath, cookieOf, patch } = await fixture(t);
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ categories: equipment.categories })).status, 204);
   const saved = await (await fetch(url)).json(), backup = new Uint8Array(await (await fetch(base + "/api/backup")).arrayBuffer());
   const bob = { cookie: cookieOf("bob") }, { token } = await (await fetch(base + "/api/agents/codex", { method: "POST" })).json();
   t.mock.method(console, "error", () => {});
@@ -652,7 +647,7 @@ test("map files are served in byte ranges to signed-in clients only", async (t) 
     assert.equal((await fetch(base + path)).status, 404, path);
 });
 
-test("undo restores the sources from before the last import and refuses to orphan a linked transfer", async (t) => {
+test("undo restores the sources from before the last import, keeps the decision on a transfer it takes apart, and refuses to orphan a refund", async (t) => {
   const { url, base, revision, patch } = await fixture(t);
   const undo = async () => fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } });
   const asked = () => fetch(base + "/api/sources/undo");
@@ -667,15 +662,17 @@ test("undo restores the sources from before the last import and refuses to orpha
   assert.equal((await patch({ sources: both })).status, 204);
   // Joining movements, or resending unchanged sources alongside another edit, keeps no extra snapshot.
   assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } } })).status, 204);
-  assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } }, transferLinks: { out: "in" } })).status, 204);
+  assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } }, repayments: { a: { type: "refund", receipt: "in", expense: "out", amount: 100, settled: 100 } } })).status, 204);
   // Asking names the file that would go, and changes nothing.
   assert.deepEqual(await (await asked()).json(), { removes: Object.values(both.documents).filter(({ id }) => !ledger([first]).sources.documents[id]).map(({ filename }) => filename), restores: [] });
   const refused = await undo();
   assert.equal(refused.status, 422);
   assert.match((await refused.json()).error, /Undoing the last import/);
-  assert.equal((await patch({ transferLinks: null })).status, 204);
+  assert.equal((await patch({ repayments: { a: null }, transfers: { a: { debitId: "out", creditId: "in", decision: "confirmed" } } })).status, 204);
   assert.equal((await undo()).status, 204);
-  assert.deepEqual((await (await fetch(url)).json()).sources, JSON.parse(JSON.stringify(ledger([first]).sources)));
+  const undone = await (await fetch(url)).json();
+  assert.deepEqual(undone.sources, JSON.parse(JSON.stringify(ledger([first]).sources)));
+  assert.deepEqual([undone.transfers.a.decision, internalTransactionIds(undone).size], ["confirmed", 0]);
   assert.equal((await undo()).status, 409);
 });
 
@@ -742,7 +739,7 @@ test("undo rejects stale tabs and keeps originals for exactly five earlier impor
 test("a bank login returns without the session cookie, finishes with it, and keeps its secrets out of the ledger", async (t) => {
   const { base, url, openStore, patch } = await fixture(t);
   const [known, personId] = savePerson(emptyLedger(), "Alice Example");
-  assert.equal((await patch({ connections: known.connections })).status, 204);
+  assert.equal((await patch({ payees: known.payees })).status, 204);
   const send = globalThis.fetch;
   let state = "", fetches = 0;
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -780,7 +777,7 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   const fetched: Ledger = JSON.parse(saved);
   assert.equal(allTransactions(fetched).length, 1);
   assert.deepEqual(fetched.rates, withRates(fetched).rates);
-  assert.deepEqual(Object.values(fetched.connections!.transactions), [{ personId }]);
+  assert.equal(personFor(fetched, allTransactions(fetched)[0]), personId);
   for (const text of [saved, JSON.stringify(status)]) assert.doesNotMatch(text, /PRIVATE KEY|session-secret/);
   // A fetch is no import to undo.
   const store = openStore(username);

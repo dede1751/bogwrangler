@@ -1,7 +1,10 @@
 import type { Ledger, Transaction } from "./model";
 
+/** The sections that are records of items by their ID, which are saved item by item. */
+export const recordSections = ["categories", "payees", "trips", "places", "annotations", "repayments", "transfers"] as const satisfies (keyof Ledger)[];
+
 // The fields reports read. Every change replaces the ledger, or at least the changed field, so their identities name a revision.
-const fields = ["sources", "annotations", "connections", "currencies", "rates", "transferDecisions", "transferLinks", "transferRules", "trips", "places"] as const;
+const fields = ["sources", "currencies", "rates", "transferRules", ...recordSections] as const;
 const caches = new WeakMap<object, { revision: unknown[]; values: Map<string, unknown> }>();
 
 /** Layout and card preference changes leave all the inputs to reports intact. */

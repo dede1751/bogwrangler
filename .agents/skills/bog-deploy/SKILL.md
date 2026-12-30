@@ -96,7 +96,7 @@ code. Put the full path of this checkout for `<repo>`, and run it from there wit
    | Compare | Expect |
    |---|---|
    | payments, labels, people, repayment links, transfer decisions (count each) | equal, unless they are the change |
-   | keys in `annotations.transactions` that are no payment's ID | none that weren't there before |
+   | keys in `annotations` that are no payment's ID | none that weren't there before |
    | `dashboard` and `dashboardOptions` | equal |
    | income and expenses per month | equal, or exactly the difference you announced |
 
@@ -124,7 +124,7 @@ Start with the container's state and log. `/api/health` answers 204 to any host 
 |---|---|---|
 | Won't start: `Set PUBLIC_URL, ...` | a setting is missing | `README.md`, "Set up" |
 | Won't start: `EACCES: permission denied` | user 1000 can't write `/data` | the volume's owner |
-| Page says "Your ledger can't be read.", log says `Invalid ...` | the ledger doesn't fit the code: a missing migration, or a rollback after one | roll back the code, or run the migration. Don't delete the section it names |
+| Page says "Your ledger can't be read.", log says `Invalid ...` or `This ledger is from another version of the app.` | the ledger doesn't fit the code: a missing migration, or a rollback after one | roll back the code, or run the migration. Don't delete the section it names |
 | The same, but the log says `database disk image is malformed` or `file is not a database` | a damaged ledger | restore the latest good backup. `sqlite3 <old file> .recover` can save newer edits |
 | "That sign-in didn’t work." | the provider, or this app's client there | the log has `Could not sign in` with the reason: [error messages](../bog-debug/references/error-messages.md) |
 | `Host is not allowed.` | the address isn't the one in `PUBLIC_URL` | correct the setting |

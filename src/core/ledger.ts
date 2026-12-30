@@ -1,8 +1,7 @@
-import { sourceLabels, type Account, type Ledger, type Money, type SourceId, type Transaction } from "./model";
+import { sourceLabels, type Account, type Ledger, type Money, type Repayment, type SourceId, type Transaction } from "./model";
 import { bookedDate, collisions, coverageGaps, entries, reconcile, reportDate, type Blob, type Entry, type RawAccount } from "./sources";
 import { derived, getOrAdd } from "./memo";
 import { daysBetween, transactionDate } from "./dates";
-import { ledgerTransfers } from "./transfers";
 
 // Holds released the same day and Revolut's move to a new legal entity cancel out and were never spending.
 const neutral = /^(Blocco conto per autorizzazione aperta|Storno di blocco conto generico|Balance migration to another region or legal entity)$/;
@@ -131,12 +130,9 @@ export const latestDate = (ledger: Pick<Ledger, "sources">, source: SourceId | "
   [...coverage(ledger, source).map(({ to }) => to), ...allTransactions(ledger).filter(inSource(ledger, source)).map(transactionDate)].reduce((last, date) => date > last ? date : last, "");
 
 /** Keys that hold an edit: a label, a person or business, either side of a repayment, or a transfer link or decision. */
-export function editedKeys(ledger: Ledger) {
-  const connections = Object.entries(ledger.connections?.transactions ?? {});
-  return new Set([...Object.keys(ledger.annotations?.transactions ?? {}), ...connections.flatMap(([key, { repayments = [] }]) =>
-    [key, ...repayments.flatMap(({ expense }) => expense ?? [])]), ...Object.entries(ledger.transferLinks ?? {}).flat(),
-  ...ledgerTransfers(ledger).filter(({ id }) => ledger.transferDecisions[id]).flatMap(({ debitId, creditId }) => [debitId, creditId])]);
-}
+export const editedKeys = (ledger: Ledger) => new Set([...Object.keys(ledger.annotations),
+  ...Object.values(ledger.repayments).flatMap(({ receipt, expense }) => [receipt, ...expense ? [expense] : []]),
+  ...Object.values(ledger.transfers).flatMap(({ debitId, creditId }) => [debitId, creditId])]);
 
 /**
  * What the Sources page asks you to look at. A movement one format lacks is paired with the only movement of the same
@@ -179,16 +175,15 @@ export function joinMovements(ledger: Ledger, keep: string, other: string): Ledg
 }
 
 /**
- * Deletes the labels, people and businesses of payments that no longer exist. A valid ledger has no repayment or
- * transfer link with a missing payment, so those cannot be orphaned.
+ * Deletes the labels and transfer decisions of payments that no longer exist. A valid ledger has no repayment with a
+ * missing payment, so those cannot be orphaned.
  */
 export function removeOrphanedEdits(ledger: Ledger, keys: string[]): Ledger {
   const drop = new Set(keys);
-  const without = <T>(records: Record<string, T>) => Object.fromEntries(Object.entries(records).filter(([key]) => !drop.has(key)));
   return {
     ...ledger,
-    annotations: ledger.annotations && { ...ledger.annotations, transactions: without(ledger.annotations.transactions) },
-    connections: ledger.connections && { ...ledger.connections, transactions: without(ledger.connections.transactions) },
+    annotations: Object.fromEntries(Object.entries(ledger.annotations).filter(([key]) => !drop.has(key))),
+    transfers: Object.fromEntries(Object.entries(ledger.transfers).filter(([, { debitId, creditId }]) => !drop.has(debitId) && !drop.has(creditId))),
   };
 }
 
@@ -205,3 +200,12 @@ export function cashFlowAmount(transaction: Transaction, internal: boolean) {
   if (!internal && !isPayPalFunding(transaction)) return transaction.amount;
   return { minor: internal ? transaction.amount.minor - principal(transaction) : 0, currency: transaction.amount.currency };
 }
+
+/** The repayments and refunds linked to each receipt, purchase or trip, by its ID. */
+const linkIndex = (ledger: Ledger) => derived(ledger, "links", () => {
+  const links = new Map<string, (Repayment & { id: string })[]>();
+  for (const [id, link] of Object.entries(ledger.repayments))
+    for (const end of [link.receipt, (link.expense ?? link.trip)!]) getOrAdd(links, end, () => []).push({ id, ...link });
+  return links;
+});
+export const linksOf = (ledger: Ledger, id: string) => linkIndex(ledger).get(id) ?? [];
