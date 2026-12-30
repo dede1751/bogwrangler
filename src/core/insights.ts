@@ -4,8 +4,8 @@ import { contributed, investmentHoldings } from "./investments";
 import { allocate, subscriptionEnd } from "./subscriptions";
 import { addMonths, advanceMonths, daysBetween, monthRange, shift, transactionDate } from "./dates";
 import { totalValueIn, transactionValueIn, valueIn } from "./fx";
-import { categoryIndex, hasHolidayLabel, normalizeLabel, reportedOn, resolveAnnotation } from "./categories";
-import { accountIndex, allTransactions, balanceOn, coverage, inSource, transactionById } from "./ledger";
+import { categoryIndex, hasHolidayLabel, normalizeLabel, personFor, reportedOn, resolveAnnotation } from "./categories";
+import { accountIndex, allTransactions, balanceOn, coverage, inSource, linksOf, transactionById } from "./ledger";
 import { inPeriod, monthPeriod, reportingPeriod, type Period } from "./period";
 import { hash } from "./identity";
 import { getOrAdd } from "./memo";
@@ -196,7 +196,7 @@ export function holidayTrips(ledger: Ledger, transactions: Transaction[], intern
     const date = transactionDate(transaction);
     const { annotation } = resolveAnnotation(ledger, transaction);
     const tripId = annotation?.tripId;
-    const name = tripId && ledger.trips?.[tripId];
+    const name = tripId && ledger.trips[tripId];
     let trip: TripTotal;
     if (name) {
       trip = getOrAdd(named, tripId, () => create(tripId, date, name));
@@ -265,23 +265,18 @@ export function recurringPayments(ledger: Ledger, transactions: Transaction[], i
 /** People ranked by money exchanged, with what you paid them and what they paid you. */
 export function peopleList(ledger: Ledger, totals: ReturnType<typeof personTotals>) {
   return [...totals].map(([id, { paid, received, transactionIds }]) => ({
-    id, name: ledger.connections!.people[id].name, paid: -paid || 0, received, transactionIds, value: received - paid,
+    id, name: ledger.payees[id].name, paid: -paid || 0, received, transactionIds, value: received - paid,
   })).sort(orderByAmount);
 }
 
 /** Purchases someone repaid part of, a trip repaid as a whole as one row, each with the payments that make it up. */
 export function sharedRows(ledger: Ledger, transactions: Transaction[], currency: string, internal: Set<string>) {
   const contributions = expenseContributions(ledger);
-  const receiptId = (id: string) => transactionById(ledger, id) ? [id] : [];
-  const receipts = new Map<string, string[]>();
-  const tripRepayments = new Map<string, { receipt: string; amount: number; person: string }[]>();
-  for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
-    for (const { expense, trip, amount, person = "" } of repayments ?? []) {
-      if (expense) getOrAdd(receipts, expense, () => []).push(...receiptId(receipt));
-      if (trip && transactionById(ledger, receipt)) getOrAdd(tripRepayments, trip, () => []).push({ receipt, amount, person });
-    }
-  const withReceipts = (ids: string[]) => [...new Set([...ids, ...ids.flatMap((id) => receipts.get(id) ?? [])])];
-  const names = (ids: Iterable<string>) => [...new Set(ids)].map((id) => ledger.connections?.people[id]?.name).filter(Boolean).join(", ");
+  const tripRepayments = new Map<string, { receipt: Transaction; amount: number }[]>();
+  for (const { receipt, trip, amount } of Object.values(ledger.repayments))
+    if (trip) getOrAdd(tripRepayments, trip, () => []).push({ receipt: transactionById(ledger, receipt)!, amount });
+  const withReceipts = (ids: string[]) => [...new Set([...ids, ...ids.flatMap((id) => linksOf(ledger, id).map(({ receipt }) => receipt))])];
+  const names = (ids: string[]) => [...new Set(ids)].map((id) => ledger.payees[id].name).join(", ");
   const trips = tripRepayments.size ? tripExpenses(ledger) : new Map<string, Transaction[]>();
   const pooled = new Set([...tripRepayments.keys()].flatMap((trip) => (trips.get(trip) ?? []).map(({ id }) => id)));
   const shown = new Set(transactions.map(({ id }) => id));
@@ -291,11 +286,11 @@ export function sharedRows(ledger: Ledger, transactions: Transaction[], currency
     const sum = (minor: (transaction: Transaction) => number) => totalValueIn(ledger, expenses, currency, minor);
     const paid = sum(({ amount }) => -amount.minor), refund = sum(({ id }) => contributions.get(id)?.get("") ?? 0);
     const repaid = sum(({ id }) => [...contributions.get(id) ?? []].reduce((total, [person, settled]) => total + (person ? settled : 0), 0)) +
-      received.reduce((total, { receipt, amount }) => total + transactionValueIn(ledger, transactionById(ledger, receipt)!, currency, amount), 0);
+      received.reduce((total, { receipt, amount }) => total + transactionValueIn(ledger, receipt, currency, amount), 0);
     return [{
-      id: `trip:${trip}`, date: expenses.map(transactionDate).sort().at(-1)!, name: ledger.trips![trip],
-      transactionIds: withReceipts([...expenses.map(({ id }) => id), ...received.flatMap(({ receipt }) => receiptId(receipt))]),
-      contributors: names([...received.map(({ person }) => person), ...expenses.flatMap(({ id }) => [...contributions.get(id)?.keys() ?? []].filter(Boolean))]),
+      id: `trip:${trip}`, date: expenses.map(transactionDate).sort().at(-1)!, name: ledger.trips[trip],
+      transactionIds: withReceipts([...expenses.map(({ id }) => id), ...received.map(({ receipt }) => receipt.id)]),
+      contributors: names([...received.map(({ receipt }) => personFor(ledger, receipt)), ...expenses.flatMap(({ id }) => [...contributions.get(id)?.keys() ?? []].filter(Boolean))]),
       paid, afterRefund: paid - refund, value: Math.max(0, paid - refund - repaid),
     }];
   });

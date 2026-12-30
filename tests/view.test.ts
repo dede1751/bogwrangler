@@ -5,14 +5,14 @@ import { emptyLedger } from "../src/core/model";
 import { cashFlows } from "../src/core/flows";
 import { allTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
-import { ruleKey, saveCategory } from "../src/core/categories";
+import { saveCategory } from "../src/core/categories";
 import { widgetTitles } from "../src/core/dashboard";
 import { periodPicker, yearMenu } from "../src/ui/period";
 import { linkDialog } from "../src/ui/links";
 import { savePerson } from "../src/core/people";
 import { monthPeriod } from "../src/core/period";
 import { activityTransactions, renderApp as renderView, type AppState } from "../src/ui/view";
-import { blob, ledger as makeLedger, movement, rows, statement, town, withPlaces, labels } from "./fixtures";
+import { blob, ledger as makeLedger, movement, rows, statement, town, withPlaces } from "./fixtures";
 
 const logo = readFileSync("src/ui/logo.svg", "utf8");
 const renderApp = (state: AppState) => renderView(state, logo);
@@ -164,7 +164,7 @@ test("chart details page through a large selection, apart from the Transactions 
   assert.equal(details(2), last, "a selection that shrank after an edit stays on its last page");
 });
 
-test("transaction filters combine date ranges, current category IDs, overrides, rules, and search", () => {
+test("transaction filters combine date ranges, current category IDs, overrides, defaults, and search", () => {
   const market = { ...movement("Rule payment", "a", -100, "CHF", "payment"), counterparty: "Example market" };
   const ledger = makeLedger([
     statement("a", [
@@ -176,13 +176,13 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
     ], { period: { from: "2025-01-01", to: "2027-12-31" } }),
     statement("b", [movement("Internal credit", "b", 10000)]),
   ]);
-  ledger.annotations = labels({
+  ledger.annotations = {
     "Exact payment": { category: "custom:ff", cadence: "once" },
     Salary: { category: "income:salary", cadence: "once" },
-  });
-  ledger.annotations.categories["custom:ff"] = { direction: "expense", name: "Food", icon: "🍎", spendingGroup: "essential" };
-  ledger.annotations.rules[ruleKey(market)!] = { category: "expense:groceries", cadence: "once" };
-  const renamed = saveCategory(ledger, { direction: "expense", name: "Food budget", icon: "🍎", spendingGroup: "essential" }, "custom:ff");
+  };
+  ledger.categories["custom:ff"] = { direction: "expense", name: "Food", icon: "🍎", color: "#808080", spendingGroup: "essential" };
+  ledger.payees = { "business:a": { name: "Example market", aliases: [], expense: { category: "expense:groceries", cadence: "once" } } };
+  const [renamed] = saveCategory(ledger, { direction: "expense", name: "Food budget", icon: "🍎", spendingGroup: "essential" }, "custom:ff");
   const activity: AppState = { ...state, ledger: renamed, view: "activity", period: "" };
   const page = (extra: Partial<AppState>) => renderApp({ ...activity, ...extra });
   const ids = (extra: Partial<AppState>) => activityTransactions({ ...activity, ...extra }).map(t => t.id);
@@ -211,7 +211,7 @@ test("transaction filters combine date ranges, current category IDs, overrides, 
   const transactionResults = ids(filteredState);
   assert.deepEqual(transactionResults, ["Unlabeled payment"]);
   const edited = structuredClone(renamed);
-  edited.annotations!.transactions[transactionResults[0]] = { category: "custom:ff", cadence: "yearly", description: "Custom <gift>" };
+  edited.annotations[transactionResults[0]] = { category: "custom:ff", cadence: "yearly", description: "Custom <gift>" };
   const retained = { ...filteredState, ledger: edited, transactionResults };
   const retainedPage = page(retained);
   assert.match(retainedPage, /🍎 Food budget · Yearly/);
@@ -238,9 +238,9 @@ test("the holidays filter finds named trips, unnamed holidays, and expenses in t
   ])]);
   data.trips = { "trip:a": "Spain" };
   const entries = allTransactions(data);
-  data.annotations = labels(Object.fromEntries(entries.map((transaction) => [transaction.id, { category: transaction.id === "category" ? "expense:holidays" : "", cadence: "once",
-      ...(transaction.id === "named" ? { tripId: "trip:a" } : { holiday: transaction.id !== "ordinary" && transaction.id !== "category" }) }])));
-  data.transferLinks = { internal: "receipt" };
+  data.annotations = Object.fromEntries(entries.map((transaction) => [transaction.id, { category: transaction.id === "category" ? "expense:holidays" : "", cadence: "once",
+      ...(transaction.id === "named" ? { tripId: "trip:a" } : { holiday: transaction.id !== "ordinary" && transaction.id !== "category" }) }]));
+  data.transfers = { a: { debitId: "internal", creditId: "receipt", decision: "confirmed" } };
   const app = { ...state, ledger: data, view: "activity" as const, categoryFilter: "holidays" };
   const rows = activityTransactions(app);
   assert.deepEqual(rows.map(({ id }) => id).sort(), ["category", "named", "unnamed"]);
@@ -250,12 +250,12 @@ test("the holidays filter finds named trips, unnamed holidays, and expenses in t
 test("the transaction editor shows an unnamed holiday or the named trip in its Trip field", () => {
   const data = makeLedger([statement("january", [movement("hotel", "bank", -20000, "CHF", "payment")])]);
   data.trips = { "trip:a": "Spain" };
-  data.annotations = labels({
+  data.annotations = {
     hotel: { category: "", cadence: "once", holiday: true },
-  });
+  };
   const edit = () => renderApp({ ...state, ledger: data, view: "activity", editing: "hotel" });
   assert.match(edit(), /<option value="holiday" selected>Unnamed holiday/);
-  const named = { ...data, annotations: labels({ hotel: { category: "", cadence: "once", tripId: "trip:a" } }) };
+  const named = { ...data, annotations: { hotel: { category: "", cadence: "once" as const, tripId: "trip:a" } } };
   assert.match(renderApp({ ...state, ledger: named, view: "activity", editing: "hotel" }), /<option value="trip:a" selected>Spain/);
 });
 
@@ -277,12 +277,12 @@ test("every dashboard widget renders before the ledger loads and with synthetic 
     ] : []),
   ], { month }));
   const data = { ...makeLedger(statements), ...layout };
-  data.annotations = labels({
+  data.annotations = {
     "rent-2026-04": { category: "expense:rent", cadence: "monthly" },
     flight: { category: "expense:transport", cadence: "once", holiday: true },
     hotel: { category: "expense:holidays", cadence: "once" },
     insurance: { category: "expense:insurance", cadence: "yearly" },
-  });
+  };
   const dashboard = (period: string, hideAmounts = false) => renderApp({ ...state, ledger: data, period, hideAmounts });
   const april = dashboard("2026-04");
   assert.doesNotMatch(april, /hidden-amount|Share of average income|&amp;(?:#39|amp|quot|lt|gt);/);
@@ -321,7 +321,7 @@ test("income sunburst groups receipts by category and payer and excludes PayPal 
   ]);
   data.dashboard = { desktop: rows("sunburst") };
   const salaries = allTransactions(data).filter((transaction) => transaction.id.startsWith("salary-"));
-  data.annotations = labels(Object.fromEntries(salaries.map(({ id }) => [id, { category: "income:salary", cadence: "once" }])));
+  data.annotations = Object.fromEntries(salaries.map(({ id }) => [id, { category: "income:salary", cadence: "once" }]));
 
   assert.match(renderApp({ ...state, ledger: data }), /aria-label="Expenses by spending group, category, and payee"/);
   const app = { ...state, ledger: data, choices: { sunburst: "income" } };
@@ -426,20 +426,11 @@ test("one editor dialog renders for the edited payment, waits behind the payment
   assert.doesNotMatch(draft, /name="payee"|data-open-link/);
 });
 
-test("a repayment whose purchase left the imported files still renders and can be unlinked", () => {
-  const data = makeLedger([statement("january", [movement("receipt", "bank", 1500, "CHF", "payment")])]);
-  data.connections = { people: { "person:a": { name: "Alex", aliases: [] } }, transactions: {
-    receipt: { personId: "person:a", repayments: [{ id: "r1", expense: "gone", person: "person:a", amount: 1500, settled: 1500 }] },
-  } };
-  const html = renderApp({ ...state, ledger: data, view: "activity", editing: "receipt" });
-  assert.match(html, /Payment no longer available · CHF\s15\.00<\/span>\s*<button type="button" data-remove-repayment="r1"/);
-});
-
 test("each side of a transfer opens the other, and has no category to edit", () => {
   const data = makeLedger([
     statement("bank", [movement("sent", "bank", -5000, "CHF", "payment")]), statement("savings", [movement("received", "savings", 5000, "CHF", "payment")]),
   ]);
-  data.transferLinks = { sent: "received" };
+  data.transfers = { a: { debitId: "sent", creditId: "received", decision: "confirmed" } };
   const editing = (id: string) => renderApp({ ...state, ledger: data, view: "activity", categoryFilter: "internal", editing: id }).split('<dialog class="editor-dialog"')[1];
   assert.match(editing("sent"), /Transfer<\/span>To [\s\S]*Unlink/);
   assert.match(editing("sent"), /class="linked-payment" data-open-editor="received"/);
@@ -475,7 +466,7 @@ test("category movers stay within the selected year", () => {
 test("a payment for another month is listed and edited under that month", () => {
   const paid = { ...movement("rent", "a", -1000), bookedOn: "2026-09-01" };
   const data = makeLedger([statement("rent", [paid], { month: "2026-09" })]);
-  data.annotations = labels({ rent: { category: "expense:rent", cadence: "monthly", month: "2026-08" } });
+  data.annotations = { rent: { category: "expense:rent", cadence: "monthly", month: "2026-08" } };
   const view = { ...state, ledger: data, view: "activity" as const };
   assert.deepEqual(["2026-08", "2026-09"].map((period) => activityTransactions({ ...view, period }).length), [1, 0]);
   const html = renderApp({ ...view, period: "2026-08", editing: "rent" });
@@ -520,7 +511,7 @@ test("a payment for next January doesn't add an empty year to the period menu", 
   const next = new Date().getFullYear() + 1;
   const paid = { ...movement("rent", "a", -1000), bookedOn: `${next - 1}-12-20` };
   const data = makeLedger([statement("rent", [paid], { month: `${next - 1}-12` })]);
-  data.annotations = labels({ rent: { category: "expense:rent", cadence: "monthly", month: `${next}-01` } });
+  data.annotations = { rent: { category: "expense:rent", cadence: "monthly", month: `${next}-01` } };
   assert.match(renderApp({ ...state, ledger: data, period: "" }), new RegExp(`data-last="${next - 1}-12"`));
 });
 

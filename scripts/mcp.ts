@@ -4,15 +4,15 @@ import { randomBytes } from "node:crypto";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { banks as bankIds } from "../src/core/banks";
-import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeDefault, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
+import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
 import type { withRates } from "../src/core/fx";
 import { labelImport } from "../src/core/imports";
 import { previewImport } from "../src/core/ledger-state";
 import { accountIndex, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "../src/core/ledger";
 import { linkMatches, linkPayments, linkTrip, linkTypes, suggestedLinkType, tripMatches } from "../src/core/links";
 import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
-import { ensureTrip, labelPayment, removeBusiness, removePerson, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace, saveRule } from "../src/core/organize";
-import { identifyPeople, removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
+import { ensureTrip, labelPayment, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "../src/core/organize";
+import { removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
 import { placeLevels, type PlaceLevel } from "../src/core/places";
 import { changes, collisions, withFeeds, type Blob, type FieldValue } from "../src/core/sources";
 import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core/transfers";
@@ -44,7 +44,7 @@ export const uploadPath = "/mcp/upload/";
 const instructions = `Bogwrangler is one person's finance ledger, built from bank statements. Start with overview.
 
 - Amounts are in major units, negative when money leaves. Only the query tool's tables use minor units (cents).
-- Labels resolve in this order: the payment's own, a statement default, then its person's or business's default. To label many payments of one payee, set the default on the person or business instead of labelling each.
+- Labels resolve in this order: the payment's own, then its person's or business's default. To label many payments of one payee, set the default on the person or business instead of labelling each.
 - Internal transfers between the user's own accounts are neither income nor expenses. An expense that others paid back counts net of its linked repayments.
 - For totals, use report: it applies the app's rules for transfers, repayments, investments and yearly bills. Use query for questions it doesn't answer.
 - Tools take an ID or an exact name for categories, people, businesses, trips and accounts. Create what is missing with the save tools first, after checking list_items for a similar one.
@@ -65,11 +65,10 @@ function resolve(kind: string, records: { id: string; names: string[] }[], value
   if (matches.length === 1) return matches[0].id;
   throw new Error(matches.length ? `Several ${kind} are called “${value}”. Use an ID: ${matches.map(({ id }) => id).join(", ")}.` : `None of the ${kind} is called “${value}”. Check the list_items tool.`);
 }
-const named = (records: Record<string, { name: string; aliases: string[] }> = {}) => Object.entries(records).map(([id, { name, aliases }]) => ({ id, names: [name, ...aliases] }));
 const categoryId = (ledger: Ledger, value: string, direction?: string) => value &&
   resolve("categories", allCategories(ledger).filter((category) => !direction || category.direction === direction).map(({ id, name }) => ({ id, names: [name] })), value);
-const tripId = (ledger: Ledger, value: string) => value && resolve("trips", Object.entries(ledger.trips ?? {}).map(([id, name]) => ({ id, names: [name] })), value);
-const payeeId = (ledger: Ledger, value: string) => value && resolve("people and businesses", [...named(ledger.connections?.people), ...named(ledger.connections?.businesses)], value);
+const tripId = (ledger: Ledger, value: string) => value && resolve("trips", Object.entries(ledger.trips).map(([id, name]) => ({ id, names: [name] })), value);
+const payeeId = (ledger: Ledger, value: string) => value && resolve("people and businesses", Object.entries(ledger.payees).map(([id, { name, aliases }]) => ({ id, names: [name, ...aliases] })), value);
 /** A search filter: an ID, "none", or a name to resolve. */
 const filter = (value: string | undefined, find: (value: string) => string) => value && value !== "none" ? find(value) : value;
 
@@ -77,7 +76,7 @@ type PayeeDefaults = { expense_default?: z.infer<typeof payeeDefaultInput>; inco
 function withDefaults(ledger: Ledger, id: string, { expense_default, income_default }: PayeeDefaults) {
   if (!expense_default && !income_default) return ledger;
   const chosen = (direction: "expense" | "income", input: PayeeDefaults["expense_default"]) => input
-    ? { category: categoryId(ledger, input.category, direction), cadence: input.repeats } : payeeDefault(ledger, id, direction) ?? { category: "", cadence: "once" as const };
+    ? { category: categoryId(ledger, input.category, direction), cadence: input.repeats } : ledger.payees[id][direction] ?? { category: "", cadence: "once" as const };
   return savePayeeDefaults(ledger, id, { expense: chosen("expense", expense_default), income: chosen("income", income_default) });
 }
 
@@ -111,10 +110,15 @@ export function createAgent(access: AgentAccess) {
       const { after } = await access.edit(change);
       return { saved: true, payments: ids.map((id) => shown(paymentOf(after, id), currencies[0])) };
     };
-    /** Saves a person, business or other item, and shows it as list_items does. */
-    async function saveItem(kind: typeof itemKinds[number], change: (ledger: Ledger) => [Ledger, string]) {
+    type ItemKind = typeof itemKinds[number];
+    const checkItem = (ledger: Ledger, kind: ItemKind, id: string) => {
+      if (!items(ledger, kind).some((item) => item.id === id)) throw new Error(`None of the ${kind.replace("_", " ")} has the ID ${id}.`);
+    };
+    /** Saves a person, business or other item, the one with `existing` as its ID if given, and shows it as list_items does. */
+    async function saveItem(kind: ItemKind, existing: string | undefined, change: (ledger: Ledger) => [Ledger, string]) {
       let saved = "";
       const { after } = await access.edit((ledger) => {
+        if (existing) checkItem(ledger, kind, existing);
         const [next, id] = change(ledger);
         saved = id;
         return next;
@@ -170,7 +174,7 @@ export function createAgent(access: AgentAccess) {
       limit: z.int().min(1).max(1000).default(50).describe("Most payees, places, days or breakdown rows to list"),
     }, (input) => report(access.ledger(), { ...input, category: input.category && categoryId(access.ledger(), input.category, "expense") }));
 
-    read("list_items", "Lists categories, people, businesses, trips or places with their payment counts and defaults; defaults set on statement names; or rules that make payments transfers.",
+    read("list_items", "Lists categories, people, businesses, trips or places with their payment counts and defaults, or rules that make payments transfers.",
       { kind: z.enum(itemKinds), text: z.string().optional().describe("Only items containing this") }, ({ kind, text }) => items(access.ledger(), kind, text));
 
     read("query", `Runs one read-only SQLite SELECT over a copy of the ledger. Columns ending in _minor are integer cents.
@@ -226,55 +230,50 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
     write("save_category", "Adds a category, or edits one when given its ID.", {
       id: z.string().optional(), name: z.string(), icon: z.string().refine(isCategoryIcon, "Use one emoji or symbol."), direction: z.enum(["income", "expense"]),
       spending_group: z.enum(["essential", "non-essential"]).optional().describe("Needed for expenses"),
-    }, ({ id, name, icon, direction, spending_group }) => saveItem("categories", (ledger) => {
-      const next = saveCategory(ledger, { name, icon, direction, ...(direction === "expense" && { spendingGroup: spending_group }) }, id);
-      return [next, id ?? categoryId(next, name, direction)];
-    }));
+    }, ({ id, name, icon, direction, spending_group }) => saveItem("categories", id, (ledger) =>
+      saveCategory(ledger, { name, icon, direction, ...(direction === "expense" && { spendingGroup: spending_group }) }, id)));
 
     write("save_person", "Adds a person, or edits one when given their ID, with the labels their payments get by default. Payments are matched by name.", {
       id: z.string().optional(), name: z.string(), other_names: otherNames, expense_default: payeeDefaultInput.optional(), income_default: payeeDefaultInput.optional(),
-    }, ({ id, name, other_names, ...defaults }) => saveItem("people", (ledger) => {
-      const [next, saved] = savePerson(ledger, name, other_names ?? ledger.connections?.people[id ?? ""]?.aliases, id);
-      return [withDefaults(identifyPeople(next), saved, defaults), saved];
+    }, ({ id, name, other_names, ...defaults }) => saveItem("people", id, (ledger) => {
+      const [next, saved] = savePerson(ledger, name, other_names ?? ledger.payees[id ?? ""]?.aliases, id);
+      return [withDefaults(next, saved, defaults), saved];
     }));
 
     write("save_business", "Adds a business, or edits one when given its ID, with the labels its payments get by default. A payment belongs to it when its payee text starts with one of its names.", {
       id: z.string().optional(), name: z.string(), other_names: otherNames,
       place: z.enum(["", "transit", "office", "remote"]).optional().describe('How to read the town it prints: "" where it was paid, transit for tolls and tickets, office for a head office, remote for online or booked ahead'),
       expense_default: payeeDefaultInput.optional(), income_default: payeeDefaultInput.optional(),
-    }, ({ id, name, other_names, place, ...defaults }) => saveItem("businesses", (ledger) => {
-      const current = ledger.connections?.businesses?.[id ?? ""];
+    }, ({ id, name, other_names, place, ...defaults }) => saveItem("businesses", id, (ledger) => {
+      const current = ledger.payees[id ?? ""];
       const [next, saved] = saveBusiness(ledger, name, other_names ?? current?.aliases, id, place ?? current?.location);
       return [withDefaults(next, saved, defaults), saved];
     }));
 
     write("save_trip", "Adds a trip, or renames one when given its ID. Put payments on it with label_payments.", { id: z.string().optional(), name: z.string() },
-      ({ id, name }) => saveItem("trips", (ledger) => id ? [renameTrip(ledger, id, name), id] : ensureTrip(ledger, name)));
+      ({ id, name }) => saveItem("trips", id, (ledger) => id ? [renameTrip(ledger, id, name), id] : ensureTrip(ledger, name)));
 
     write("save_place", "Adds a town, or edits one when given its ID, so payments printing its names can be placed.", {
       id: z.string().optional(), name: z.string(), country: z.string().length(2).describe("Two-letter code"), region: z.string().optional(), lat: z.number(), lon: z.number(), other_names: otherNames,
-    }, ({ id, other_names, ...place }) => saveItem("places", (ledger) =>
-      savePlace(ledger, { ...place, region: place.region ?? ledger.places?.[id ?? ""]?.region, aliases: other_names ?? ledger.places?.[id ?? ""]?.aliases ?? [] }, id)));
-
-    write("save_statement_default", "Changes the label that payments with one statement name get. New defaults belong on a person or business.",
-      { id: id("default"), category: z.string(), repeats }, ({ id, category, repeats }) => saveItem("statement_defaults", (ledger) => [saveRule(ledger, id, { category: categoryId(ledger, category), cadence: repeats }), id]));
+    }, ({ id, other_names, ...place }) => saveItem("places", id, (ledger) =>
+      savePlace(ledger, { ...place, region: place.region ?? ledger.places[id ?? ""]?.region, aliases: other_names ?? ledger.places[id ?? ""]?.aliases ?? [] }, id)));
 
     write("save_transfer_rule", "Counts a bank's outgoing payments that contain some text as transfers to another source, for payments whose other side the statements leave out.", {
       from: source, to: source, text: z.string().min(3).max(100), since: z.string().describe("First day it applies, as 2026-05-01"),
-    }, (rule) => saveItem("transfer_rules", (ledger) => {
+    }, (rule) => saveItem("transfer_rules", undefined, (ledger) => {
       const next = addTransferRule(ledger, rule);
-      return [next, JSON.stringify(next.transferRules!.at(-1))];
+      return [next, JSON.stringify(next.transferRules.at(-1))];
     }));
 
     remove("delete_item", "Deletes an item. Its payments and defaults move to `into`, another item of the same kind, or lose that label. Merging a person or business this way keeps its names.", {
       kind: z.enum(itemKinds), id: id("item"), into: z.string().default("").describe('ID to move its payments to; for a trip also "holiday". Only for categories, people, businesses and trips'),
     }, async ({ kind, id, into }) => {
-      if (into && ["places", "statement_defaults", "transfer_rules"].includes(kind)) throw new Error("Only categories, people, businesses and trips can move their payments.");
+      if (into && ["places", "transfer_rules"].includes(kind)) throw new Error("Only categories, people, businesses and trips can move their payments.");
       await access.edit((ledger) => {
-        if (kind === "transfer_rules" && !ledger.transferRules?.some((rule) => JSON.stringify(rule) === id)) throw new Error("Transfer rule no longer exists.");
+        checkItem(ledger, kind, id);
         return {
-          categories: () => removeCategory(ledger, id, into), people: () => removePerson(ledger, id, into), businesses: () => removeBusiness(ledger, id, into), trips: () => removeTrip(ledger, id, into),
-          places: () => removePlace(ledger, id), statement_defaults: () => saveRule(ledger, id, undefined), transfer_rules: () => removeTransferRule(ledger, id),
+          categories: () => removeCategory(ledger, id, into), people: () => removePayee(ledger, id, into), businesses: () => removePayee(ledger, id, into), trips: () => removeTrip(ledger, id, into),
+          places: () => removePlace(ledger, id), transfer_rules: () => removeTransferRule(ledger, id),
         }[kind]();
       });
       return { deleted: id, moved_to: into || undefined };
@@ -287,11 +286,8 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       return saveFor(other ? [payment, other] : [payment], (ledger) => other ? linkPayments(ledger, payment, other, type) : linkTrip(ledger, payment, tripId(ledger, trip!)));
     });
 
-    write("unlink_payment", "Removes a repayment or refund link, as get_payment lists it. Transfers are separated with review_transfer.", { receipt: id("incoming payment"), link: id("link") },
-      ({ receipt, link }) => saveFor([receipt], (ledger) => {
-        if (!ledger.connections?.transactions[receipt]?.repayments?.some(({ id }) => id === link)) throw new Error("That link no longer exists.");
-        return removeRepayment(ledger, receipt, link);
-      }));
+    write("unlink_payment", "Removes a repayment or refund link, as get_payment lists it. Transfers are separated with review_transfer.", { link: id("link") },
+      ({ link }) => saveFor([access.ledger().repayments[link]?.receipt ?? ""], (ledger) => removeRepayment(ledger, link)));
 
     write("review_transfer", "Confirms a pair from list_transfers as an internal transfer, or rejects it so both count as ordinary payments.",
       { transfer: id("pair"), decision: z.enum(["confirmed", "rejected"]) }, async ({ transfer, decision }) => {

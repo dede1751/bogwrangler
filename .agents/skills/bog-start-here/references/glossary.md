@@ -17,7 +17,7 @@ Words that `bog-start-here` doesn't explain, and where each one is defined.
 
 | Term | Meaning | In the code |
 |---|---|---|
-| Statement default, rule | a label for every payment with one statement name | `annotations.rules`, `ruleKey` |
+| Default | the label for payments of a person or business that have none of their own | `expense` and `income` of `Payee` |
 | Cadence | how often a payment repeats: once, monthly, advance (monthly, paid ahead) or yearly. "Repeats" in the app | `Annotation` |
 | Other names, aliases | more names a statement may print for a person, business or place | `aliases` |
 | Principal | an amount without its fee | `principal` |

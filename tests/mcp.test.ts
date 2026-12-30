@@ -10,7 +10,7 @@ import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
 import { runSql } from "../scripts/agent-sql";
 import type { Ledger } from "../src/core/model";
-import { labels, ledger, movement, statement, withPlaces, withRates } from "./fixtures";
+import { ledger, movement, statement, withPlaces, withRates } from "./fixtures";
 
 /** A card account with purchases and a repayment, and a second bank a transfer goes to. */
 function sample(): Ledger {
@@ -109,7 +109,7 @@ test("agents read payments, reports and SQL without bank secrets", async (t) => 
   assert.deepEqual([summary.income, summary.expenses, summary.internal_transfers], [5030, 130, 500]);
   for (const report of ["months", "movers", "visits", "pace", "balances", "trips", "recurring", "people", "shared", "places", "days"]) assert.equal((await call("report", { report, period: "2026-01" })).report, report);
   assert.equal((await call("report", { report: "pace", period: "2026" })).year, "2026");
-  for (const kind of ["categories", "people", "businesses", "trips", "places", "statement_defaults", "transfer_rules"]) assert.ok(Array.isArray(await call("list_items", { kind })));
+  for (const kind of ["categories", "people", "businesses", "trips", "places", "transfer_rules"]) assert.ok(Array.isArray(await call("list_items", { kind })));
   const details = await call("get_payment", { payment: await idOf("To savings") });
   assert.equal(details.transfers[0].status, "confirmed");
   assert.equal(details.statements[0].files[0], "synthetic.csv, row 4");
@@ -133,11 +133,11 @@ function year(): Ledger {
   const groceries = { category: "expense:groceries", cadence: "once" as const };
   return {
     ...withPlaces(ledger([main, second, abroad])), trips: { "trip:a": "Sevilla" },
-    annotations: labels({
+    annotations: {
       "Corner Market": groceries, "CORNER MARKET": groceries, "Dinner Place": { ...groceries, tripId: "trip:a", description: "Birthday" },
       "Transit Pass": { category: "expense:transport", cadence: "yearly" }, Broker: { category: "expense:investments", cadence: "once" },
-    }),
-    connections: { people: {}, transactions: { "Ada Lovelace": { repayments: [{ id: "a1", expense: "Dinner Place", amount: 3000, settled: 3000 }] } } },
+    },
+    repayments: { a1: { type: "refund", receipt: "Ada Lovelace", expense: "Dinner Place", amount: 3000, settled: 3000 } },
   };
 }
 
@@ -204,7 +204,9 @@ test("agents label payments, link repayments and organize items by the app's rul
   assert.equal((await call("report", { report: "summary", period: "2026-01" })).expenses, 100);
   const [{ link }] = (await call("get_payment", { payment: dinner })).links;
   await assert.rejects(call("delete_item", { kind: "people", id: person.id }), /repayments first/);
-  await call("unlink_payment", { receipt, link });
+  await assert.rejects(call("delete_item", { kind: "businesses", id: person.id }), /None of the businesses/);
+  await assert.rejects(call("save_business", { id: person.id, name: "Ada" }), /None of the businesses/);
+  await call("unlink_payment", { link });
   assert.equal((await call("get_payment", { payment: dinner })).repaid, undefined);
 
   const { transfers: [pair] } = await call("list_transfers", { status: "confirmed" });

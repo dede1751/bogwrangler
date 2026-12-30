@@ -20,8 +20,8 @@ There is no partial loading: the browser holds the whole ledger, and
 
 | What you want to keep | Put it in | Example |
 |---|---|---|
-| something about one payment | `annotations.transactions` or `connections.transactions`, under its entry ID | `description`, `month` |
-| something about a person, business, trip or place | its record, under a stable ID from `newId` | `Business.location` |
+| something about one payment | `annotations`, under its entry ID | `description`, `month` |
+| something about a person, business, trip or place | its record, under a stable ID from `newId` | `Payee.location` |
 | a list the user edits | a ledger section with a tab on Organize | `places` |
 | how the dashboard looks | `dashboard` (cards) or `dashboardOptions` (a card's variant), per profile | `optionDefaults` |
 | a setting of this device | `localStorage`, through `savePreference` in `src/main.ts` | theme, hidden amounts |
@@ -46,9 +46,8 @@ save((current) => renameTrip(current, trip, text("name")), "Trip saved.", form);
   ```ts
   save(() => renameTrip(state.ledger, trip, name), "Trip saved.");   // wrong: an old ledger
   ```
-- **Only differences travel.** Changed sections go whole. For `annotations` and
-  `connections` only the changed payments go, as `transactionChanges`, with
-  `null` for a removed one.
+- **Only differences travel.** For a section in `recordSections` (`src/core/memo.ts`) only the
+  changed items go, by ID, with `null` for a removed one. Other sections go whole.
 - **A lost answer is safe.** A save gets three tries of 10 seconds. If the first
   had arrived after all, the repeat gets 412, and the client sees that the
   server's ledger already has the change.
@@ -129,10 +128,10 @@ server writes goes there, since the rest of its container can be read-only.
 
 | Step | File | Without it |
 |---|---|---|
-| 1. Type it, optional if old ledgers lack it | `src/core/model.ts` | |
+| 1. Type it, optional if old ledgers lack it. A list of items is a record by ID | `src/core/model.ts` | |
 | 2. For a new section, add it to `ledgerFields` | `scripts/ledger-store.ts` | the save answers 422 `Invalid ledger update.` |
 | 3. Check its shape, and that IDs it names exist | `validateLedger` | broken data is saved and fails much later |
-| 4. If a report reads a new section, add it to `fields` | `src/core/memo.ts` | totals don't change after an edit |
+| 4. Add a new record to `recordSections`, or another section that a report reads to `fields` | `src/core/memo.ts` | totals don't change after an edit |
 | 5. If it holds IDs of payments or items, handle their deletion and merging | `src/core/organize.ts`, `editedKeys` in `src/core/ledger.ts` | it points at something deleted |
 | 6. If agents should see or set it | `scripts/mcp.ts`, `scripts/agent-data.ts` | `bog-mcp` |
 

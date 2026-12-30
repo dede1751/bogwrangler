@@ -1,9 +1,9 @@
-import { isRecord, isTransactionKey, type Business, type BusinessLocation, type Ledger, type Repayment, type Transaction, type TransactionConnection } from "./model";
-import { businessFor, businessNamed, paymentLabel, personByName, personFor, personNameKey, personNames, resolveAnnotation, startsPayeeText } from "./categories";
+import { isRecord, type BusinessLocation, type Ledger, type Payee, type Repayment, type Transaction } from "./model";
+import { businessFor, businessNamed, isPerson, paymentLabel, personByName, personFor, personNameKey, personNames, resolveAnnotation, startsPayeeText } from "./categories";
 import { transactionValueIn } from "./fx";
-import { fold, hash, tidy } from "./identity";
-import { derived, getOrAdd, perTransaction } from "./memo";
-import { allTransactions, isPayPalFunding, transactionById } from "./ledger";
+import { fold, hash, newId, tidy } from "./identity";
+import { getOrAdd, perTransaction } from "./memo";
+import { allTransactions, isPayPalFunding, linksOf, transactionById } from "./ledger";
 import { internalTransactionIds } from "./transfers";
 
 export function formatPersonName(name: string): string {
@@ -17,11 +17,11 @@ export const transactionLabel = (ledger: Ledger, transaction: Transaction): stri
   perTransaction(ledger, "label", transaction, () => labelFor(ledger, transaction));
 function labelFor(ledger: Ledger, transaction: Transaction): string {
   if (isPayPalFunding(transaction)) return transaction.description === "Versamento generico con carta" ? "PayPal card funding" : "PayPal bank funding";
-  const description = ledger.annotations?.transactions[transaction.id]?.description;
+  const { description, payee } = ledger.annotations[transaction.id] ?? {};
   if (description) return description;
   // Names a matching person even where the payment does not count as theirs, such as a PayPal top-up.
-  const person = ledger.connections?.transactions[transaction.id]?.personId ?? personByName(ledger, transaction.counterparty ?? paymentLabel(transaction));
-  return ledger.connections?.people[person]?.name ?? ledger.connections?.businesses?.[businessFor(ledger, transaction)]?.name ?? paymentLabel(transaction);
+  const known = ledger.payees[payee ?? personByName(ledger, transaction.counterparty ?? paymentLabel(transaction))] ?? ledger.payees[businessFor(ledger, transaction)];
+  return known?.name ?? paymentLabel(transaction);
 }
 
 /** How a business's printed town is read when placing its payments. */
@@ -31,11 +31,7 @@ export const businessLocations: [BusinessLocation | "", string][] = [
   ["office", "Head office printed: use the day's other payments"],
   ["remote", "No place: online or booked ahead"],
 ];
-const isBusinessLocation = (value: unknown): value is BusinessLocation => businessLocations.some(([id]) => id && id === value);
-
-/** A new ID from the name, or a random one when a renamed entry already holds that name's ID. */
-export const newId = (prefix: string, key: string, taken: Record<string, unknown>) =>
-  `${prefix}:${hash(Object.hasOwn(taken, `${prefix}:${hash(key)}`) ? crypto.randomUUID() : key)}`;
+export const isBusinessLocation = (value: unknown): value is BusinessLocation => businessLocations.some(([id]) => id && id === value);
 
 /** The other names to keep: trimmed, without repeats or the name itself, and with the previous name once it changes. */
 export function otherNames(name: string, aliases: string[], previous: string | undefined, key: (value: string) => string) {
@@ -50,24 +46,22 @@ export const isNamed = (value: unknown): value is Record<string, unknown> =>
 /** Adds or edits a business, returning its ID; its names are matched as whole words at the start of payee text. */
 export function saveBusiness(ledger: Ledger, name: string, aliases: string[] = [], existingId?: string, location = ""): [Ledger, string] {
   name = tidy(name);
-  const connections = ledger.connections ?? { people: {}, transactions: {} };
-  const businesses = connections.businesses ?? {};
-  const id = existingId ?? newId("business", fold(name), businesses);
+  const { payees } = ledger, id = existingId ?? newId("business", fold(name), payees);
   if (!name || name.length > 100 || aliases.some((alias) => alias.length > 100)) throw new Error("Enter a business name of up to 100 characters.");
-  if ((existingId && !businesses[id]) || businessNamed(ledger, name, id))
+  if ((existingId && !payees[id]) || businessNamed(ledger, name, id))
     throw new Error("Choose an existing business to edit, or enter a unique new name.");
   if (location && !isBusinessLocation(location)) throw new Error("Choose where this business's payments happen.");
-  const { location: _, ...kept }: Partial<Business> = businesses[id] ?? {};
+  const { location: _, ...kept }: Partial<Payee> = payees[id] ?? {};
   const business = { ...kept, name, aliases: otherNames(name, aliases, kept.name, fold), ...(location ? { location: location as BusinessLocation } : {}) };
-  return [{ ...ledger, connections: { ...connections, businesses: { ...businesses, [id]: business } } }, id];
+  return [{ ...ledger, payees: { ...payees, [id]: business } }, id];
 }
 
 /** Adds the name a payment prints to a business's other names, so later payments like it are recognized. */
 export function rememberName(ledger: Ledger, id: string, transaction: Transaction, printed: string): Ledger {
-  const { name, aliases, location } = ledger.connections!.businesses![id];
+  const { name, aliases, location } = ledger.payees[id];
   if (!startsPayeeText(transaction, printed)) throw new Error(`The name to recognize must be how “${paymentLabel(transaction)}” starts.`);
   const other = businessNamed(ledger, printed, id);
-  if (other) throw new Error(`${ledger.connections!.businesses![other].name} already goes by that name.`);
+  if (other) throw new Error(`${ledger.payees[other].name} already goes by that name.`);
   return saveBusiness(ledger, name, [...aliases, tidy(printed)], id, location)[0];
 }
 
@@ -79,14 +73,14 @@ export function ensureBusiness(ledger: Ledger, name: string): [Ledger, string] {
 
 /** Adds or edits a person, returning their ID. */
 export function savePerson(ledger: Ledger, name: string, aliases: string[] = [], existingId?: string): [Ledger, string] {
-  const connections = ledger.connections ?? { people: {}, transactions: {} };
-  const id = existingId ?? newId("person", personNameKey(name), connections.people);
-  if (existingId && !connections.people[id]) throw new Error("Choose an existing person to edit, or enter a unique new name.");
+  const { payees } = ledger, id = existingId ?? newId("person", personNameKey(name), payees);
+  if (existingId && !payees[id]) throw new Error("Choose an existing person to edit, or enter a unique new name.");
   name = formatPersonName(name);
-  if (!personNameKey(name) || name.length > 100 || aliases.some((alias) => alias.length > 100) || ![undefined, id].includes(personNames(ledger).get(personNameKey(name))))
-    throw new Error("Enter a unique person name of up to 100 characters.");
-  const person = { name, aliases: otherNames(name, aliases, connections.people[id]?.name, personNameKey) };
-  return [{ ...ledger, connections: { ...connections, people: { ...connections.people, [id]: person } } }, id];
+  if (!personNameKey(name) || name.length > 100 || aliases.some((alias) => alias.length > 100) ||
+    [name, ...aliases].some((name) => ![undefined, id].includes(personNames(ledger).get(personNameKey(name)))))
+    throw new Error("Enter unique names of up to 100 characters. Two people can't share one.");
+  const person = { ...payees[id], name, aliases: otherNames(name, aliases, payees[id]?.name, personNameKey) };
+  return [{ ...ledger, payees: { ...payees, [id]: person } }, id];
 }
 /** Returns the person a name or alias refers to, adding a new person when none matches. */
 export function ensurePerson(ledger: Ledger, name: string): [Ledger, string] {
@@ -95,6 +89,7 @@ export function ensurePerson(ledger: Ledger, name: string): [Ledger, string] {
   if (!personNameKey(name)) throw new Error("Enter the new person's name.");
   return savePerson(ledger, name);
 }
+/** Adds the people that statements name in full. */
 export function identifyPeople(ledger: Ledger): Ledger {
   let next = ledger;
   for (const transaction of allTransactions(ledger)) {
@@ -104,59 +99,46 @@ export function identifyPeople(ledger: Ledger): Ledger {
     if (personNames(next).has(personNameKey(name))) continue;
     [next] = savePerson(next, name);
   }
-  const internal = internalTransactionIds(next);
-  const connections = next.connections;
-  if (!connections) return next;
-  const transactions = { ...connections.transactions };
-  for (const transaction of allTransactions(ledger)) {
-    const { id } = transaction;
-    if (transactions[id]?.personId !== undefined || internal.has(id)) continue;
-    const personId = personFor(next, transaction);
-    if (personId) transactions[id] = { ...transactions[id], personId };
-  }
-  return { ...next, connections: { ...connections, transactions } };
-}
-export function updateConnection(ledger: Ledger, key: string, change: (current: TransactionConnection) => TransactionConnection): Ledger {
-  if (!transactionById(ledger, key)) throw new Error("Transaction no longer exists.");
-  const connections = ledger.connections ?? { people: {}, transactions: {} };
-  const next = { ...ledger, connections: { ...connections, transactions: { ...connections.transactions, [key]: change(structuredClone(connections.transactions[key] ?? {})) } } };
-  validateConnections(next);
   return next;
 }
+
+/** Links a receipt to the purchase or trip it pays back. A repayment stores its person, so later name changes don't move it. */
+export function addRepayment(ledger: Ledger, link: Repayment): Ledger {
+  const { type, receipt, expense, trip } = link;
+  if (linksOf(ledger, receipt).some((other) => other.expense === expense && other.trip === trip)) throw new Error("These payments are already linked. Unlink them first to change the amount.");
+  // A link moved here from a deleted trip can have this ID.
+  const id = hash(`${receipt}:${expense ?? trip}`);
+  const paid = type === "repayment" ? setPayee(ledger, receipt, personFor(ledger, transactionById(ledger, receipt)!)) : ledger;
+  const next = { ...paid, repayments: { ...ledger.repayments, [Object.hasOwn(ledger.repayments, id) ? hash(crypto.randomUUID()) : id]: link } };
+  validateRepayments(next);
+  return next;
+}
+export function removeRepayment(ledger: Ledger, id: string): Ledger {
+  const { [id]: removed, ...repayments } = ledger.repayments;
+  if (!removed) throw new Error("That link no longer exists.");
+  return { ...ledger, repayments };
+}
 /** What an incoming payment has left to link: its amount without its repayments and refunds. */
-export const unlinkedAmount = (ledger: Ledger, { id, amount }: Transaction) =>
-  (ledger.connections?.transactions[id]?.repayments ?? []).reduce((left, repayment) => left - repayment.amount, amount.minor);
-/** Removes one of a receipt's repayment or refund links. */
-export const removeRepayment = (ledger: Ledger, receipt: string, link: string) => updateConnection(ledger, receipt, (detail) =>
-  ({ ...detail, repayments: (detail.repayments ?? []).filter(({ id }) => id !== link) }));
-/** Sets a payment's person or business, or neither with ""; choosing one clears the other. A repayment follows its person. */
-export const setPayee = (ledger: Ledger, key: string, payee: string) => updateConnection(ledger, key, ({ repayments, ...detail }) => {
-  const isPerson = payee.startsWith("person:");
-  if (!isPerson && repayments?.some(({ person }) => person)) throw new Error("Unlink the repayment before removing its person.");
-  return {
-    ...detail, personId: isPerson ? payee : "", businessId: isPerson ? "" : payee,
-    ...(repayments && { repayments: repayments.map((repayment) => repayment.person ? { ...repayment, person: payee } : repayment) }),
-  };
-});
+export const unlinkedAmount = (ledger: Ledger, { id, amount }: Transaction) => linksOf(ledger, id).reduce((left, link) => left - link.amount, amount.minor);
+
+/** Sets a payment's person or business, or neither with "". */
+export function setPayee(ledger: Ledger, key: string, payee: string): Ledger {
+  if (!isPerson(payee) && linksOf(ledger, key).some(({ type, receipt }) => type === "repayment" && receipt === key))
+    throw new Error("Unlink the repayment before removing its person.");
+  return { ...ledger, annotations: { ...ledger.annotations, [key]: { ...ledger.annotations[key], payee } } };
+}
+
+/** Who paid back each purchase and how much, in its currency; "" stands for refunds. */
 export function expenseContributions(ledger: Ledger) {
   const contributions = new Map<string, Map<string, number>>();
-  for (const { repayments } of Object.values(ledger.connections?.transactions ?? {})) {
-    for (const { expense, person = "", settled } of repayments ?? []) {
-      if (!expense) continue;
-      const paid = getOrAdd(contributions, expense, () => new Map());
-      paid.set(person, (paid.get(person) ?? 0) + settled);
-    }
+  for (const { type, receipt, expense, settled } of Object.values(ledger.repayments)) {
+    if (!expense) continue;
+    const person = type === "repayment" ? ledger.annotations[receipt].payee! : "";
+    const paid = getOrAdd(contributions, expense, () => new Map());
+    paid.set(person, (paid.get(person) ?? 0) + settled);
   }
   return contributions;
 }
-
-/** The repayments and refunds linked to each purchase or trip, by its ID, with the receipt each is part of. */
-export const linkedReceipts = (ledger: Ledger) => derived(ledger, "linked receipts", () => {
-  const receipts = new Map<string, { receipt: string; repayment: Repayment }[]>();
-  for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
-    for (const repayment of repayments ?? []) getOrAdd(receipts, (repayment.expense ?? repayment.trip)!, () => []).push({ receipt, repayment });
-  return receipts;
-});
 
 /** Each named trip's outgoing payments, without transfers between your own accounts. */
 export function tripExpenses(ledger: Ledger) {
@@ -165,7 +147,7 @@ export function tripExpenses(ledger: Ledger) {
   for (const transaction of allTransactions(ledger)) {
     if (transaction.amount.minor >= 0 || internal.has(transaction.id)) continue;
     const trip = resolveAnnotation(ledger, transaction).annotation?.tripId;
-    if (trip && ledger.trips?.[trip]) getOrAdd(trips, trip, () => []).push(transaction);
+    if (trip) getOrAdd(trips, trip, () => []).push(transaction);
   }
   return trips;
 }
@@ -179,18 +161,16 @@ export function repaidPurchases(ledger: Ledger) {
   const receipts = new Map<string, number>();
   const add = (totals: Map<string, number>, id: string, minor: number) => totals.set(id, (totals.get(id) ?? 0) + minor);
   const pooled: { receipt: string; trip: string; amount: number }[] = [];
-  for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
-    for (const { expense, trip, amount, settled } of repayments ?? []) {
-      if (expense) {
-        add(repaid, expense, settled);
-        add(receipts, receipt, amount);
-      } else if (trip) pooled.push({ receipt, trip, amount });
-    }
+  for (const { receipt, expense, trip, amount, settled } of Object.values(ledger.repayments)) {
+    if (expense) {
+      add(repaid, expense, settled);
+      add(receipts, receipt, amount);
+    } else if (trip) pooled.push({ receipt, trip, amount });
+  }
   // A trip repayment shares what its purchases still cost after their own repayments, and counts only up to that.
   let trips: ReturnType<typeof tripExpenses> | undefined;
   for (const { receipt, trip, amount } of pooled) {
-    const incoming = transactionById(ledger, receipt);
-    if (!incoming) continue;
+    const incoming = transactionById(ledger, receipt)!;
     const owed = ((trips ??= tripExpenses(ledger)).get(trip) ?? []).map((transaction) =>
       ({ transaction, minor: Math.max(0, -transaction.amount.minor - (repaid.get(transaction.id) ?? 0)) }));
     const total = owed.reduce((sum, { transaction, minor }) => sum + transactionValueIn(ledger, transaction, incoming.amount.currency, minor), 0);
@@ -219,51 +199,31 @@ export function isCommercialRefund(ledger: Ledger, transaction: Transaction) {
   return resolveAnnotation(ledger, transaction).annotation?.category === "income:commercial-refund";
 }
 
-export function validateConnections(ledger: Ledger) {
-  const connections = ledger.connections;
-  if (connections === undefined) return;
-  const optionalId = (id: unknown, records: object) => id === undefined || id === "" || typeof id === "string" && Object.hasOwn(records, id);
-  const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
-  if (!isRecord(connections) || !isRecord(connections.people) || !isRecord(connections.transactions)) throw new Error("Invalid people or connections.");
-  const businesses = connections.businesses ?? {};
-  if (!isRecord(businesses) || Object.entries(businesses).some(([id, business]) => !/^business:[a-f0-9]{1,16}$/.test(id) || !isNamed(business) ||
-    (business.location !== undefined && !isBusinessLocation(business.location)))) throw new Error("Invalid business.");
-  if (Object.entries(connections.people).some(([id, person]) => !/^person:[a-f0-9]{1,16}$/.test(id) || !isNamed(person))) throw new Error("Invalid person.");
+export function validateRepayments(ledger: Ledger) {
   const internal = internalTransactionIds(ledger);
-  const totals = new Map<string, number>();
-  for (const [key, detail] of Object.entries(connections.transactions)) {
-    if (!isTransactionKey(key) || !isRecord(detail) || !optionalId(detail.personId, connections.people)) throw new Error("Invalid transaction person.");
-    if (!optionalId(detail.businessId, businesses)) throw new Error("Invalid transaction business.");
-    if (detail.repayments !== undefined && !Array.isArray(detail.repayments)) throw new Error("Invalid repayment allocations.");
-    if (!detail.repayments?.length) continue;
-    const transaction = transactionById(ledger, key);
-    if (!transaction || internal.has(transaction.id)) throw new Error("Repayments must reference existing external transactions. Remove their links first.");
-    if (transaction.amount.minor <= 0) throw new Error("Only incoming payments can repay an expense.");
-    let allocated = 0;
-    const ids = new Set<string>();
-    for (const repayment of detail.repayments) {
-      if (!isRecord(repayment) || typeof repayment.id !== "string" || !/^[a-f0-9]{1,16}$/.test(repayment.id) || ids.has(repayment.id) ||
-        (repayment.trip === undefined) === (repayment.expense === undefined) ||
-        !positive(repayment.amount) || !positive(repayment.settled)) throw new Error("Invalid repayment allocation.");
-      ids.add(repayment.id);
-      if (repayment.person !== undefined && (typeof repayment.person !== "string" || !Object.hasOwn(connections.people, repayment.person))) {
-        throw new Error("Repayment must reference an existing person.");
-      }
-      if (repayment.trip !== undefined) {
-        if (typeof repayment.trip !== "string" || !Object.hasOwn(ledger.trips ?? {}, repayment.trip)) throw new Error("Repayment must reference an existing trip.");
-        if (repayment.person === undefined || repayment.amount !== repayment.settled) throw new Error("Invalid trip repayment.");
-        allocated += repayment.amount;
-        continue;
-      }
-      if (typeof repayment.expense !== "string") throw new Error("Invalid repayment allocation.");
-      const expense = transactionById(ledger, repayment.expense);
-      if (!expense || expense.amount.minor >= 0 || internal.has(expense.id)) throw new Error("Choose an existing external outgoing payment.");
-      if (expense.amount.currency === transaction.amount.currency && repayment.amount !== repayment.settled) throw new Error("Same-currency repayment amounts must agree.");
-      allocated += repayment.amount;
-      const total = (totals.get(repayment.expense) ?? 0) + repayment.settled;
-      if (!Number.isSafeInteger(total) || total > -expense.amount.minor) throw new Error("Repayments exceed the purchase amount.");
-      totals.set(repayment.expense, total);
+  const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
+  const received = new Map<string, number>(), returned = new Map<string, number>();
+  const add = (totals: Map<string, number>, id: string, minor: number) => {
+    totals.set(id, (totals.get(id) ?? 0) + minor);
+    return totals.get(id)!;
+  };
+  for (const [id, link] of Object.entries(ledger.repayments)) {
+    if (!/^[a-f0-9]{1,16}$/.test(id) || !isRecord(link) || link.type !== "repayment" && link.type !== "refund" ||
+      (link.trip === undefined) === (link.expense === undefined) || !positive(link.amount) || !positive(link.settled)) throw new Error("Invalid repayment.");
+    const { type, amount, settled } = link;
+    const receipt = transactionById(ledger, link.receipt);
+    if (!receipt || internal.has(receipt.id)) throw new Error("Repayments must reference existing external transactions. Remove their links first.");
+    if (receipt.amount.minor <= 0) throw new Error("Only incoming payments can repay an expense.");
+    if (type === "repayment" && !isPerson(ledger.annotations[receipt.id]?.payee ?? "")) throw new Error("A repayment needs a person on its incoming payment. Choose one, or unlink the repayment.");
+    if (add(received, receipt.id, amount) > receipt.amount.minor) throw new Error("Allocated repayments exceed the incoming payment.");
+    if (link.trip !== undefined) {
+      if (!Object.hasOwn(ledger.trips, link.trip)) throw new Error("Repayment must reference an existing trip.");
+      if (type !== "repayment" || amount !== settled) throw new Error("Invalid trip repayment.");
+      continue;
     }
-    if (!Number.isSafeInteger(allocated) || allocated > transaction.amount.minor) throw new Error("Allocated repayments exceed the incoming payment.");
+    const expense = transactionById(ledger, link.expense!);
+    if (!expense || expense.amount.minor >= 0 || internal.has(expense.id)) throw new Error("Choose an existing external outgoing payment.");
+    if (expense.amount.currency === receipt.amount.currency && amount !== settled) throw new Error("Same-currency repayment amounts must agree.");
+    if (add(returned, expense.id, settled) > -expense.amount.minor) throw new Error("Repayments exceed the purchase amount.");
   }
 }

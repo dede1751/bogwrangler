@@ -30,7 +30,7 @@ Shown under the file's name in the import review, and by `check:statements`.
 |---|---|---|
 | `These movements or their edits changed. Review the match again.` | the pair to join isn't a single match any more | reload Sources |
 | `There is no import to undo.` | none of the last five imports is left | delete by migration, or restore a backup |
-| `Undoing the last import would break edits on its payments: ...` | a link or confirmed transfer uses one of its payments | unlink it first. The rest of the message names the rule |
+| `Undoing the last import would break edits on its payments: ...` | a repayment or refund link uses one of its payments | unlink it first. The rest of the message names the rule |
 
 ## Links, transfers and people (`src/core/`)
 
@@ -38,8 +38,9 @@ These protect the ledger's consistency. Fix the edit or the order of steps, neve
 
 | Message | Cause |
 |---|---|
-| `A transaction is confirmed in multiple transfer pairs. ...` | two confirmed pairs share a leg. When it appears on load, a stored decision conflicts with newly detected pairs |
-| `Invalid transfer link` | a leg of `transferLinks` is gone or has the wrong sign |
+| `A payment is in two transfers. Unlink one of them first.` | two pairs in `transfers` that the user confirmed or linked share a payment |
+| `Invalid transfer link` | the two payments of a confirmed pair in `transfers` have the wrong signs |
+| `A repayment needs a person on its incoming payment. ...` | the receipt has no person any more, for example because one of that person's other names was removed |
 | `Change the receipt's Commercial refund category before linking it as a repayment.` | the receipt is linked or labelled as a refund |
 | `Unlink the existing repayment before choosing another expense.` | the receipt is linked in full, or its links are of the other type |
 | `These payments are already linked. Unlink them first to change the amount.` | the link took what was left when it was made |
@@ -51,10 +52,10 @@ These protect the ledger's consistency. Fix the edit or the order of steps, neve
 
 `Invalid ledger schema`, `Invalid trips`, `Invalid places`, `Invalid sources`,
 `Invalid account`, `Invalid source document`, `Invalid source movement`,
-`Invalid source balance`, `Invalid source alias`, `Invalid FX quote`, `Invalid transfer decision`,
-`Invalid transfer rule`, `Invalid annotations`, `Invalid category`,
-`Invalid transaction annotation`, and in `src/core/people.ts` `Invalid people or connections.`,
-`Invalid business.`, `Invalid person.` and the like.
+`Invalid source balance`, `Invalid source alias`, `Invalid main currencies`,
+`Invalid exchange rates`, `Invalid transfer`, `Invalid transfer rule`, `Invalid category`,
+`A permanent category is missing`, `Invalid person or business`, `Invalid payment label`, and in
+`src/core/people.ts` `Invalid repayment.` and `Invalid trip repayment.`
 
 - As the answer to a save (422): the new code wrote something that
   `validateLedger` doesn't allow. Correct the edit, or extend the check together

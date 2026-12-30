@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { addStatements, changes, collisions, coverageGaps, documentBlob, entries, matchFeed, merge, type Format, type Parsed } from "../src/core/sources";
 import { allTransactions, balanceOn, joinMovements, removeOrphanedEdits, sourceIssues } from "../src/core/ledger";
 import { emptyLedger, type Ledger } from "../src/core/model";
-import { labels } from "./fixtures";
 
 const account = "intesa:1000/00012345:EUR";
 const doc = (id: string, format: Format, generated: string, [from, to]: [string, string], observations: Partial<Parsed>[]) =>
@@ -82,8 +81,8 @@ test("a repeated entry ID in disjoint statements is a collision", () => {
 test("the Sources page pairs a movement two formats name differently, joins them on the edited ID, and clears orphaned edits", () => {
   const live = doc("live", "intesa-xlsx", "2026-02-01", ["2026-01-01", "2026-01-31"], [{ entry: "a" }, { entry: "b", amount: -100, dates: { value: "2026-01-15" } }]);
   const quarterly = doc("quarterly", "intesa-pdf", "2026-04-01", ["2026-01-01", "2026-03-31"], [{ entry: "a" }, { entry: "c", amount: -100, dates: { value: "2026-01-16" } }]);
-  const ledger: Ledger = { ...emptyLedger(), sources: merge(live, quarterly), annotations: labels({
-    c: { category: "expense:groceries", cadence: "once" }, gone: { category: "expense:groceries", cadence: "once" } }) };
+  const ledger: Ledger = { ...emptyLedger(), sources: merge(live, quarterly), annotations: {
+    c: { category: "expense:groceries", cadence: "once" }, gone: { category: "expense:groceries", cadence: "once" } } };
   const { gaps, orphans } = sourceIssues(ledger);
   assert.deepEqual(coverageGaps(ledger.sources).map(e => e.entry).sort(), ["b", "c"]);
   assert.deepEqual(gaps.map(({ entry, match, keep }) => [entry.entry, match?.entry, keep]), [["b", "c", "c"]]);
@@ -92,7 +91,7 @@ test("the Sources page pairs a movement two formats name differently, joins them
   assert.deepEqual(sourceIssues(joined), { collisions: [], gaps: [], balances: [], orphans: [] });
   const formats = ["intesa-pdf", "intesa-xlsx"];
   assert.deepEqual(Object.fromEntries(entries(joined.sources).map(e => [e.entry, e.formats])), { a: formats, c: formats });
-  assert.deepEqual(Object.keys(joined.annotations!.transactions), ["c"]);
+  assert.deepEqual(Object.keys(joined.annotations), ["c"]);
 });
 
 test("balances count a hold released on a later day, and a loop of joins still resolves", () => {

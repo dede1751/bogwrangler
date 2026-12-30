@@ -1,11 +1,11 @@
 import type { Ledger, Transaction } from "./model";
-import { categoryIndex, mergeAnnotations, payeeFor, personFor, resolveAnnotation } from "./categories";
+import { payeeFor, personFor } from "./categories";
 import { dayNumber, daysBetween, transactionDate } from "./dates";
 import { transactionValueIn } from "./fx";
-import { hash, normalized } from "./identity";
-import { allTransactions, transactionById } from "./ledger";
+import { normalized } from "./identity";
+import { allTransactions, linksOf, transactionById } from "./ledger";
 import { getOrAdd } from "./memo";
-import { expenseContributions, isCommercialRefund, tripExpenses, unlinkedAmount, updateConnection } from "./people";
+import { addRepayment, expenseContributions, isCommercialRefund, tripExpenses, unlinkedAmount } from "./people";
 import { internalTransactionIds, linkTransfer, transferAmountsMatch } from "./transfers";
 
 export type LinkType = "transfer" | "repayment" | "refund";
@@ -26,10 +26,8 @@ const payee = (transaction: Transaction) => normalized(transaction.counterparty 
  * unless it already has a repayment or a matching transfer leg. A receipt with links goes on with their type.
  */
 export function suggestedLinkType(ledger: Ledger, transaction: Transaction): LinkType {
-  const [link] = ledger.connections?.transactions[transaction.id]?.repayments ?? [];
-  if (link) return link.person ? "repayment" : "refund";
-  if (transaction.amount.minor > 0) return isCommercialRefund(ledger, transaction) ? "refund" : personFor(ledger, transaction) ? "repayment" : "transfer";
-  if (expenseContributions(ledger).has(transaction.id)) return "repayment";
+  if (transaction.amount.minor > 0) return linksOf(ledger, transaction.id)[0]?.type ?? (isCommercialRefund(ledger, transaction) ? "refund" : personFor(ledger, transaction) ? "repayment" : "transfer");
+  if (linksOf(ledger, transaction.id).length) return "repayment";
   return linkMatches(ledger, transaction.id, "transfer").length ? "transfer" : "repayment";
 }
 
@@ -54,7 +52,7 @@ function sharing(ledger: Ledger) {
 
 /** Whether a receipt has money left for a repayment or refund link; all its links are of one type. */
 const canLink = (ledger: Ledger, receipt: Transaction, type: "repayment" | "refund") => unlinkedAmount(ledger, receipt) > 0 &&
-  (ledger.connections?.transactions[receipt.id]?.repayments ?? []).every(({ person }) => Boolean(person) === (type === "repayment"));
+  linksOf(ledger, receipt.id).every((link) => link.type === type);
 
 /**
  * Payments in the opposite direction that could form a link, best first. A repayment is usually a share of a purchase
@@ -68,10 +66,8 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
   const self = transactionById(ledger, key);
   if (!self || !self.amount.minor) return [];
   const outgoing = self.amount.minor < 0;
-  const connections = ledger.connections?.transactions ?? {};
   const shared = sharing(ledger);
-  const linked = (key: string) => shared.contributions.has(key) || connections[key]?.repayments?.length;
-  if (type === "transfer" && linked(key)) return [];
+  if (type === "transfer" && linksOf(ledger, key).length) return [];
   const internal = internalTransactionIds(ledger);
   const matches: LinkMatch[] = [];
   for (const transaction of allTransactions(ledger)) {
@@ -81,7 +77,7 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
     // Days from the purchase to the money coming back, or between transfer legs.
     const gap = day(receipt) - day(expense);
     if (!allDates && (type === "transfer" ? Math.abs(gap) > 7 : gap < -7 || gap > 120)) continue;
-    if (type === "transfer" && (linked(other) || !transferAmountsMatch(self, transaction))) continue;
+    if (type === "transfer" && (linksOf(ledger, other).length || !transferAmountsMatch(self, transaction))) continue;
     // A receipt linked in full cannot pay back another purchase, and a repayment needs its person.
     if (type !== "transfer" && (!canLink(ledger, receipt, type) ||
       type === "repayment" && (!personFor(ledger, receipt) || outgoing && isCommercialRefund(ledger, receipt)))) continue;
@@ -99,7 +95,7 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
     add((bundled ? 1 : 3) * 0.5 ** (days / (type === "transfer" ? 1 : 3)), days === 0 ? "same day" : `${days} ${days === 1 ? "day" : "days"} ${day(transaction) < day(self) ? "earlier" : "later"}`);
 
     const place = payeeFor(ledger, expense);
-    if (type !== "transfer" && place && connections[receipt.id]?.repayments?.some((link) => {
+    if (type !== "transfer" && place && linksOf(ledger, receipt.id).some((link) => {
       const purchase = link.expense && link.expense !== expense.id && transactionById(ledger, link.expense);
       return purchase && payeeFor(ledger, purchase) === place;
     })) add(3, "like another it pays back");
@@ -129,16 +125,15 @@ export function linkMatches(ledger: Ledger, key: string, type: LinkType, allDate
   return matches.sort((a, b) => b.score - a.score || Math.abs(day(a.transaction) - day(self)) - Math.abs(day(b.transaction) - day(self)));
 }
 
-/** A receipt that can be linked to what it pays back, and for a repayment the person repaying; throws when it can't be linked. */
+/** A receipt that can be linked to what it pays back; throws when it can't be. */
 function linkableReceipt(ledger: Ledger, key: string, type: "repayment" | "refund") {
   const receipt = transactionById(ledger, key);
   if (!receipt) throw new Error("Transaction no longer exists.");
   if (receipt.amount.minor <= 0) throw new Error("Choose an incoming payment.");
   if (type === "repayment" && isCommercialRefund(ledger, receipt)) throw new Error("Change the receipt's Commercial refund category before linking it as a repayment.");
   if (!canLink(ledger, receipt, type)) throw new Error("Unlink the existing repayment before choosing another expense.");
-  const person = type === "repayment" ? personFor(ledger, receipt) : "";
-  if (type === "repayment" && !person) throw new Error("Save a person on this incoming payment before linking it.");
-  return { incoming: receipt, person };
+  if (type === "repayment" && !personFor(ledger, receipt)) throw new Error("Save a person on this incoming payment before linking it.");
+  return receipt;
 }
 
 /**
@@ -148,15 +143,14 @@ function linkableReceipt(ledger: Ledger, key: string, type: "repayment" | "refun
 export function linkPayments(ledger: Ledger, key: string, other: string, type: LinkType): Ledger {
   if (type === "transfer") return linkTransfer(ledger, key, other);
   const [receipt, expense] = (transactionById(ledger, key)?.amount.minor ?? 0) > 0 ? [key, other] : [other, key];
-  const { incoming, person } = linkableReceipt(ledger, receipt, type);
+  const incoming = linkableReceipt(ledger, receipt, type);
   const outgoing = transactionById(ledger, expense);
   if (!outgoing) throw new Error("Transaction no longer exists.");
   if (outgoing.amount.minor >= 0) throw new Error("Choose an outgoing payment.");
 
   const currency = outgoing.amount.currency;
-  const left = [...expenseContributions(ledger).get(expense)?.values() ?? []].reduce((sum, value) => sum - value, -outgoing.amount.minor);
+  const left = linksOf(ledger, expense).reduce((sum, { settled }) => sum - settled, -outgoing.amount.minor);
   if (left <= 0) throw new Error("This purchase is already paid back in full.");
-  if (ledger.connections?.transactions[receipt]?.repayments?.some((link) => link.expense === expense)) throw new Error("These payments are already linked. Unlink them first to change the amount.");
   let amount = unlinkedAmount(ledger, incoming);
   let settled = transactionValueIn(ledger, incoming, currency, amount);
   if (settled > left) {
@@ -165,16 +159,9 @@ export function linkPayments(ledger: Ledger, key: string, other: string, type: L
   }
 
   let next = ledger;
-  if (type === "refund" && !isCommercialRefund(ledger, incoming) && categoryIndex(ledger).has("income:commercial-refund")) {
-    const annotations = mergeAnnotations(ledger.annotations);
-    const { annotation } = resolveAnnotation(ledger, incoming);
-    annotations.transactions[receipt] = { ...annotation, category: "income:commercial-refund", cadence: "once" };
-    next = { ...next, annotations };
-  }
-  const id = hash(`${receipt}:${expense}:${person}`);
-  return updateConnection(next, receipt, (detail) => ({
-    ...detail, repayments: [...detail.repayments ?? [], { id, expense, ...(person ? { person } : {}), amount, settled }],
-  }));
+  if (type === "refund" && !isCommercialRefund(ledger, incoming) && ledger.categories["income:commercial-refund"])
+    next = { ...ledger, annotations: { ...ledger.annotations, [receipt]: { ...ledger.annotations[receipt], category: "income:commercial-refund", cadence: "once" } } };
+  return addRepayment(next, { type, receipt, expense, amount, settled });
 }
 
 interface TripMatch { id: string; name: string; from: string; to: string; count: number }
@@ -189,17 +176,14 @@ export function tripMatches(ledger: Ledger, key: string, allDates = false): Trip
   const received = transactionDate(self);
   return [...tripExpenses(ledger)].map(([id, expenses]) => {
     const dates = expenses.map(transactionDate).sort();
-    return { id, name: ledger.trips![id], from: dates[0], to: dates.at(-1)!, count: expenses.length };
+    return { id, name: ledger.trips[id], from: dates[0], to: dates.at(-1)!, count: expenses.length };
   }).filter(({ from, to }) => allDates || (daysBetween(received, from) <= 7 && daysBetween(to, received) <= 120))
     .sort((a, b) => b.to.localeCompare(a.to));
 }
 
 /** Links a personal repayment to a whole trip, which it pays back a share of instead of one purchase. */
 export function linkTrip(ledger: Ledger, receipt: string, trip: string): Ledger {
-  if (!ledger.trips?.[trip]) throw new Error("Trip no longer exists.");
-  const { incoming, person } = linkableReceipt(ledger, receipt, "repayment");
-  const amount = unlinkedAmount(ledger, incoming);
-  return updateConnection(ledger, receipt, (detail) => ({
-    ...detail, repayments: [...detail.repayments ?? [], { id: hash(`${receipt}:trip:${trip}:${person}`), trip, person, amount, settled: amount }],
-  }));
+  if (!ledger.trips[trip]) throw new Error("Trip no longer exists.");
+  const amount = unlinkedAmount(ledger, linkableReceipt(ledger, receipt, "repayment"));
+  return addRepayment(ledger, { type: "repayment", receipt, trip, amount, settled: amount });
 }

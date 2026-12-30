@@ -1,8 +1,6 @@
 import type { Ledger, Transaction } from "../core/model";
-import {
-  categoryIndex, categories, assignedCategory, directionOf, isPermanentCategory, payeeDefault, payeeDefaultKey, payeeDirections, payeeFor, paymentLabel, resolveAnnotation, ruleKey,
-} from "../core/categories";
-import { allTransactions, recentTransactions } from "../core/ledger";
+import { categoryIndex, assignedCategory, directionOf, isPermanentCategory, payeeFor, payeesOf, resolveAnnotation } from "../core/categories";
+import { allTransactions, linksOf, recentTransactions } from "../core/ledger";
 import { internalTransactionIds } from "../core/transfers";
 import { personTotals, repaidPurchases } from "../core/people";
 import { paymentPlaces } from "../core/places";
@@ -11,7 +9,7 @@ import { transactionDate } from "../core/dates";
 import { totalValueIn } from "../core/fx";
 import { derived, getOrAdd } from "../core/memo";
 import { fold } from "../core/identity";
-import { annotationToggle, transactionDetails, categoryForm, categoryOptions, repeatsField } from "./annotations";
+import { annotationToggle, transactionDetails, categoryForm } from "./annotations";
 import { namesFields, payeeForm } from "./people";
 import { amountLabel, amountsHidden, confirmDialog, currencySelector, detailDialog, empty, escape, icon, moneyLabel, option, plain, plural, totals } from "./html";
 
@@ -23,59 +21,42 @@ export interface OrganizeSelection { tab: OrganizeTab; item?: string }
 /** The editor key of the dialog that deletes the selected item. */
 export const organizeDelete = "organize:delete";
 
-interface Item { id: string; name: string; note: string; group?: string; fixed?: boolean; statement?: boolean }
+interface Item { id: string; name: string; note: string; group?: string; fixed?: boolean }
 
 const shownPayments = 50;
 
 function groupPayments(ledger: Ledger, tab: "payees" | "categories" | "trips" | "places") {
   const internal = internalTransactionIds(ledger);
-  const rules = ledger.annotations?.rules ?? {};
   const places = tab === "places" ? paymentPlaces(ledger, allTransactions(ledger), internal) : undefined;
-  const statementMatches = new Map<string, { transaction: Transaction; owner: string }>();
   const groups = new Map<string, Transaction[]>();
   const add = (group: string, transaction: Transaction) => {
     getOrAdd(groups, group, () => []).push(transaction);
   };
   for (const transaction of recentTransactions(ledger)) {
-    const rule = tab === "payees" ? ruleKey(transaction) : undefined;
-    if (rule && rules[rule]) {
-      const payee = payeeFor(ledger, transaction);
-      const match = statementMatches.get(rule);
-      if (!match) statementMatches.set(rule, { transaction, owner: payee });
-      else if (match.owner !== payee) match.owner = "";
-    }
     if (internal.has(transaction.id)) continue;
     if (tab === "categories") add(assignedCategory(ledger, transaction)?.id ?? "uncategorized", transaction);
     else if (tab === "trips") {
       const { annotation } = resolveAnnotation(ledger, transaction);
       const trip = annotation?.tripId ?? (annotation?.holiday ? "holiday" : "");
       if (trip && transaction.amount.minor < 0) add(trip, transaction);
-      for (const repayment of ledger.connections?.transactions[transaction.id]?.repayments ?? [])
-        if (repayment.trip) add(`trip-repayments:${repayment.trip}`, transaction);
+      for (const link of linksOf(ledger, transaction.id)) if (link.trip) add(`trip-repayments:${link.trip}`, transaction);
     } else if (places) {
       const place = places.get(transaction.id)?.place;
       if (place) add(place.id, transaction);
     } else {
       const payee = payeeFor(ledger, transaction);
       if (payee) add(payee, transaction);
-      if (rule && rules[rule] && resolveAnnotation(ledger, transaction).annotation === rules[rule]) add(rule, transaction);
     }
   }
-  const payees = tab === "payees" ? Object.keys({ ...ledger.connections?.people, ...ledger.connections?.businesses }) : [];
-  const defaults = new Set(payees.flatMap(id => payeeDirections.map(direction => payeeDefaultKey(id, direction))));
-  const statementRules = tab === "payees" ? Object.entries(rules).filter(([id]) => !defaults.has(id)) : [];
-  return { groups, statementMatches, statementRules };
+  return groups;
 }
 
 /** The Organize page, with the dialog that deletes the selected item open while `deleting`. */
 export function organizePage(ledger: Ledger, currency: string, selection: OrganizeSelection, compact = false, query = "", deleting = false) {
   const { tab } = selection;
   const byCategory = categoryIndex(ledger);
-  const people = ledger.connections?.people ?? {};
-  const businesses = ledger.connections?.businesses ?? {};
-  const rules = ledger.annotations?.rules ?? {};
   const grouping = tab === "people" || tab === "businesses" ? "payees" : tab;
-  const { groups, statementMatches, statementRules } = derived(ledger, `organize:${grouping}`, () => groupPayments(ledger, grouping));
+  const groups = derived(ledger, `organize:${grouping}`, () => groupPayments(ledger, grouping));
   const payments = (id: string) => groups.get(id) ?? [];
   const summary = (id: string, withTotal = true) => {
     const rows = payments(id);
@@ -91,7 +72,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   const lists: Record<OrganizeTab, () => Item[]> = {
     trips: () => [
       ...(groups.has("holiday") ? [{ id: "holiday", name: "Unnamed holidays", note: summary("holiday") }] : []),
-      ...Object.entries(ledger.trips ?? {}).map(([id, name]) => ({ id, name, note: summary(id) }))
+      ...Object.entries(ledger.trips).map(([id, name]) => ({ id, name, note: summary(id) }))
         .sort((a, b) => latest(b.id).localeCompare(latest(a.id)) || a.name.localeCompare(b.name)),
     ],
     categories: () => [
@@ -101,34 +82,28 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
         group: category.direction === "expense" ? "Expenses" : "Income", fixed: isPermanentCategory(category.id),
       })),
     ],
-    people: () => Object.entries(people).sort((a, b) => a[1].name.localeCompare(b[1].name))
+    people: () => payeesOf(ledger, "person").sort((a, b) => a[1].name.localeCompare(b[1].name))
       .map(([id, person]) => ({ id, name: person.name, note: summary(id, false) })),
-    businesses: () => Object.entries(businesses).sort((a, b) => a[1].name.localeCompare(b[1].name))
+    businesses: () => payeesOf(ledger, "business").sort((a, b) => a[1].name.localeCompare(b[1].name))
       .map(([id, business]) => {
-        const category = byCategory.get(payeeDefault(ledger, id, "expense")?.category ?? "");
+        const category = byCategory.get(business.expense?.category ?? "");
         return { id, name: business.name, note: `${category?.name ?? "No default"} · ${summary(id)}` };
       }),
-    places: () => Object.entries(ledger.places ?? {}).sort((a, b) => a[1].name.localeCompare(b[1].name))
+    places: () => Object.entries(ledger.places).sort((a, b) => a[1].name.localeCompare(b[1].name))
       .map(([id, place]) => ({ id, name: place.name, note: `${place.region ? `${place.region}, ` : ""}${countryName(place.country)} · ${summary(id)}` })),
   };
-  const statements = statementRules.map(([id, rule]): Item => {
-    const match = statementMatches.get(id);
-    const category = byCategory.get(rule.category)?.name ?? "Uncategorized";
-    return { id, name: match ? paymentLabel(match.transaction) : "Unmatched statement name", note: `${category} · ${summary(id, false)}`, statement: true };
-  }).sort((a, b) => a.name.localeCompare(b.name));
-  const standalone = tab === "businesses" ? statements.filter(({ id }) => !statementMatches.get(id)?.owner) : [];
   const items = lists[tab]();
-  const counts = { trips: Object.keys(ledger.trips ?? {}).length, categories: byCategory.size, people: Object.keys(people).length,
-    businesses: Object.keys(businesses).length, places: Object.keys(ledger.places ?? {}).length };
+  const counts = { trips: Object.keys(ledger.trips).length, categories: byCategory.size, people: payeesOf(ledger, "person").length,
+    businesses: payeesOf(ledger, "business").length, places: Object.keys(ledger.places).length };
   const named = organizeTabs[tab].toLowerCase();
   const item: Item | undefined = selection.item === "new" ? { id: "new", name: `New ${singular[tab]}`, note: "" }
-    : items.find(({ id }) => id === selection.item) ?? standalone.find(({ id }) => id === selection.item) ?? (compact ? undefined : items[0]);
+    : items.find(({ id }) => id === selection.item) ?? (compact ? undefined : items[0]);
 
   const rail = `<div class="organize-tabs" role="group" aria-label="Organize">${Object.entries(organizeTabs).map(([id, label]) =>
     `<button type="button" data-organize-tab="${id}" aria-pressed="${id === tab}"><span>${label}</span><small>${counts[id as OrganizeTab]}</small></button>`).join("")}</div>`;
   const listRows = (rows: Item[]) => {
     let group: string | undefined;
-    return `<ul data-scroll="${rows === standalone ? "statements" : tab}">${rows.map((entry) => {
+    return `<ul data-scroll="${tab}">${rows.map((entry) => {
       const heading = entry.group && entry.group !== group ? `<li class="organize-group" data-search-heading>${(group = entry.group)}</li>` : "";
       return `${heading}<li data-search="${escape(fold(entry.name))}"><button type="button" data-organize-item="${escape(entry.id)}" aria-pressed="${entry.id === item?.id}">
         <span>${escape(entry.name)}</span><small>${escape(entry.note)}</small></button></li>`;
@@ -137,11 +112,8 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   const list = `<div class="organize-list">
     <button type="button" class="add-button organize-new" data-organize-item="new" aria-pressed="${item?.id === "new"}">${icon('<path d="M12 5v14M5 12h14"/>', 16, 2)}New ${singular[tab]}</button>
     <div class="organize-filters"><input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">${currencySelector(ledger.currencies, currency)}</div>
-    ${standalone.length ? `<details class="statement-defaults" data-focus="statement-defaults" data-search-group ${item?.statement ? "open" : ""}>
-      <summary>Statement-only defaults <small>${standalone.length}</small></summary>${listRows(standalone)}
-    </details>` : ""}
     ${items.length ? listRows(items) : empty(`No ${named} yet.`)}
-    ${items.length || standalone.length ? '<p role="status" data-search-empty hidden>No matches.</p>' : ""}
+    ${items.length ? '<p role="status" data-search-empty hidden>No matches.</p>' : ""}
   </div>`;
   if (!item) return `<section class="organize">${rail}${list}</section>`;
 
@@ -172,11 +144,11 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
         personTotals(ledger, currency, allTransactions(ledger), internalTransactionIds(ledger)));
       const { paid, received } = byPerson.get(id) ?? { paid: 0, received: 0 };
       return totals([["Paid", amount(paid && -paid, "expense")], ["Received", amount(received, "income")]], "person-amounts")
-        + payeeForm(ledger, "person", id, people[id]);
+        + payeeForm(ledger, "person", id);
     },
-    businesses: () => payeeForm(ledger, "business", id, businesses[id]),
+    businesses: () => payeeForm(ledger, "business", id),
     places: () => {
-      const place = ledger.places?.[id];
+      const place = ledger.places[id];
       const focus = `place:${escape(id)}`;
       const field = (name: "country" | "region" | "lat" | "lon", label: string, attributes: string) =>
         `<label>${label}<input name="${name}" value="${escape(place?.[name])}" ${attributes} data-focus="${focus}:${name}"></label>`;
@@ -193,32 +165,12 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
     },
   };
 
-  const statementForm = ({ id, name }: Item) => {
-    const rule = rules[id];
-    const match = statementMatches.get(id);
-    const direction = match ? directionOf(match.transaction) : byCategory.get(rule.category)?.direction ?? "expense";
-    return `<form class="organize-form statement-default" data-rule-editor="${escape(id)}">
-      <strong>${escape(name)} <small>· ${direction === "expense" ? "Expense" : "Income"}</small></strong>
-      <div class="field-grid"><label>Category<select name="category" data-focus="rule-category:${escape(id)}">
-        ${option("", "Uncategorized")}${categoryOptions(categories(ledger, direction), rule.category)}${option("remove", "Remove default")}
-      </select></label>
-      ${direction === "expense" ? repeatsField(rule.cadence, `rule-cadence:${escape(id)}`) : ""}</div>
-      <div class="form-actions"><button type="submit" data-focus="rule-save:${escape(id)}">Save</button></div>
-    </form>`;
-  };
-  const exceptions = statements.filter(({ id }) => statementMatches.get(id)?.owner === item.id);
-  const editor = item.statement ? statementForm(item) : editors[tab]() + (exceptions.length ? `<details class="statement-defaults" data-focus="exceptions:${escape(item.id)}">
-    <summary>Statement-name defaults <small>${exceptions.length}</small></summary>
-    <p>These take precedence when the statement name matches.</p>
-    ${exceptions.map(statementForm).join("")}
-  </details>` : "");
-
   const targets = [
     { id: "", name: { trips: "No trip", categories: "Uncategorized", people: "Nobody", businesses: "No business", places: "" }[tab] },
     ...tab === "trips" && !holiday ? [{ id: "holiday", name: "Unnamed holiday" }] : [],
     ...items.filter(({ id, fixed, group }) => id !== item.id && id !== "holiday" && !(tab === "categories" && (fixed || group !== item.group))),
   ];
-  const removable = id && !item.fixed && !item.statement;
+  const removable = id && !item.fixed;
   // A place's payments are matched by name, so they follow whichever place matches next.
   const moving = tab === "places" ? 0 : rows.length;
   const deleteDialog = removable && deleting ? confirmDialog(`data-organize-delete="${escape(item.id)}"`, holiday ? "Move unnamed holidays" : `Delete ${escape(item.name)}?`,
@@ -226,11 +178,11 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
       : tab === "places" ? "<p>Its payments lose this place.</p>" : "<p>No payments use it.</p>",
     holiday ? "Move payments" : "Delete") : "";
   const shown = rows.slice(0, shownPayments);
-  const filter = item.statement ? "" : tab === "categories" ? "category" : tab === "people" || tab === "businesses" ? "person" : "";
+  const filter = tab === "categories" ? "category" : tab === "people" || tab === "businesses" ? "person" : "";
   const detail = `<div class="organize-detail">
     <div class="editor-heading organize-heading"><div><h2 id="organize-title">${escape(item.name)}</h2>${item.note ? `<small>${escape(item.note)}</small>` : ""}</div>
       ${removable ? `<button type="button" class="${holiday ? "" : "danger-outline-button"}" data-open-editor="${organizeDelete}" aria-haspopup="dialog">${holiday ? "Move all…" : "Delete…"}</button>` : ""}</div>
-    ${editor}
+    ${editors[tab]()}
     ${shown.length ? `<h3 class="section-label">Payments</h3><ul class="organize-payments" aria-label="Payments">${shown.map((transaction) => `<li>
         ${transactionDetails(ledger, transaction, "organize")}
         <span class="amount-${directionOf(transaction)}">${amountLabel(transaction.amount)}</span>

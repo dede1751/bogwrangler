@@ -1,19 +1,18 @@
-import { updateConnection } from "../src/core/people";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allTransactions, transactionById } from "../src/core/ledger";
 import { cashFlows, expenseGroups, groupSmallParties } from "../src/core/flows";
 import { contributed, investmentHoldings } from "../src/core/investments";
 import { holidayTrips, recurringPayments } from "../src/core/insights";
-import { addTransferRule, confirmedTransactionIds, findTransfers, internalTransactionIds, removeTransferRule } from "../src/core/transfers";
+import { addTransferRule, confirmedTransactionIds, decideTransfer, findTransfers, internalTransactionIds, removeTransferRule } from "../src/core/transfers";
 import { merge } from "../src/core/sources";
 import { validateLedger } from "../src/core/ledger-state";
 import { inPeriod, monthPeriod, reportingPeriod } from "../src/core/period";
-import { categories, categoryId, isPermanentCategory, removeCategory, reportedOn, resolveAnnotation, ruleKey } from "../src/core/categories";
+import { categories, isPermanentCategory, removeCategory, reportedOn } from "../src/core/categories";
 import { subscriptionEnd } from "../src/core/subscriptions";
 import { spendingPace } from "../src/core/spending-pace";
 import { labelPayPal } from "../src/core/imports";
-import { blob, ledger, movement, statement, labels } from "./fixtures";
+import { blob, ledger, movement, statement } from "./fixtures";
 
 test("a fee on the incoming transfer leg stays an expense after removing Bank fees", () => {
   const debit = { ...movement("sent", "bank", -1000), counterpartyAccount: "CH001234567890wallet" };
@@ -37,7 +36,7 @@ test("high confidence transfers count once unless separated, and their fees stay
   const pace = spendingPace("2026-01", "expense:fees", "2026-01-31", data, "CHF", "", "booked", {});
   assert.equal(pace.selected.values?.at(-1), 100);
   assert.equal(flows.links.reduce((sum, link) => sum + link.value, 0), 2 * flows.income + 3 * flows.expenses);
-  const rejected = validateLedger({ ...data, transferDecisions: { [candidate.id]: "rejected" } });
+  const rejected = validateLedger(decideTransfer(data, candidate.id, "rejected"));
   assert.equal(confirmedTransactionIds(rejected).size, 0);
   const separate = cashFlows(rejected, monthPeriod("2026-01"), "CHF");
   assert.deepEqual([separate.income, separate.expenses, separate.transfers], [30000, 15100, 0]);
@@ -46,7 +45,7 @@ test("investment principal transfers on the value date while its fees remain exp
   const deposit = { ...movement("deposit", "a", -102), valuedOn: "2026-02-01", fee: { minor: 1, currency: "CHF" } };
   const fee = { ...movement("fee", "a", -12, "CHF", "fee"), valuedOn: "2026-02-01" };
   const data = ledger([statement("bank", [deposit, fee])], { CHFEUR: 0.5 });
-  data.annotations = labels(Object.fromEntries(allTransactions(data).map(({ id }) => [id, { category: "expense:investments", cadence: "once" }])));
+  data.annotations = Object.fromEntries(allTransactions(data).map(({ id }) => [id, { category: "expense:investments", cadence: "once" }]));
 
   const flows = cashFlows(data, monthPeriod("2026-02"), "EUR");
   assert.deepEqual([flows.expenses, flows.transfers], [7, 51]);
@@ -64,7 +63,7 @@ test("an already paired investment payment is counted once", () => {
   const deposit = { ...movement("deposit", "a", -1000), counterpartyAccount: "CH001234567890b" };
   const receipt = movement("receipt", "b", 1000);
   const data = ledger([statement("bank", [deposit]), statement("broker", [receipt])]);
-  data.annotations = labels({ deposit: { category: "expense:investments", cadence: "once" } });
+  data.annotations = { deposit: { category: "expense:investments", cadence: "once" } };
 
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
   assert.deepEqual([flows.income, flows.expenses, flows.transfers], [0, 0, 1000]);
@@ -129,32 +128,13 @@ test("converted transfer principal and fee each report once", () => {
   assert.equal(flows.expenses, 1);
 });
 
-test("a manual edit overrides the payee rule, and rules key on direction, kind and a meaningful label", () => {
-  const first = { ...movement("first", "a", -1000), kind: "payment" as const, description: "A Shop" };
-  const repeat = { ...first, id: "repeat", bookedOn: "2026-01-06", description: "  A  SHOP  " };
-  const data = ledger([statement("original", [first, repeat])]);
-  const custom = categoryId("expense", "Software");
-  data.annotations = labels({});
-  data.annotations.categories[custom] = { name: "Software", direction: "expense" };
-  data.annotations.transactions.first = { category: "expense:shopping", cadence: "once" };
-  data.annotations.rules[ruleKey(first)!] = { category: custom, cadence: "yearly" };
-  assert.deepEqual(allTransactions(data).map((transaction) => resolveAnnotation(data, transaction)), [
-    { annotation: { category: custom, cadence: "yearly" }, automatic: true },
-    { annotation: { category: "expense:shopping", cadence: "once" }, automatic: false },
-  ]);
-  assert.equal(ruleKey({ ...first, description: "Card payment" }), undefined);
-  assert.ok(ruleKey({ ...first, kind: "transfer", description: "Transfer from Employer" }));
-  assert.equal(ruleKey({ ...first, kind: "transfer", description: "Transfer from Revolut user" }), undefined);
-  assert.notEqual(ruleKey(first), ruleKey({ ...first, amount: { ...first.amount, minor: 1000 } }));
-});
-
 test("payments and yearly subscriptions start on the value date", () => {
   const monthly = { ...movement("monthly", "a", -101), bookedOn: "2026-02-02", valuedOn: "2026-01-31", kind: "payment" as const };
   const yearly = { ...movement("yearly", "b", -10100), bookedOn: "2024-03-02", valuedOn: "2024-02-29", kind: "payment" as const };
   const data = ledger([statement("monthly", [monthly]), statement("yearly", [yearly])]);
-  data.annotations = labels({});
-  data.annotations.transactions.monthly = { category: "expense:subscriptions", cadence: "once" };
-  data.annotations.transactions.yearly = { category: "expense:subscriptions", cadence: "yearly" };
+  data.annotations = {};
+  data.annotations.monthly = { category: "expense:subscriptions", cadence: "once" };
+  data.annotations.yearly = { category: "expense:subscriptions", cadence: "yearly" };
   const expenses = (period: string, basis?: "booked") => cashFlows(data, reportingPeriod(period), "CHF", "", basis).expenses;
   assert.equal(subscriptionEnd(yearly.valuedOn), "2025-02-28");
   assert.deepEqual([expenses("2026-01"), expenses("2026-02"), expenses("2026-01", "booked"), expenses("2026-02", "booked")], [101, 0, 101, 0]);
@@ -168,15 +148,15 @@ test("a recurring payment made in another month counts in the month it is for", 
   const rents = ["2026-07-27", "2026-09-01", "2026-09-28"].map((bookedOn) => ({ ...movement(bookedOn, "a", -1000), bookedOn }));
   const data = ledger([statement("rent", rents, { period: { from: "2026-07-01", to: "2026-09-30" } })]);
   const rent = { category: "expense:rent", cadence: "monthly" as const };
-  data.annotations = labels(Object.fromEntries(rents.map(({ id }) => [id, rent])));
-  data.annotations.transactions["2026-09-01"] = { ...rent, month: "2026-08" };
+  data.annotations = Object.fromEntries(rents.map(({ id }) => [id, rent]));
+  data.annotations["2026-09-01"] = { ...rent, month: "2026-08" };
   validateLedger(data);
   const expenses = (month: string) => cashFlows(data, monthPeriod(month), "CHF").expenses;
   assert.deepEqual(["2026-07", "2026-08", "2026-09"].map(expenses), [1000, 1000, 1000]);
   assert.deepEqual(allTransactions(data).map((transaction) => reportedOn(data, transaction)), ["2026-09-28", "2026-08-31", "2026-07-27"]);
-  const invalid = (annotation: object) => ({ ...data, annotations: labels({ "2026-09-01": { ...rent, ...annotation } }) });
-  assert.throws(() => validateLedger(invalid({ month: "2026-13" })), /annotation/);
-  assert.throws(() => validateLedger(invalid({ month: "2026-08", cadence: "once" })), /annotation/);
+  const invalid = (annotation: object) => ({ ...data, annotations: { "2026-09-01": { ...rent, ...annotation } } });
+  assert.throws(() => validateLedger(invalid({ month: "2026-13" })), /payment label/);
+  assert.throws(() => validateLedger(invalid({ month: "2026-08", cadence: "once" })), /payment label/);
 });
 
 test("rent paid in advance counts in the month whose first day is nearest", () => {
@@ -184,8 +164,8 @@ test("rent paid in advance counts in the month whose first day is nearest", () =
   const data = ledger([statement("rent", paid.map((bookedOn) => ({ ...movement(bookedOn, "a", -1000), bookedOn, description: "Rent" })),
     { period: { from: "2026-06-01", to: "2026-12-31" } })]);
   const rent = { category: "expense:rent", cadence: "advance" as const };
-  data.annotations = labels(Object.fromEntries(paid.map((id) => [id, rent])));
-  data.annotations.transactions["2026-07-31"] = { ...rent, month: "2026-07" };
+  data.annotations = Object.fromEntries(paid.map((id) => [id, rent]));
+  data.annotations["2026-07-31"] = { ...rent, month: "2026-07" };
   validateLedger(data);
   assert.deepEqual(allTransactions(data).map((transaction) => reportedOn(data, transaction)).sort(),
     ["2026-07-01", "2026-07-31", "2026-09-01", "2026-10-01", "2027-01-01"]);
@@ -197,7 +177,7 @@ test("a recurring payment shows the price its payee charges, which exchange rate
   const paid = (id: string, bookedOn: string, minor: number, more = {}) => ({ ...movement(id, "a", minor, "EUR"), bookedOn, description: "Chat", ...more });
   const data = ledger([statement("chat", [paid("a", "2026-10-20", -2000), paid("b", "2026-11-20", -2000),
     paid("c", "2026-11-21", -1500, { description: "Tool", originalAmount: { minor: -1600, currency: "USD" } })], { period: { from: "2026-10-01", to: "2026-11-30" } })]);
-  data.annotations = labels(Object.fromEntries(["a", "b", "c"].map((id) => [id, { category: "expense:subscriptions", cadence: "monthly" as const }])));
+  data.annotations = Object.fromEntries(["a", "b", "c"].map((id) => [id, { category: "expense:subscriptions", cadence: "monthly" as const }]));
   data.rates = { EUR: { from: "2026-11-19", values: { CHF: [0.93, 0.92] } } };
   const { rows } = recurringPayments(data, allTransactions(data), new Set(), "CHF", "2026-11-30");
   assert.deepEqual(rows.map(({ name, amount, price }) => [name, amount, price]),
@@ -209,7 +189,7 @@ test("a monthly payment ends once its next charge is over a month late, as far a
   const refund = { ...movement("refund", "a", 400), bookedOn: "2026-05-04", description: "Magazine" };
   const listed = (to: string, reference: string) => {
     const data = ledger([statement("magazine", [magazine, refund].filter(({ bookedOn }) => bookedOn <= to), { period: { from: "2026-03-01", to } })]);
-    data.annotations = labels({ charge: { category: "expense:subscriptions", cadence: "monthly" } });
+    data.annotations = { charge: { category: "expense:subscriptions", cadence: "monthly" } };
     return recurringPayments(data, allTransactions(data), new Set(), "CHF", reference).rows.length;
   };
   assert.equal(listed("2026-05-31", "2026-04-30"), 1);
@@ -224,7 +204,7 @@ test("installments of a yearly bill spread and renew together", () => {
   const data = ledger([statement("gym", installments.map(([bookedOn, minor]) => ({ ...movement(bookedOn, "a", minor), bookedOn, description: "Gym" })),
     { period: { from: "2026-01-01", to: "2026-12-31" } })]);
   const gym = { category: "expense:sports", cadence: "yearly" as const };
-  data.annotations = labels({ "2026-01-10": gym, "2026-06-15": { ...gym, month: "2026-01" } });
+  data.annotations = { "2026-01-10": gym, "2026-06-15": { ...gym, month: "2026-01" } };
   const expenses = (period: string, basis?: "booked") => cashFlows(data, reportingPeriod(period), "CHF", "", basis).expenses;
   assert.deepEqual([expenses("2026-01", "booked"), expenses("2026-06", "booked")], [90000, 0]);
   assert.equal(expenses("2026") + expenses("2027"), 90000);
@@ -240,10 +220,9 @@ test("a spending group collects a category across accounts and preserves its dri
     movement("third", "b", -500),
   ];
   const data = ledger([statement("a", rows.slice(0, 1)), statement("b", rows.slice(1))]);
-  data.annotations = labels({});
-  const custom = categoryId("expense", "Utilities");
-  data.annotations.categories[custom] = { name: "Utilities", direction: "expense", spendingGroup: "essential" };
-  for (const { id } of rows) data.annotations.transactions[id] = { category: id === "third" ? "expense:shopping" : custom, cadence: "once" };
+  const custom = "custom:a";
+  data.categories[custom] = { name: "Utilities", direction: "expense", icon: "💡", color: "#808080", spendingGroup: "essential" };
+  for (const { id } of rows) data.annotations[id] = { category: id === "third" ? "expense:shopping" : custom, cadence: "once" };
   const restored = validateLedger(data);
   const flows = cashFlows(restored, monthPeriod("2026-01"), "CHF");
   const grouped = flows.links.find((link) => link.to === custom)!;
@@ -276,19 +255,19 @@ test('PayPal bank funding cancels only the funded amount while full wallet purch
   assert.equal(flows.expenses,3080);
   assert.equal(flows.income,0);
   assert.equal(flows.transfers,2000);
-  assert.equal(cashFlows({ ...original, transferDecisions: { [candidates[0].id]: 'rejected' } },monthPeriod('2026-01'),'EUR').expenses,5080);
+  assert.equal(cashFlows(decideTransfer(original, candidates[0].id, 'rejected'),monthPeriod('2026-01'),'EUR').expenses,5080);
   // Ledgers are replaced, never edited, so the referenced statements are a new ledger.
   const data=ledger([statement('paypal',[{ ...purchase, reference: 'PURCHASE' },{ ...funding, relatedReference: 'PURCHASE' }], { source: 'paypal' }),statement('intesa',[bank,fee], { source: 'intesa' })]);
-  data.annotations=labels({});
-  data.annotations.categories['custom:abc']={name:'Custom expense',direction:'expense',spendingGroup:'essential'};
+  data.annotations={};
+  data.categories['custom:abc']={name:'Custom expense',direction:'expense',icon:'🧰',color:'#808080',spendingGroup:'essential'};
   const tripId = 'trip:abc';
-  data.annotations.transactions['bank']={category:'custom:abc',cadence:'yearly',description:'Bank leg only', tripId};
+  data.annotations['bank']={category:'custom:abc',cadence:'yearly',description:'Bank leg only', tripId};
   const annotated = { ...data, trips: { [tripId]: 'Example trip' } };
   const enriched=labelPayPal(annotated);
-  assert.equal(enriched.annotations.transactions['purchase'].category,'custom:abc');
-  assert.equal(enriched.annotations.transactions['purchase'].description, undefined);
-  assert.equal(enriched.annotations.transactions['purchase'].tripId, tripId);
-  assert.deepEqual(enriched.annotations.transactions['bank'],data.annotations.transactions['bank']);
+  assert.equal(enriched.annotations['purchase'].category,'custom:abc');
+  assert.equal(enriched.annotations['purchase'].description, undefined);
+  assert.equal(enriched.annotations['purchase'].tripId, tripId);
+  assert.deepEqual(enriched.annotations['bank'],data.annotations['bank']);
 });
 
 test("a transfer rule makes payments out transfers from its start day, unless a fee, a repayment link or Separate says otherwise", () => {
@@ -304,26 +283,26 @@ test("a transfer rule makes payments out transfers from its start day, unless a 
   assert.deepEqual([...internalTransactionIds(ruled)], ["debit"]);
   assert.throws(() => addTransferRule(ruled, { from: "intesa", to: "paypal", text: "paypal", since: "2026-01-03" }), /already exists/);
   assert.throws(() => validateLedger({ ...data, transferRules: [{ from: "intesa", to: "intesa", text: "paypal", since: "2026-01-03" }] }), /Invalid transfer rule/);
-  const repaid = { ...ruled, connections: { people: { "person:abc": { name: "Alex Example", aliases: [] } }, transactions: {
-    receipt: { personId: "person:abc", repayments: [{ id: "a", expense: "debit", person: "person:abc", amount: 400, settled: 400 }] } } } };
+  const repaid = { ...ruled, repayments: { a: { type: "refund" as const, receipt: "receipt", expense: "debit", amount: 400, settled: 400 } } };
   assert.equal(january(repaid).transfers, 0);
-  assert.deepEqual(january(removeTransferRule(ruled, JSON.stringify(ruled.transferRules![0]))), { expenses: 7240, transfers: 0 });
+  assert.deepEqual(january(removeTransferRule(ruled, JSON.stringify(ruled.transferRules[0]))), { expenses: 7240, transfers: 0 });
   // The other side's own receipt pairs with the payment, which then counts once; separating the pair makes it spending.
   const funding = { ...movement("funding", "paypal:wallet:EUR", 3000, "EUR"), description: "Bonifico bancario sul conto PayPal" };
   const paired = { ...ruled, sources: merge(ruled.sources, blob(statement("later", [funding], { source: "paypal" }))) };
   assert.deepEqual(january(paired), { expenses: 4240, transfers: 3000 });
-  assert.equal(january({ ...paired, transferDecisions: { [findTransfers(paired)[0].id]: "rejected" as const } }).expenses, 7240);
+  assert.equal(january(decideTransfer(paired, findTransfers(paired)[0].id, "rejected")).expenses, 7240);
 });
 
 test("person-linked flow labels follow the editable person name", () => {
   const row = movement("person-payment", "bank", -2000);
   const data = ledger([statement("bank", [row])]);
   const key = row.id;
-  data.connections = { people: { "person:abc": { name: "Alex Example", aliases: [] } }, transactions: { [key]: { personId: "person:abc" } } };
+  data.payees = { "person:abc": { name: "Alex Example", aliases: [] } };
+  data.annotations = { [key]: { payee: "person:abc" } };
   assert.ok(cashFlows(data, monthPeriod("2026-01"), "CHF").nodes.some(node => node.label === "Alex Example"));
-  const renamed = { ...data, connections: { ...data.connections, people: { "person:abc": { name: "Alex Renamed", aliases: [] } } } };
+  const renamed = { ...data, payees: { "person:abc": { name: "Alex Renamed", aliases: [] } } };
   assert.ok(cashFlows(renamed, monthPeriod("2026-01"), "CHF").nodes.some(node => node.label === "Alex Renamed"));
-  const described = { ...renamed, annotations: labels({ [key]: { category: "", cadence: "once", description: "Birthday dinner" } }) };
+  const described = { ...renamed, annotations: { [key]: { category: "", cadence: "once" as const, description: "Birthday dinner" } } };
   assert.ok(cashFlows(described, monthPeriod("2026-01"), "CHF").nodes.some(node => node.label === "Birthday dinner"));
 });
 
@@ -333,12 +312,13 @@ test('PayPal funding stays internal without a bank statement while real receipts
   const receipt = { ...movement('receipt', funding.accountId, 1500, 'EUR'), kind: 'payment' as const, description: 'Pagamento da cellulare' };
   const refund = { ...movement('refund', funding.accountId, 500, 'EUR'), kind: 'payment' as const, description: 'Rimborso di pagamento' };
   const data = ledger([statement('paypal', [purchase, funding, receipt, refund], { source: 'paypal' })]);
+  const reversal = { ...refund, id: 'reversal', accountId: 'bank', description: 'Storno Pagamento Pos' };
+  assert.deepEqual(Object.keys(labelPayPal(ledger([statement('paypal', [receipt, refund], { source: 'paypal' }), statement('bank', [reversal], { source: 'intesa' })])).annotations).sort(), ['refund', 'reversal']);
   const flows = cashFlows(data, monthPeriod('2026-01'), 'EUR');
   assert.equal(flows.income, 2000);
   assert.equal(flows.expenses, 3000);
   assert.equal(flows.transfers, 2000);
-  const key = funding.id;
-  assert.throws(() => updateConnection(data, key, detail => ({ ...detail, repayments: [{ id: 'a', expense: 'missing', person: 'missing', amount: 100, settled: 100 }] })), /existing external transactions/);
+  assert.throws(() => validateLedger({ ...data, repayments: { a: { type: 'refund', receipt: 'funding', expense: 'purchase', amount: 100, settled: 100 } } }), /existing external transactions/);
 });
 
 test("netting out repayments reduces the purchase on its own date, even when the refund comes later", () => {
@@ -347,9 +327,10 @@ test("netting out repayments reduces the purchase on its own date, even when the
   const salary = { ...movement("salary", "bank", 500000, "CHF", "payment"), bookedOn: "2026-08-25" };
   const data = ledger([statement("july", [hotel], { month: "2026-07" }), statement("august", [refund, salary], { month: "2026-08" })]);
   const entries = allTransactions(data);
-  data.annotations = labels({ hotel: { category: "expense:holidays", cadence: "once", tripId: "trip:a" } });
+  data.annotations = { hotel: { category: "expense:holidays", cadence: "once", tripId: "trip:a" } };
   data.trips = { "trip:a": "Spain" };
-  data.connections = { people: {}, transactions: { refund: { repayments: [{ id: "r", expense: "hotel", amount: 20000, settled: 20000 }] } } };
+  const refunded = (amount: number) => ({ r: { type: "refund" as const, receipt: "refund", expense: "hotel", amount, settled: amount } });
+  data.repayments = refunded(20000);
   const flows = (month: string, netRepayments: boolean, from = data) => cashFlows(from, monthPeriod(month), "CHF", "", "allocated", { netRepayments });
   // Without netting, the refund is August income and July shows the full purchase.
   assert.deepEqual([flows("2026-07", false).expenses, flows("2026-08", false).income], [60000, 520000]);
@@ -360,14 +341,14 @@ test("netting out repayments reduces the purchase on its own date, even when the
   // The trip list shows no income, so it always counts the hotel after its refund.
   assert.equal(holidayTrips(data, entries, new Set(), "CHF", reportingPeriod("2026"))[0].value, 40000);
 
-  const partial = { ...data, connections: { people: {}, transactions: { refund: { repayments: [{ id: "r", expense: "hotel", amount: 12000, settled: 12000 }] } } } };
+  const partial = { ...data, repayments: refunded(12000) };
   assert.deepEqual([flows("2026-07", true, partial).expenses, flows("2026-08", true, partial).income], [48000, 508000]);
 });
 
 test("a chart of many payees groups the smallest of each category and keeps every payment", () => {
   const shops = Array.from({ length: 12 }, (_, index) => ({ ...movement(`shop${index}`, "bank", -100 * (index + 1)), counterparty: `Shop ${index}` }));
   const data = ledger([statement("january", shops)]);
-  data.annotations = labels(Object.fromEntries(shops.map(({ id }, index) => [id, { category: index % 2 ? "expense:groceries" : "expense:shopping", cadence: "once" }])));
+  data.annotations = Object.fromEntries(shops.map(({ id }, index) => [id, { category: index % 2 ? "expense:groceries" : "expense:shopping", cadence: "once" }]));
   const flows = cashFlows(data, monthPeriod("2026-01"), "CHF");
   const individual = flows.links.filter(link => link.to.includes(":payee:"));
   assert.equal(individual.length, shops.length);

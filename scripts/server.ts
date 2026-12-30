@@ -15,6 +15,7 @@ import { allTransactions } from "../src/core/ledger";
 import { isAgent } from "../src/core/agents";
 import { bankReturn } from "../src/core/banks";
 import { ratesOrigin, withRates } from "../src/core/fx";
+import { recordSections } from "../src/core/memo";
 import { isRecord, type Ledger } from "../src/core/model";
 import { ledgerFields, openSqlite, restoreSqlite, type LedgerField, type LedgerStore } from "./ledger-store";
 import { bankAction, BankError, callbackPath, createBanks } from "./banks";
@@ -267,14 +268,9 @@ export function createAppServer(options: {
       if (!isRecord(patch) || Object.keys(patch).some((key) => !(ledgerFields as readonly string[]).includes(key))) throw new Error("Invalid ledger update.");
       const updated: Record<string, unknown> = { ...base.ledger, ...patch };
       for (const [key, value] of Object.entries(patch)) if (value === null) delete updated[key];
-      for (const field of ["annotations", "connections"] as const) {
-        const section = patch[field], previous = base.ledger[field];
-        if (!isRecord(section) || !Object.hasOwn(section, "transactionChanges")) continue;
-        const { transactionChanges, ...rest } = section;
-        if (!previous || !isRecord(transactionChanges) || Object.hasOwn(rest, "transactions")) throw new Error("Invalid transaction changes.");
-        const transactions = Object.entries({ ...previous.transactions, ...transactionChanges }).filter(([, value]) => value !== null);
-        updated[field] = { ...(Object.keys(rest).length ? rest : previous), transactions: Object.fromEntries(transactions) };
-      }
+      // Of a record section only the changed items arrive, with null for a removed one.
+      for (const section of recordSections) if (isRecord(patch[section]))
+        updated[section] = Object.fromEntries(Object.entries({ ...base.ledger[section], ...patch[section] }).filter(([, item]) => item !== null));
       next = validateLedger(updated);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Invalid ledger update.";

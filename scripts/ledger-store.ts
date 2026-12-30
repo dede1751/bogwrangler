@@ -3,11 +3,12 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { validateLedger } from "../src/core/ledger-state";
+import { recordSections } from "../src/core/memo";
 import { emptyLedger, type Ledger } from "../src/core/model";
 import type { BankState } from "./banks";
 
 export type LedgerField = keyof Ledger;
-export const ledgerFields = ["sources", "currencies", "rates", "transferDecisions", "transferLinks", "transferRules", "annotations", "connections", "dashboard", "dashboardOptions", "trips", "places"] as const satisfies LedgerField[];
+export const ledgerFields = ["sources", "currencies", "rates", "transferRules", ...recordSections, "dashboard", "dashboardOptions"] as const satisfies LedgerField[];
 
 export interface LedgerStore {
   read(known?: number): { revision: number; ledger: Ledger } | undefined;
@@ -43,8 +44,10 @@ export function openDatabase(path: string, schema: string) {
   }
 }
 
-const parseSections = (rows: Record<string, unknown>[]) =>
-  validateLedger({ ...emptyLedger(), ...Object.fromEntries(rows.map(({ name, data }) => [name, JSON.parse(String(data))])) });
+function parseSections(rows: Record<string, unknown>[]) {
+  if (rows.some(({ name }) => !ledgerFields.some((field) => field === name))) throw new Error("This ledger is from another version of the app.");
+  return validateLedger({ ...emptyLedger(), ...Object.fromEntries(rows.map(({ name, data }) => [name, JSON.parse(String(data))])) });
+}
 
 const schema = `
   CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK(id = 1), value INTEGER NOT NULL) STRICT;
@@ -152,7 +155,8 @@ export function openSqlite(path: string): LedgerStore {
         if (bump.run(expected).changes !== 1) return false;
         if (history === "drop") dropSources.run();
         if (history === "keep") { keepSources.run(); pruneSources.run(); }
-        for (const field of fields) {
+        // The first save also keeps what every ledger starts with, such as the categories.
+        for (const field of expected ? fields : ledgerFields) {
           if (ledger[field] === undefined) deleteSection.run(field);
           else upsertSection.run(field, JSON.stringify(ledger[field]));
         }

@@ -1,6 +1,6 @@
 import type { DashboardWidget } from "../src/core/dashboard";
 import { shift } from "../src/core/dates";
-import { emptyLedger, type Account, type Annotations, type Ledger, type PlaceDefinition, type SourceId, type Transaction } from "../src/core/model";
+import { emptyLedger, type Account, type Ledger, type PlaceDefinition, type SourceId, type Transaction } from "../src/core/model";
 import { savePlace } from "../src/core/organize";
 import { findPlace } from "../src/core/gazetteer";
 import { documentBlob, merge, type Blob, type Format } from "../src/core/sources";
@@ -47,9 +47,6 @@ export const withRates = (data: Ledger, rates: Record<string, number> = {}): Led
 
 export const ledger = (statements: Fixture[], rates?: Record<string, number>): Ledger =>
   withRates({ ...emptyLedger(), currencies: ["CHF", "EUR"], sources: merge(...statements.map(blob)) }, rates);
-
-/** Annotations holding only these payments' labels. */
-export const labels = (transactions: Annotations["transactions"]): Annotations => ({ categories: {}, rules: {}, transactions });
 
 /** A dashboard layout of full-width cards. */
 export const rows = (...ids: DashboardWidget[]) => ids.map((id) => ({ id, width: "row" as const }));
