@@ -564,7 +564,7 @@ test("the menu holds the display choices, Settings and the sign-out, and Setting
   assert.match(page({ editing: "settings:token:codex" }), /<dialog[\s\S]*Replace the token of Codex\?/);
   // Each control of the main currencies holds the list it would save, the default first.
   assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
-  assert.match(page(), /<option value="CHF EUR USD">USD · US Dollar</);
+  assert.match(page(), />Remove<[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
   assert.match(page({ agentCommand: { agent: "claude", command: 'claude --header "Bearer SECRET"' } }), /shown once[\s\S]*value="claude --header &quot;Bearer SECRET&quot;"/);
 });

@@ -52,9 +52,9 @@ function currencySetting(currencies: string[]) {
   const button = (label: string, code: string, codes: string[]) =>
     `<button data-currencies="${codes.join(" ")}" data-focus="${label}:${code}" aria-label="${label}: ${code}">${label}</button>`;
   const add = ecbCurrencies.filter((code) => !currencies.includes(code)).map((code) => option([...currencies, code].join(" "), `${code} · ${currencyNames.of(code)}`));
-  return setting("Main currencies", "", `<select id="add-currency" aria-label="Add a currency" data-searchable><option value="" hidden>Add…</option>${add.join("")}</select>`,
-    `<ul class="agents currencies">${currencies.map((code, index) => `<li><span>${code}<small>${currencyNames.of(code)}${index ? "" : " · default"}</small></span>
-      <div class="source-actions">${index ? button("Make default", code, [code, ...others(code)]) : ""}${currencies.length > 1 ? button("Remove", code, others(code)) : ""}</div></li>`).join("")}</ul>`);
+  return setting("Main currencies", "", "", `<ul class="agents currencies">${currencies.map((code, index) => `<li><span>${code}<small>${currencyNames.of(code)}${index ? "" : " · default"}</small></span>
+      <div class="source-actions">${index ? button("Make default", code, [code, ...others(code)]) : ""}${currencies.length > 1 ? button("Remove", code, others(code)) : ""}</div></li>`).join("")}</ul>
+    <select id="add-currency" class="add-button" aria-label="Add currency" data-searchable><option value="" hidden>+ Add currency</option>${add.join("")}</select>`);
 }
 
 /** What is set once for the whole ledger. One that didn't load, so without `payments`, can only be replaced. */

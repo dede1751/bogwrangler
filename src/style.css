@@ -570,6 +570,7 @@ a.file-link { color: var(--accent); }
 .agents li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding-block: 6px; }
 .currencies li { grid-template-columns: minmax(0, 1fr) auto; }
 .currencies small { display: block; }
+.currencies + .select-control { width: max-content; margin-top: 6px; }
 .agents .copy-field { grid-column: 1 / -1; padding-bottom: 6px; }
 .copy-field { display: flex; align-items: end; gap: 8px; }
 .copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
@@ -830,6 +831,7 @@ dialog::backdrop { background: rgb(0 0 0 / 48%); }
   font-weight: 600;
 }
 @media (hover: hover) { .add-button:hover { border-style: solid; background: var(--accent-soft); } }
+.select-trigger.add-button { padding-inline-end: 12px; }
 .add-button[aria-pressed="true"] { border-style: solid; background: var(--accent-soft); }
 .link-button { display: inline-flex; align-items: center; gap: 4px; padding-inline: 0; border-color: transparent; background: transparent; color: var(--accent); font-weight: 500; }
 @media (hover: hover) { .link-button:hover { border-color: transparent; background: none; text-decoration: underline; } }
