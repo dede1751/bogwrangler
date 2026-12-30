@@ -38,7 +38,7 @@ accounts has no documented interface, and Enable Banking's terms restrict it.
 ## When it fetches
 
 Nothing runs on a timer. Any request from the app or an agent's read tool calls `fetchDue`,
-which asks each bank that was not asked for 12 hours:
+which asks each bank that was not asked for 4 hours:
 
 - **The app** doesn't wait. It shows what the ledger has, and loads the new payments with its
   next refresh, within 30 seconds.
@@ -48,14 +48,15 @@ which asks each bank that was not asked for 12 hours:
 |---|---|---|
 | first fetch after a login | asks for all the bank offers (`strategy: "longest"`) | `fetchFeed` |
 | later fetches | ask for the last 14 days, since payments book late | `fetchFeed` |
-| before each fetch | stores the time (`asked`), so a failure or a crash also waits 12 hours | `run` |
+| before each fetch | stores the time (`asked`), so a failure or a crash also waits 4 hours | `run` |
 | ended login (`endedCodes`) | none until the user logs in again | `run` |
 | the user presses Refresh | fetches now, and sends the browser's name | `refresh` |
 
 EU rules allow a bank to refuse more than four fetches a day that the user
 didn't ask for. The browser's name in `Psu-User-Agent` marks one that the user
-asked for. **Never send it for a fetch that `fetchDue` starts**, and don't shorten the 12 hours:
-two fetches a day leave room for an agent's `refresh_bank`.
+asked for. **Never send it for a fetch that `fetchDue` starts.** At one every 4 hours, a page that
+stays open all day makes up to six, so a bank can refuse the last ones. The app then tries again
+4 hours later, and **Refresh** still works.
 
 ## How a row becomes a payment
 
@@ -99,7 +100,7 @@ in the server's log. Messages that explain themselves are not listed.
 | `This server has no HTTPS address yet.` | the server runs without `PUBLIC_URL`, as `npm run preview` does | |
 | `The app is not active yet. ...`, `No accounts are linked to your Enable Banking app yet.` | no account linked | the user links one at Enable Banking |
 | `None of your ... accounts is linked to the app. ...` | logged in, but this bank's account isn't linked there | the user links it, then connects again |
-| `The bank allows no more fetches for now.` | the daily limit | wait 12 hours; the app then tries again when it is used |
+| `The bank allows no more fetches for now.` | the daily limit | wait 4 hours; the app then tries again when it is used |
 | `The bank didn't answer.`, `The bank reported an error.` | a fault at the bank | wait. If it lasts for days, try a new login |
 | `Enable Banking answered “...”.` | an error code without a message of its own | look the code up in Enable Banking's documentation; add it to `messages` if it can come back |
 | `Couldn't reach Enable Banking.` | no network, or the container's name server | the log has the reason; `bog-deploy`, "When it is down" |
