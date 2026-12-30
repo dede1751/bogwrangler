@@ -415,11 +415,7 @@ root.addEventListener("cancel", (event) => {
 }, true);
 
 const actions: Record<string, () => void> = {
-  "refresh-results": () => void act(async () => {
-    state.ledger = await loadLedger();
-    state.transactionResults = undefined;
-    state.page = 0;
-  }),
+  "refresh-results": () => void refreshSharedLedger().then(() => resetReporting()),
   "close-organize": () => {
     const item = state.organize?.item;
     organizeItem();

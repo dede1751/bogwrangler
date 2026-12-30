@@ -399,22 +399,16 @@ input[type="search"] {
   gap: 12px;
   margin: 0 0 14px;
 }
-.transaction-filters > label { min-width: 0; }
-.transaction-filters input { width: 100%; }
-.filter-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-}
-/* Its label ends where the list below does. */
-.filter-actions button { margin-inline-end: -13px; font-size: inherit; }
+.transaction-filters > * { min-width: 0; }
+.transaction-filters > span { align-self: center; font-size: 13px; }
+/* Joined like the period's arrows, since the button runs the search again. */
+.search-control { display: flex; }
+.search-control input { flex: 1; min-width: 0; border-radius: var(--control-radius) 0 0 var(--control-radius); }
+.search-control button { display: grid; place-items: center; width: 40px; margin-inline-start: -1px; padding: 0; border-radius: 0 var(--control-radius) var(--control-radius) 0; color: var(--muted); }
+.search-control :focus-visible { z-index: 1; }
 @media (max-width: 600px) {
   .transaction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .transaction-filters > label:first-child,
-  .filter-actions { grid-column: 1 / -1; }
-  .filter-actions { margin-block: -10px; }
+  .transaction-filters > :is(.search-control, span) { grid-column: 1 / -1; }
   .transaction-filters .select-trigger { --chevron-inset: 8px; --chevron-size: 12px; --chevron-gap: 4px; padding-inline-start: 8px; font-size: 14px; }
   .transaction-filters .select-trigger .full-label { display: none; }
   .transaction-filters .select-trigger .compact-label { display: block; }
