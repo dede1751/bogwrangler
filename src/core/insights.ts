@@ -3,8 +3,7 @@ import { cashFlows, expenseGroups, orderByAmount } from "./flows";
 import { contributed, investmentHoldings } from "./investments";
 import { allocate, subscriptionEnd } from "./subscriptions";
 import { addMonths, advanceMonths, daysBetween, monthRange, shift, transactionDate } from "./dates";
-import { balanceValueIn, transactionValueIn } from "./fx";
-import { sumKnown } from "./money";
+import { totalValueIn, transactionValueIn, valueIn } from "./fx";
 import { categoryIndex, hasHolidayLabel, normalizeLabel, reportedOn, resolveAnnotation } from "./categories";
 import { accountIndex, allTransactions, balanceOn, coverage, inSource, transactionById } from "./ledger";
 import { inPeriod, monthPeriod, reportingPeriod, type Period } from "./period";
@@ -49,7 +48,6 @@ export function dashboardMonths(
     return {
       key, covered: hasStatements(ledger, source, period), groups: expenseGroups(flows),
       expenses: flows.expenses, income: flows.income,
-      expenseRates: !flows.missingExpenseRates, incomeRates: !flows.missingIncomeRates,
     };
   });
 }
@@ -60,19 +58,17 @@ export function dailyExpenses(
   ledger: Ledger, period: Period, currency: string, source: FlowArgs[3], basis: FlowArgs[4], data: FlowArgs[5], category = "",
 ) {
   const daily: number[] = Array(daysBetween(period.from, period.to) + 1).fill(0);
-  let missing = false;
   cashFlows(ledger, period, currency, source, basis, {
     ...data,
     onExpense(id, date, amount, slice) {
       if (category && id !== category) return;
       const start = date < period.from ? 0 : daysBetween(period.from, date);
-      if (amount === undefined) missing = true;
-      else if (!slice) daily[start] += amount;
+      if (!slice) daily[start] += amount;
       else for (let offset = slice.from; offset < slice.to; offset++)
         daily[start + offset - slice.from] += allocate(amount, { ...slice, from: offset, to: offset + 1 });
     },
   });
-  return { daily, missing };
+  return daily;
 }
 
 /**
@@ -86,9 +82,8 @@ export function categoryMovers(
   const totals = (key: string) => {
     const { from, to } = monthPeriod(key);
     const end = `${key}-${String(Math.min(cutoff, Number(to.slice(-2)))).padStart(2, "0")}`;
-    if (!hasStatements(ledger, source, { from, to: end })) return null;
+    if (!hasStatements(ledger, source, { from, to: end })) return;
     const flows = cashFlows(ledger, { from, to: end }, currency, source, basis, data);
-    if (flows.missingExpenseRates) return;
     const result = new Map<string, { name: string; color: string; value: number }>();
     for (const { categoryId, name, color, value } of expenseGroups(flows).flatMap(({ leaves }) => leaves)) {
       getOrAdd(result, categoryId, () => ({ name, color, value: 0 })).value += value;
@@ -96,9 +91,8 @@ export function categoryMovers(
     return result;
   };
   const current = totals(month);
-  const history = [1, 2, 3].map((back) => totals(addMonths(month, -back))).filter((months) => months instanceof Map);
-  if (current === null) return { issue: "No statement data for this month", rows: [] };
-  if (!current) return { issue: "Exchange rates needed", rows: [] };
+  const history = [1, 2, 3].map((back) => totals(addMonths(month, -back))).filter((months) => months !== undefined);
+  if (!current) return { issue: "No statement data for this month", rows: [] };
   if (!history.length) return { issue: "No earlier months to compare", rows: [] };
   const ids = new Set([...current.keys(), ...history.flatMap((months) => [...months.keys()])]);
   const rows = [...ids].map((id) => {
@@ -120,24 +114,21 @@ export function categoryVisits(
 ) {
   const totals = (period: Period) => {
     const result = new Map<string, { count: number; value: number; transactionIds: string[] }>();
-    let missing = false;
     cashFlows(ledger, period, currency, source, basis, {
       ...data,
       onExpense(category, _date, amount, _slice, { id }) {
         const { cadence = "once" } = resolveAnnotation(ledger, transactionById(ledger, id)!).annotation ?? {};
         if (category === "expense:fees" || cadence !== "once") return;
-        if (amount === undefined) return void (missing = true);
         const total = getOrAdd(result, category, () => ({ count: 0, value: 0, transactionIds: [] }));
         total.count++;
         total.value += amount;
         total.transactionIds.push(id);
       },
     });
-    return missing ? undefined : result;
+    return result;
   };
   const period = reportingPeriod(selection);
   const current = totals(period);
-  if (!current) return { issue: "Exchange rates needed", rows: [], compared: 0 };
   const partial = latest !== "" && latest < period.to; // empty without statements
   const ranges = sortedCoverage(ledger, source);
   const earlier = (!selection ? [] : selection.length === 4 ? [12] : [1, 2, 3]).flatMap((back) => {
@@ -161,7 +152,6 @@ export function categoryVisits(
 
 /** Month-end balance of every account, using statement balances and the latest exchange rate of each month. */
 export function balanceHistory(ledger: Ledger, months: string[], currency: string, source: SourceId | "") {
-  let missing = 0;
   const accounts = [...accountIndex(ledger).values()];
   // Each keeps its place among all accounts, so a chart can give it the same colour whichever of them it shows.
   const series = accounts.map((account, order) => ({ ...account, order })).filter((account) => !source || account.source === source)
@@ -169,20 +159,16 @@ export function balanceHistory(ledger: Ledger, months: string[], currency: strin
       const values = months.map((month) => {
         const end = monthPeriod(month).to;
         const minor = balanceOn(ledger, account.id, end);
-        if (minor === undefined) return;
-        const value = balanceValueIn({ minor, currency: account.currency }, end, currency, ledger.quotes);
-        if (value === undefined) missing++;
-        return value;
+        return minor === undefined ? undefined : valueIn(ledger, { minor, currency: account.currency }, end, currency);
       });
       return { id: account.id, label: account.label, order, values };
     }).filter(({ values }) => values.some((value) => value !== undefined));
   // Investment accounts without statements count what was paid into them by each month end.
   for (const [index, holding] of investmentHoldings(ledger).entries()) {
     const values = months.map((month) => contributed(ledger, holding, currency, monthPeriod(month).to, source));
-    missing += values.filter((value) => value === undefined).length;
     if (values.some((value) => value)) series.push({ id: holding.id, label: holding.label, order: accounts.length + index, values });
   }
-  return { months, series, missing };
+  return { months, series };
 }
 
 interface TripTotal {
@@ -193,7 +179,6 @@ interface TripTotal {
   transport: number;
   other: number;
   value: number;
-  missing: boolean;
   transactionIds: string[];
 }
 
@@ -206,7 +191,7 @@ export function holidayTrips(ledger: Ledger, transactions: Transaction[], intern
   const rows = transactions.filter((transaction) => transaction.amount.minor < 0 && !internal.has(transaction.id))
     .sort((a, b) => transactionDate(a).localeCompare(transactionDate(b)));
   const create = (id: string, date: string, name?: string): TripTotal =>
-    ({ id, name, from: date, to: date, transport: 0, other: 0, value: 0, missing: false, transactionIds: [] });
+    ({ id, name, from: date, to: date, transport: 0, other: 0, value: 0, transactionIds: [] });
   for (const transaction of rows) {
     const date = transactionDate(transaction);
     const { annotation } = resolveAnnotation(ledger, transaction);
@@ -225,10 +210,9 @@ export function holidayTrips(ledger: Ledger, transactions: Transaction[], intern
       trip.to = date;
     }
 
-    const value = transactionValueIn(transaction, currency, ledger.quotes, Math.max(0, -transaction.amount.minor - (repaid.get(transaction.id) ?? 0)));
+    const value = transactionValueIn(ledger, transaction, currency, Math.max(0, -transaction.amount.minor - (repaid.get(transaction.id) ?? 0)));
     trip.transactionIds.push(transaction.id);
-    if (value === undefined) trip.missing = true;
-    else if (annotation?.category === "expense:transport" || annotation?.category === "expense:fuel") trip.transport += value;
+    if (annotation?.category === "expense:transport" || annotation?.category === "expense:fuel") trip.transport += value;
     else trip.other += value;
     trip.value = trip.transport + trip.other;
   }
@@ -246,7 +230,7 @@ const chargedPrice = (ledger: Ledger, { accountId, amount, originalAmount }: Tra
 export function recurringPayments(ledger: Ledger, transactions: Transaction[], internal: Set<string>, currency: string, reference: string) {
   // A monthly payment lists its last four months of charges, a yearly one those until a little after its renewal.
   const monthlyFrom = monthPeriod(addMonths(reference.slice(0, 7), -4)).from;
-  const payees = new Map<string, { name: string; cadence: "monthly" | "yearly"; date: string; accountId: string; value: number | undefined; price?: Money; transactionIds: string[] }>();
+  const payees = new Map<string, { name: string; cadence: "monthly" | "yearly"; date: string; accountId: string; value: number; price?: Money; transactionIds: string[] }>();
   for (const transaction of transactions) {
     const paid = transactionDate(transaction);
     const marked = resolveAnnotation(ledger, transaction).annotation?.cadence;
@@ -256,35 +240,33 @@ export function recurringPayments(ledger: Ledger, transactions: Transaction[], i
       (cadence === "monthly" ? date < monthlyFrom : daysBetween(date, reference) > 380)) continue;
     const name = transactionLabel(ledger, transaction);
     const label = `${cadence}:${normalizeLabel(name)}`;
-    const payee = getOrAdd(payees, label, () => ({ name, cadence, date: "", accountId: "", value: undefined, transactionIds: [] }));
+    const payee = getOrAdd(payees, label, () => ({ name, cadence, date: "", accountId: "", value: 0, transactionIds: [] }));
     payee.transactionIds.push(transaction.id);
-    const value = transactionValueIn(transaction, currency, ledger.quotes, -transaction.amount.minor);
+    const value = transactionValueIn(ledger, transaction, currency, -transaction.amount.minor);
     const installment = cadence === "yearly" && date.slice(0, 7) === payee.date.slice(0, 7);
     let price: Money | undefined = chargedPrice(ledger, transaction);
     if (installment) price = payee.price?.currency === price.currency ? { ...price, minor: payee.price.minor + price.minor } : undefined;
     if (installment || date > payee.date)
-      Object.assign(payee, { name, price, accountId: transaction.accountId, date: date > payee.date ? date : payee.date, value: installment ? sumKnown([payee.value, value]) : value });
+      Object.assign(payee, { name, price, accountId: transaction.accountId, date: date > payee.date ? date : payee.date, value: installment ? payee.value + value : value });
   }
   // A monthly payment ended once its next charge is over a month late, as far as its account's statements reach.
   const covered = new Map<string, string>();
   for (const { accountId, to } of coverage(ledger)) if (to > (covered.get(accountId) ?? "")) covered.set(accountId, to);
   for (const [label, { cadence, date, accountId }] of payees)
     if (cadence === "monthly" && [covered.get(accountId) ?? reference, reference].sort()[0] > advanceMonths(date, 2)) payees.delete(label);
-  const rows = [...payees].flatMap(([label, { name, cadence, date, value, price, transactionIds }]) => value === undefined ? [] : [{
+  const rows = [...payees].map(([label, { name, cadence, date, value, price, transactionIds }]) => ({
     id: hash(`recurring:${label}`), name, cadence: cadence === "monthly" ? "Monthly" : "Yearly",
     next: cadence === "monthly" ? advanceMonths(date, 1) : subscriptionEnd(date),
     amount: value, price, value: cadence === "monthly" ? value : Math.round(value / 12), transactionIds,
-  }]).sort(orderByAmount);
-  // A payee whose latest charge has no exchange rate is left out and counted.
-  return { rows, total: rows.reduce((sum, { value }) => sum + value, 0), missing: payees.size - rows.length };
+  })).sort(orderByAmount);
+  return { rows, total: rows.reduce((sum, { value }) => sum + value, 0) };
 }
 
 /** People ranked by money exchanged, with what you paid them and what they paid you. */
 export function peopleList(ledger: Ledger, totals: ReturnType<typeof personTotals>) {
   return [...totals].map(([id, { paid, received, transactionIds }]) => ({
-    id, name: ledger.connections!.people[id].name, paid: paid === undefined ? undefined : -paid, received, transactionIds,
-    value: paid === undefined || received === undefined ? 0 : -paid + received,
-  })).filter(({ transactionIds }) => transactionIds.length).sort(orderByAmount);
+    id, name: ledger.connections!.people[id].name, paid: -paid || 0, received, transactionIds, value: received - paid,
+  })).sort(orderByAmount);
 }
 
 /** Purchases someone repaid part of, a trip repaid as a whole as one row, each with the payments that make it up. */
@@ -296,7 +278,7 @@ export function sharedRows(ledger: Ledger, transactions: Transaction[], currency
   for (const [receipt, { repayments }] of Object.entries(ledger.connections?.transactions ?? {}))
     for (const { expense, trip, amount, person = "" } of repayments ?? []) {
       if (expense) getOrAdd(receipts, expense, () => []).push(...receiptId(receipt));
-      if (trip) getOrAdd(tripRepayments, trip, () => []).push({ receipt, amount, person });
+      if (trip && transactionById(ledger, receipt)) getOrAdd(tripRepayments, trip, () => []).push({ receipt, amount, person });
     }
   const withReceipts = (ids: string[]) => [...new Set([...ids, ...ids.flatMap((id) => receipts.get(id) ?? [])])];
   const names = (ids: Iterable<string>) => [...new Set(ids)].map((id) => ledger.connections?.people[id]?.name).filter(Boolean).join(", ");
@@ -306,19 +288,15 @@ export function sharedRows(ledger: Ledger, transactions: Transaction[], currency
   const tripRows = [...tripRepayments].flatMap(([trip, received]) => {
     const expenses = trips.get(trip) ?? [];
     if (!expenses.some(({ id }) => shown.has(id))) return [];
-    const convert = (transaction: Transaction, minor: number) => transactionValueIn(transaction, currency, ledger.quotes, minor);
-    const paid = sumKnown(expenses.map((expense) => convert(expense, -expense.amount.minor)));
-    const refund = sumKnown(expenses.map((expense) => convert(expense, contributions.get(expense.id)?.get("") ?? 0)));
-    const repaid = sumKnown([
-      ...expenses.map((expense) => convert(expense, [...contributions.get(expense.id) ?? []].reduce((total, [id, settled]) => total + (id ? settled : 0), 0))),
-      ...received.map(({ receipt, amount }) => { const transaction = transactionById(ledger, receipt); return transaction && convert(transaction, amount); }),
-    ]);
+    const sum = (minor: (transaction: Transaction) => number) => totalValueIn(ledger, expenses, currency, minor);
+    const paid = sum(({ amount }) => -amount.minor), refund = sum(({ id }) => contributions.get(id)?.get("") ?? 0);
+    const repaid = sum(({ id }) => [...contributions.get(id) ?? []].reduce((total, [person, settled]) => total + (person ? settled : 0), 0)) +
+      received.reduce((total, { receipt, amount }) => total + transactionValueIn(ledger, transactionById(ledger, receipt)!, currency, amount), 0);
     return [{
       id: `trip:${trip}`, date: expenses.map(transactionDate).sort().at(-1)!, name: ledger.trips![trip],
       transactionIds: withReceipts([...expenses.map(({ id }) => id), ...received.flatMap(({ receipt }) => receiptId(receipt))]),
       contributors: names([...received.map(({ person }) => person), ...expenses.flatMap(({ id }) => [...contributions.get(id)?.keys() ?? []].filter(Boolean))]),
-      paid, afterRefund: paid === undefined || refund === undefined ? undefined : paid - refund,
-      value: paid === undefined || refund === undefined || repaid === undefined ? undefined : Math.max(0, paid - refund - repaid),
+      paid, afterRefund: paid - refund, value: Math.max(0, paid - refund - repaid),
     }];
   });
   return [...tripRows, ...transactions.flatMap((transaction) => {
@@ -329,7 +307,7 @@ export function sharedRows(ledger: Ledger, transactions: Transaction[], currency
     if (!people.length || internal.has(id) || pooled.has(id)) return [];
     const refund = payments?.get("") ?? 0;
     const repaid = people.reduce((sum, [, settled]) => sum + settled, 0);
-    const convert = (amount: number) => transactionValueIn(transaction, currency, ledger.quotes, amount);
+    const convert = (amount: number) => transactionValueIn(ledger, transaction, currency, amount);
     const original = -transaction.amount.minor;
     return [{
       id, date: transactionDate(transaction),

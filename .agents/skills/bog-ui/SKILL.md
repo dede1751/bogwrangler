@@ -134,9 +134,8 @@ To add a card, follow `recurring`:
 | 6. If it has variants | `optionDefaults` and `optionValues` in `src/core/dashboard.ts`; its control in `chartControls` |
 | 7. If it is a list that may be long | `hasWidgetHeight` in `src/core/dashboard.ts` |
 
-- Handle no data (`empty(...)`) and missing exchange rates
-  (`empty("Exchange rates needed.")`). The test "every dashboard widget renders
-  before the ledger loads and with synthetic history" runs yours by itself.
+- Handle no data (`empty(...)`). The test "every dashboard widget renders before the
+  ledger loads and with synthetic history" runs yours by itself.
 - The card then appears under **+ Add widget**. Ask before you put it into
   `defaults`, which is only for ledgers without a saved layout.
 - If agents should have the numbers, add a report (`bog-mcp`).

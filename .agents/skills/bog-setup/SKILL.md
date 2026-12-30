@@ -15,7 +15,7 @@ Ask which banks and currencies they use before installing anything, and compare 
 
 - The export's language counts, not the app's: the user can switch it before exporting.
 - Another bank or language needs a parser and one real file: `bog-imports`, "Add a format".
-- Another currency for totals is a code change: `reportingCurrencies` in `src/core/fx.ts`.
+- Totals are in the main currencies, EUR at first. The user sets them under **Settings**, best before the first import.
 - For a processor other than amd64, `docker build` this repo there.
 
 To try it first on invented payments, run `npm ci && npm run preview -- --demo`. It needs only Node 24.

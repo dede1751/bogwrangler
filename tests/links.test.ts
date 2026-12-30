@@ -13,7 +13,7 @@ import { removeCategory } from "../src/core/categories";
 import { merge } from "../src/core/sources";
 import { internalTransactionIds, ledgerTransfers, linkTransfer } from "../src/core/transfers";
 import { linkDialog } from "../src/ui/links";
-import { blob, ledger, movement, statement, fxQuote, labels } from "./fixtures";
+import { blob, ledger, movement, statement, labels, withRates } from "./fixtures";
 
 const on = (bookedOn: string, row: ReturnType<typeof movement>, counterparty?: string) =>
   ({ ...row, bookedOn, ...(counterparty && { counterparty, counterpartyType: "person" as const }) });
@@ -53,8 +53,8 @@ test("repayment matches learn from purchases already shared", async () => {
     on("2026-02-21", movement("dave", "bank", 10000, "CHF", "payment"), "Dave Example")];
   let data = identifyPeople(ledger([statement("bank", rows)]));
   data.connections!.businesses = { "business:1": { name: "Market", aliases: [] } };
-  data = await linkPayments(data, "carol-earlier", "earlier", "repayment");
-  data = await linkPayments(data, "bob", "groceries", "repayment");
+  data = linkPayments(data, "carol-earlier", "earlier", "repayment");
+  data = linkPayments(data, "bob", "groceries", "repayment");
   // Weeks later, a share like Bob's of a purchase Carol paid back at before beats a purchase the day before.
   const [best, next] = linkMatches(data, "carol", "repayment");
   assert.deepEqual([best.transaction.id, next.transaction.id], ["groceries", "coffee"]);
@@ -65,11 +65,11 @@ test("repayment matches learn from purchases already shared", async () => {
 
 test("linked receipts leave the picker and a commercial refund cannot become a repayment", async () => {
   const data = fixture();
-  let next = await linkPayments(data, "dinner", "alice", "repayment");
-  next = await linkPayments(next, "returned", "shoes", "refund");
+  let next = linkPayments(data, "dinner", "alice", "repayment");
+  next = linkPayments(next, "returned", "shoes", "refund");
   const returned = transactionById(next, "returned")!;
   assert.ok(isCommercialRefund(next, returned));
-  await assert.rejects(linkPayments(next, "dinner", "returned", "repayment"), /Change the receipt's Commercial refund category/);
+  assert.throws(() => linkPayments(next, "dinner", "returned", "repayment"), /Change the receipt's Commercial refund category/);
   const dialog = (from: typeof next) => linkDialog(from, { key: "dinner", type: "repayment" });
   assert.match(dialog(data), /data-link-pick="alice"/);
   assert.doesNotMatch(dialog(next), /data-link-pick="(alice|returned)"/);
@@ -77,7 +77,7 @@ test("linked receipts leave the picker and a commercial refund cannot become a r
 
 test("a refund can still be linked after its built-in category was deleted", async () => {
   const data = removeCategory(fixture(), "income:commercial-refund");
-  const linked = validateLedger(await linkPayments(data, "returned", "shoes", "refund"));
+  const linked = validateLedger(linkPayments(data, "returned", "shoes", "refund"));
   assert.equal(linked.connections?.transactions.returned.repayments?.[0].expense, "shoes");
   assert.equal(linked.annotations?.transactions.returned, undefined);
 });
@@ -89,7 +89,7 @@ test("an imported transfer candidate cannot override a saved repayment automatic
     counterpartyAccount: "CH001234567890wallet",
   };
   const first = identifyPeople(ledger([statement("bank", [purchase, receipt])]));
-  const linked = await linkPayments(first, receipt.id, purchase.id, "repayment");
+  const linked = linkPayments(first, receipt.id, purchase.id, "repayment");
   const imported = {
     ...linked,
     sources: merge(linked.sources, blob(statement("wallet", [movement("new", "wallet", -500)]))),
@@ -102,11 +102,11 @@ test("an imported transfer candidate cannot override a saved repayment automatic
 });
 
 test("a refunded purchase can become a transfer only once the refund is unlinked", async () => {
-  const linked = await linkPayments(fixture(), "returned", "shoes", "refund");
+  const linked = linkPayments(fixture(), "returned", "shoes", "refund");
   assert.deepEqual(linkMatches(linked, "shoes", "transfer", true), []);
   linked.connections!.transactions.returned.repayments = [];
   assert.equal(linkMatches(linked, "shoes", "transfer", true)[0].transaction.id, "returned");
-  assert.deepEqual((await linkPayments(linked, "returned", "shoes", "transfer")).transferLinks, { shoes: "returned" });
+  assert.deepEqual(linkPayments(linked, "returned", "shoes", "transfer").transferLinks, { shoes: "returned" });
 });
 
 test("a repayment of a whole trip pays back the same share of each of its purchases", async () => {
@@ -178,8 +178,7 @@ test("linked payments become one internal transfer, including a refund to the sa
   const chf = movement("chf", "revolut-chf", 68600, "CHF", "payment");
   const sent = movement("sent", "revolut-eur", -82000, "EUR", "payment");
   const back = movement("back", "revolut-eur", 82000, "EUR", "payment");
-  const data = ledger([statement("eur", [eur, sent, back]), statement("chf", [chf])]);
-  data.quotes = [fxQuote("EUR", "CHF", "0.98")];
+  const data = ledger([statement("eur", [eur, sent, back]), statement("chf", [chf])], { EURCHF: 0.98 });
   assert.deepEqual(ledgerTransfers(data), []);
   assert.throws(() => linkTransfer(data, "eur", "sent"), /opposite direction/);
   assert.throws(() => linkTransfer(data, "eur", "back"), /Same-currency transfers must match/);
@@ -212,15 +211,15 @@ test("one receipt pays back several purchases, each in full, and what it has lef
   let data = identifyPeople(ledger([statement("bank", [ride("there", -1700), ride("tip", -200), ride("back", -1500), expenses])]));
   data.connections = { people: {}, transactions: {}, businesses: { "business:1": { name: "Taxi Demo", aliases: [] } } };
   assert.ok(linkMatches(data, "expenses", "refund").every(({ score }) => score < 3));
-  data = await linkPayments(data, "expenses", "there", "refund");
+  data = linkPayments(data, "expenses", "there", "refund");
   // The other rides now come first, and the receipt goes on as a refund for what it has left.
   assert.deepEqual(linkMatches(data, "expenses", "refund").map(({ transaction, score }) => [transaction.id, score >= 3]), [["back", true], ["tip", true]]);
   assert.equal(suggestedLinkType(data, transactionById(data, "expenses")!), "refund");
   assert.match(linkDialog(data, { key: "expenses", type: "refund" }), /Link <[^>]*>CHF\s18\.00|Link CHF\s18\.00/);
   assert.deepEqual(linkMatches(data, "expenses", "repayment", true), []);
-  await assert.rejects(linkPayments(data, "expenses", "there", "refund"), /already paid back in full/);
-  data = await linkPayments(data, "tip", "expenses", "refund");
-  data = await linkPayments(data, "expenses", "back", "refund");
+  assert.throws(() => linkPayments(data, "expenses", "there", "refund"), /already paid back in full/);
+  data = linkPayments(data, "tip", "expenses", "refund");
+  data = linkPayments(data, "expenses", "back", "refund");
   validateLedger(data);
   assert.deepEqual(Object.fromEntries(repaidPurchases(data).repaid), { there: 1700, tip: 200, back: 1500 });
   assert.equal(unlinkedAmount(data, transactionById(data, "expenses")!), 100);
@@ -230,13 +229,13 @@ test("one receipt pays back several purchases, each in full, and what it has lef
 
 test("a repayment follows its receipt's person and must be unlinked before the person is removed", async () => {
   let bob: string;
-  let data = await linkPayments(fixture(), "alice", "dinner", "repayment");
+  let data = linkPayments(fixture(), "alice", "dinner", "repayment");
   [data, bob] = savePerson(data, "Bob Jones");
   assert.equal(setPayee(data, "alice", bob).connections!.transactions.alice.repayments![0].person, bob);
   assert.throws(() => setPayee(data, "alice", ""), /Unlink the repayment/);
 });
 
-test("a trip repayment in a currency without rates into it is compared in a reporting currency", () => {
+test("a repayment in a currency that is no main one is compared through the first main currency", () => {
   const hotel = on("2026-01-03", movement("hotel", "bank", -40000, "CHF", "payment"));
   const back = on("2026-01-09", movement("back", "pounds", 10000, "GBP", "payment"), "Camilla Example");
   let data = identifyPeople(ledger([statement("bank", [hotel]), statement("pounds", [back])]));
@@ -244,7 +243,6 @@ test("a trip repayment in a currency without rates into it is compared in a repo
   [data, trip] = ensureTrip(data, "London");
   data.annotations = labels({ hotel: { category: "", cadence: "once", tripId: trip } });
   data = linkTrip(data, "back", trip);
-  assert.equal(repaidPurchases(data).repaid.size, 0);
-  const quoted = { ...data, quotes: [fxQuote("GBP", "CHF", "1.1", "2026-01-09")] };
+  const quoted = withRates(data, { GBPCHF: 1.1 });
   assert.deepEqual([...repaidPurchases(quoted).repaid, ...repaidPurchases(quoted).receipts], [["hotel", 11000], ["back", 10000]]);
 });

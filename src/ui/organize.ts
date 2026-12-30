@@ -8,8 +8,7 @@ import { personTotals, repaidPurchases } from "../core/people";
 import { paymentPlaces } from "../core/places";
 import { countryName } from "../core/gazetteer";
 import { transactionDate } from "../core/dates";
-import { transactionValueIn } from "../core/fx";
-import { sumKnown } from "../core/money";
+import { totalValueIn } from "../core/fx";
 import { derived, getOrAdd } from "../core/memo";
 import { fold } from "../core/identity";
 import { annotationToggle, transactionDetails, categoryForm, categoryOptions, repeatsField } from "./annotations";
@@ -82,9 +81,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
     const rows = payments(id);
     const count = plural(rows.length, "payment");
     if (!withTotal || !rows.length || amountsHidden()) return count;
-    const values = rows.map((transaction) => transactionValueIn(transaction, currency, ledger.quotes));
-    const total = Math.abs(values.reduce<number>((sum, value) => sum + (value ?? 0), 0));
-    return `${count} · ${values.includes(undefined) ? "rates needed" : plain(total, currency)}`;
+    return `${count} · ${plain(Math.abs(totalValueIn(ledger, rows, currency, ({ amount }) => amount.minor)), currency)}`;
   };
   const latest = (id: string) => {
     const [newest] = payments(id);
@@ -139,7 +136,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   };
   const list = `<div class="organize-list">
     <button type="button" class="add-button organize-new" data-organize-item="new" aria-pressed="${item?.id === "new"}">${icon('<path d="M12 5v14M5 12h14"/>', 16, 2)}New ${singular[tab]}</button>
-    <div class="organize-filters"><input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">${currencySelector(currency)}</div>
+    <div class="organize-filters"><input id="organize-search" type="search" placeholder="Search ${named}" aria-label="Search ${named}" value="${escape(query)}" autocomplete="off">${currencySelector(ledger.currencies, currency)}</div>
     ${standalone.length ? `<details class="statement-defaults" data-focus="statement-defaults" data-search-group ${item?.statement ? "open" : ""}>
       <summary>Statement-only defaults <small>${standalone.length}</small></summary>${listRows(standalone)}
     </details>` : ""}
@@ -152,17 +149,14 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   const holiday = id === "holiday";
   const rows = [...payments(item.id), ...payments(`trip-repayments:${item.id}`)]
     .sort((a, b) => transactionDate(b).localeCompare(transactionDate(a)));
-  const amount = (minor: number | undefined, kind: string) => minor === undefined ? "Rate needed"
-    : minor ? `<span class="amount-${kind}">${moneyLabel(minor, currency)}</span>` : "—";
+  const amount = (minor: number, kind: string) => minor ? `<span class="amount-${kind}">${moneyLabel(minor, currency)}</span>` : "—";
   const tripTotals = () => {
     const { repaid } = repaidPurchases(ledger);
-    const values = (minor: (transaction: Transaction) => number) =>
-      sumKnown(payments(item.id).map((transaction) => transactionValueIn(transaction, currency, ledger.quotes, minor(transaction))));
-    const spent = values(({ amount }) => -amount.minor);
-    const cost = values(({ id, amount }) => Math.max(0, -amount.minor - (repaid.get(id) ?? 0)));
+    const spent = totalValueIn(ledger, payments(item.id), currency, ({ amount }) => -amount.minor);
+    const cost = totalValueIn(ledger, payments(item.id), currency, ({ id, amount }) => Math.max(0, -amount.minor - (repaid.get(id) ?? 0)));
     if (spent === cost) return "";
     return totals([["Spent", amount(spent, "expense")],
-      ["Repaid", amount(spent === undefined || cost === undefined ? undefined : spent - cost, "income")], ["Your cost", amount(cost, "expense")]], "trip-amounts");
+      ["Repaid", amount(spent - cost, "income")], ["Your cost", amount(cost, "expense")]], "trip-amounts");
   };
   const editors: Record<OrganizeTab, () => string> = {
     trips: () => holiday

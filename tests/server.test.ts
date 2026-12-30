@@ -20,7 +20,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
-import { ledger, movement, statement, fxQuote, labels, rows } from "./fixtures";
+import { ledger, movement, statement, labels, rows, withRates } from "./fixtures";
 import { loadLedger, undoImport, updateLedger } from "../src/core/storage";
 import { saveBusiness, savePerson } from "../src/core/people";
 
@@ -48,7 +48,7 @@ function signedIn(t: TestContext, base: string, cookie: string) {
   return { cookie, send, fetch: t.mock.method(globalThis, "fetch", send) };
 }
 
-async function fixture(t: TestContext, { signIn = true, loadRates, provider, devUser }: { signIn?: boolean; devUser?: string; loadRates?: (ledger: Ledger) => Promise<Ledger>; provider?: Oidc } = {}) {
+async function fixture(t: TestContext, { signIn = true, loadRates = async (ledger) => withRates(ledger), provider, devUser }: { signIn?: boolean; devUser?: string; loadRates?: (ledger: Ledger) => Promise<Ledger>; provider?: Oidc } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-server-"));
   const staticRoot = join(directory, "public");
   const ledgerPath = (user: string) => join(directory, "users", user, "ledger.sqlite"), databasePath = ledgerPath(username), openStore = (user: string) => openSqlite(ledgerPath(user));
@@ -211,7 +211,7 @@ test("a save whose answer is lost goes again and counts once, even after giving 
   assert.deepEqual(requests.splice(0), ["PATCH 204", "PATCH 412", "GET 200"]);
   assert.deepEqual(await (await signed!.send(url)).json(), saved);
   // The order of a section's parts is no difference.
-  const { sources } = ledger([statement("bank", [movement("paid", "a", -500), movement("other", "a", -100)])]);
+  const { sources } = ledger([statement("bank", [movement("paid", "a", -500, "EUR"), movement("other", "a", -100, "EUR")])]);
   await updateLedger((current) => ({ ...current, sources }));
   requests.length = 0;
   lost = 1;
@@ -229,7 +229,7 @@ test("a save whose answer is lost goes again and counts once, even after giving 
 test("an import travels compressed, and a broken or oversized body is refused", async (t) => {
   const { signed, url, revision } = await fixture(t);
   await loadLedger();
-  const { sources } = ledger([statement("bank", Array.from({ length: 1000 }, (_, i) => movement(`p${i}`, "a", -500 - i)))]);
+  const { sources } = ledger([statement("bank", Array.from({ length: 1000 }, (_, i) => movement(`p${i}`, "a", -500 - i, "EUR")))]);
   let sent = 0;
   signed!.fetch.mock.mockImplementation(async (input, init) => {
     if (init?.method === "PATCH") sent = (init.body as ArrayBuffer).byteLength;
@@ -246,7 +246,7 @@ test("an import travels compressed, and a broken or oversized body is refused", 
 test("payment edits send only changed records and preserve unrelated labels and links", async (t) => {
   const { patch, signed, url } = await fixture(t);
   const label = { category: "expense:groceries", cadence: "once" as const };
-  const sources = ledger([statement("bank", [movement("paid", "a", -500), movement("refund", "a", 100)])]).sources;
+  const sources = ledger([statement("bank", [movement("paid", "a", -500, "EUR"), movement("refund", "a", 100, "EUR")])]).sources;
   const connections = { people: savePerson(emptyLedger(), "Alice Example")[0].connections!.people, transactions: {
     paid: { personId: "" }, refund: { repayments: [{ id: "a", expense: "paid", amount: 100, settled: 100 }] },
   } };
@@ -309,7 +309,7 @@ test("failed SQLite writes leave the shared ledger and revision unchanged", asyn
   db.close();
   t.mock.method(console, "error", () => {});
   const result = await patch({
-    sources: ledger([statement("bank", [movement("fee", "a", -100, "CHF", "fee")])]).sources,
+    sources: ledger([statement("bank", [movement("fee", "a", -100, "EUR", "fee")])]).sources,
     annotations: equipment.annotations,
   });
   assert.equal(result.status, 500);
@@ -421,7 +421,7 @@ test("signing in goes through the provider, opens the user's ledger, and signing
   assert.match(issued, /^__Host-bogwrangler=[\w-]{43}; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
   const session = issued.split(";")[0];
   assert.deepEqual(await (await fetch(base + "/api/session", { headers: { cookie: session } })).json(), { user: username, agents: [] });
-  // Linking payments in different currencies fetches exchange rates, which the app's policy must allow.
+  // Imports fetch exchange rates, which the app's policy must allow.
   const policy = (await fetch(base + "/", { headers: { cookie: session } })).headers.get("Content-Security-Policy")!;
   assert.ok(policy.split(";").find((part) => part.trim().startsWith("connect-src"))!.includes(ratesOrigin), policy);
   assert.equal((await fetch(base + "/login", { headers: { cookie: session }, redirect: "manual" })).status, 303);
@@ -552,9 +552,9 @@ test("the server starts only with a provider, or as a development server without
 test("a downloaded backup restores the whole ledger into another account, and a wrong file changes nothing", async (t) => {
   const { base, url, databasePath, ledgerPath, staticRoot, authPath, openStore, cookieOf, patch, revision } = await fixture(t);
   const bytes = Buffer.from("Date;Amount\n"), id = createHash("sha256").update(bytes).digest("hex");
-  assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100)])]).sources })).status, 204);
+  assert.equal((await patch({ sources: ledger([statement("first", [movement("a", "bank", -100, "EUR")])]).sources })).status, 204);
   assert.equal((await fetch(base + "/api/files", { method: "POST", body: bytes })).status, 204);
-  assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200)])]).sources, annotations: equipment.annotations })).status, 204);
+  assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200, "EUR")])]).sources, annotations: equipment.annotations })).status, 204);
   const store = openStore(username);
   store.saveBanks({ app: { id: "app", key: "SECRET" }, pending: {}, connections: {} });
   const previous = store.previousSources();
@@ -598,7 +598,7 @@ test("a backup replaces a ledger that the server can't read or open, and the old
   const { base, url, databasePath, ledgerPath, staticRoot, authPath, cookieOf, patch } = await fixture(t);
   assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
   const saved = await (await fetch(url)).json(), backup = new Uint8Array(await (await fetch(base + "/api/backup")).arrayBuffer());
-  const bob = { cookie: cookieOf("bob") };
+  const bob = { cookie: cookieOf("bob") }, { token } = await (await fetch(base + "/api/agents/codex", { method: "POST" })).json();
   t.mock.method(console, "error", () => {});
   const db = new DatabaseSync(databasePath);
   db.exec("UPDATE ledger_sections SET data = '[]' WHERE name = 'annotations'");
@@ -610,6 +610,8 @@ test("a backup replaces a ledger that the server can't read or open, and the old
     const answer = await fetch(server + "/api/ledger");
     assert.equal(answer.status, 500);
     assert.match((await answer.json()).error, /^Your ledger can't be read\. Restore a backup under Settings/);
+    const agent = await fetch(server + "/mcp", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" });
+    assert.match((await agent.json()).error, /^Your ledger can't be read\./);
     assert.equal((await realFetch(server + "/api/ledger", { headers: bob })).status, 200, "the other ledgers still open");
     assert.equal((await fetch(server + "/api/backup", { method: "PUT", body: "not a backup" })).status, 422);
     assert.deepEqual(await readFile(databasePath), file, "a wrong file changes nothing");
@@ -654,8 +656,8 @@ test("undo restores the sources from before the last import and refuses to orpha
   const { url, base, revision, patch } = await fixture(t);
   const undo = async () => fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } });
   const asked = () => fetch(base + "/api/sources/undo");
-  const first = statement("first", [movement("out", "bank", -100)]);
-  const second = statement("second", [movement("in", "savings", 100)]);
+  const first = statement("first", [movement("out", "bank", -100, "EUR")]);
+  const second = statement("second", [movement("in", "savings", 100, "EUR")]);
   assert.equal((await undo()).status, 409);
   assert.equal((await asked()).status, 409);
   assert.equal((await patch({ sources: ledger([first]).sources })).status, 204);
@@ -682,7 +684,7 @@ test("an import's original files are kept in the ledger's database, downloadable
   const bytes = Buffer.from("Date;Amount\n2026-01-01;1.00\n"), id = createHash("sha256").update(bytes).digest("hex");
   const save = () => fetch(base + "/api/files", { method: "POST", body: bytes });
   const ids = async () => (await fetch(base + "/api/files")).json();
-  const first = ledger([statement("first", [movement("a", "bank", -100)])]).sources, second = ledger([statement(id, [movement("b", "savings", 100)])]).sources;
+  const first = ledger([statement("first", [movement("a", "bank", -100, "EUR")])]).sources, second = ledger([statement(id, [movement("b", "savings", 100, "EUR")])]).sources;
   second.documents[id].filename = "UBS account 2026-01-01 to 2026-01-31.csv";
   await patch({ sources: first });
   assert.equal((await save()).status, 204);
@@ -700,8 +702,8 @@ test("an import's original files are kept in the ledger's database, downloadable
 test("overlapping imports keep both statements and the original uploaded before the conflict", async (t) => {
   const { base, patch, signed } = await fixture(t);
   const bytes = new TextEncoder().encode("first upload"), id = createHash("sha256").update(bytes).digest("hex");
-  const first = ledger([statement(id, [movement("a", "bank", -100)])]).sources;
-  const second = ledger([statement("second", [movement("b", "savings", 200)])]).sources;
+  const first = ledger([statement(id, [movement("a", "bank", -100, "EUR")])]).sources;
+  const second = ledger([statement("second", [movement("b", "savings", 200, "EUR")])]).sources;
   await loadLedger();
   let uploads = 0;
   signed!.fetch.mock.mockImplementation(async (input, init) => {
@@ -719,7 +721,7 @@ test("undo rejects stale tabs and keeps originals for exactly five earlier impor
   const id = (n: number) => createHash("sha256").update(String(n)).digest("hex");
   const replace = async (n: number) => {
     assert.equal((await fetch(base + "/api/files", { method: "POST", body: String(n) })).status, 204);
-    const { sources } = ledger([statement(id(n), [movement("a", "bank", -100)])]);
+    const { sources } = ledger([statement(id(n), [movement("a", "bank", -100, "EUR")])]);
     assert.equal((await patch({ sources })).status, 204);
   };
   const files = async () => (await fetch(base + "/api/files")).json();
@@ -737,41 +739,8 @@ test("undo rejects stale tabs and keeps originals for exactly five earlier impor
   assert.equal(await (await fetch(`${base}/api/files/${id(1)}`)).text(), "1");
 });
 
-test("rates that failed to load are tried again without another import", async (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
-  const quote = fxQuote("EUR", "CHF", "0.93", "2026-01-06");
-  let online = false;
-  const { url } = await fixture(t, { loadRates: async (data) => online ? { ...data, quotes: [quote] } : data });
-  const quotesAfterTick = async () => {
-    t.mock.timers.tick(5 * 60_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    return (await (await fetch(url)).json()).quotes;
-  };
-  assert.deepEqual(await quotesAfterTick(), []);
-  online = true;
-  assert.deepEqual(await quotesAfterTick(), [quote]);
-});
-
-test("an import is saved before its exchange rates, which follow on their own", async (t) => {
-  const quote = fxQuote("EUR", "CHF", "0.93", "2026-01-06");
-  let release = () => {};
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  let loads = 0;
-  const { url, patch } = await fixture(t, { loadRates: async (data) => { loads++; await held; return { ...data, quotes: [quote] }; } });
-  assert.equal((await patch({ annotations: equipment.annotations })).status, 204);
-  assert.equal(loads, 0);
-  const { sources } = ledger([statement("bank", [movement("paid", "a", -500, "EUR")])]);
-  assert.equal((await patch({ sources })).status, 204);
-  const saved = await (await fetch(url)).json();
-  assert.deepEqual([saved.sources, saved.quotes], [sources, []]);
-  release();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual((await (await fetch(url)).json()).quotes, [quote]);
-});
-
 test("a bank login returns without the session cookie, finishes with it, and keeps its secrets out of the ledger", async (t) => {
-  const quote = fxQuote("CHF", "EUR", "1.07", "2026-01-06");
-  const { base, url, openStore, patch } = await fixture(t, { loadRates: async (data) => ({ ...data, quotes: [quote] }) });
+  const { base, url, openStore, patch } = await fixture(t);
   const [known, personId] = savePerson(emptyLedger(), "Alice Example");
   assert.equal((await patch({ connections: known.connections })).status, 204);
   const send = globalThis.fetch;
@@ -810,7 +779,7 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   // New payments get the known people they name and the rates they need, as an import's do.
   const fetched: Ledger = JSON.parse(saved);
   assert.equal(allTransactions(fetched).length, 1);
-  assert.deepEqual(fetched.quotes, [quote]);
+  assert.deepEqual(fetched.rates, withRates(fetched).rates);
   assert.deepEqual(Object.values(fetched.connections!.transactions), [{ personId }]);
   for (const text of [saved, JSON.stringify(status)]) assert.doesNotMatch(text, /PRIVATE KEY|session-secret/);
   // A fetch is no import to undo.

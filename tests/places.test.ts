@@ -74,7 +74,7 @@ test("payments get a place from the statement, the merchant, their trip, or othe
   assert.equal(where("rent"), undefined);
 
   const totals = placeTotals(data, entries, located, "CHF", () => true);
-  assert.deepEqual(totals.places.map(({ name, value, trip }) => [name, value, trip]), [["Puglia", 9000, 9000], ["Zurich", 5250, 0], ["Pavia", 1500, 0]]);
+  assert.deepEqual(totals.map(({ name, value, trip }) => [name, value, trip]), [["Puglia", 9000, 9000], ["Zurich", 5250, 0], ["Pavia", 1500, 0]]);
   const days = placeDays(data, entries, located, reportingPeriod("2026"), "CHF");
   assert.deepEqual(days.get("2026-01-05")?.map(({ place, value }) => [place.name, value]), [["Zurich", 3250]]);
   assert.equal(days.has("2026-01-20"), false);
@@ -158,7 +158,7 @@ test("a payment labelled Holidays is a trip, an unlabelled one reports as Other,
   const entries = allTransactions(data);
   const located = paymentPlaces(data, entries, new Set());
   assert.equal(located.get("lunch")?.trip, true);
-  const zurich = placeTotals(data, entries, located, "CHF", () => true).places.find(({ name }) => name === "Zurich")!;
+  const zurich = placeTotals(data, entries, located, "CHF", () => true).find(({ name }) => name === "Zurich")!;
   assert.deepEqual([...zurich.categories.keys()], ["expense:other"]);
   for (const name of ["Viaggio a Milano 03/24", "Weekend in Sevilla"]) {
     data.trips = { "trip:a1": name };

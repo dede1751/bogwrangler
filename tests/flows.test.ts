@@ -13,7 +13,7 @@ import { categories, categoryId, isPermanentCategory, removeCategory, reportedOn
 import { subscriptionEnd } from "../src/core/subscriptions";
 import { spendingPace } from "../src/core/spending-pace";
 import { labelPayPal } from "../src/core/imports";
-import { blob, ledger, movement, statement, fxQuote, labels } from "./fixtures";
+import { blob, ledger, movement, statement, labels } from "./fixtures";
 
 test("a fee on the incoming transfer leg stays an expense after removing Bank fees", () => {
   const debit = { ...movement("sent", "bank", -1000), counterpartyAccount: "CH001234567890wallet" };
@@ -45,9 +45,8 @@ test("high confidence transfers count once unless separated, and their fees stay
 test("investment principal transfers on the value date while its fees remain expenses", () => {
   const deposit = { ...movement("deposit", "a", -102), valuedOn: "2026-02-01", fee: { minor: 1, currency: "CHF" } };
   const fee = { ...movement("fee", "a", -12, "CHF", "fee"), valuedOn: "2026-02-01" };
-  const data = ledger([statement("bank", [deposit, fee])]);
+  const data = ledger([statement("bank", [deposit, fee])], { CHFEUR: 0.5 });
   data.annotations = labels(Object.fromEntries(allTransactions(data).map(({ id }) => [id, { category: "expense:investments", cadence: "once" }])));
-  data.quotes = [fxQuote("CHF", "EUR", "0.5")];
 
   const flows = cashFlows(data, monthPeriod("2026-02"), "EUR");
   assert.deepEqual([flows.expenses, flows.transfers], [7, 51]);
@@ -71,13 +70,12 @@ test("an already paired investment payment is counted once", () => {
   assert.deepEqual([flows.income, flows.expenses, flows.transfers], [0, 0, 1000]);
 });
 
-test("cash flows respect inclusive dates, source selection, and missing conversion rates", () => {
+test("cash flows respect inclusive dates, and source selection", () => {
   const row = movement("payment", "a", -100, "EUR", "payment");
   const data = ledger([statement("eur", [row], { source: "intesa" })]);
   assert.equal(cashFlows(data, { from: "2026-01-06", to: "2026-01-31" }, "EUR").expenses, 0);
   assert.equal(cashFlows(data, { from: "2026-01-05", to: "2026-01-05" }, "EUR").expenses, 100);
   assert.equal(cashFlows(data, monthPeriod("2026-01"), "EUR", "ubs").expenses, 0);
-  assert.equal(cashFlows(data, monthPeriod("2026-01"), "CHF").missingRates, 1);
 });
 test("cross-month transfers appear once across all accounts and use the selected account's date", () => {
   const debit = movement("out", "a", -10000, "EUR"),
@@ -113,8 +111,8 @@ test("a transfer fee deducted from the credit is booked once in either reporting
   const period = monthPeriod("2026-01");
   const chf = cashFlows(data, period, "CHF");
   const eur = cashFlows(data, period, "EUR");
-  assert.deepEqual([chf.income, chf.expenses, chf.transfers, chf.missingRates], [0, 150, 14250, 0]);
-  assert.deepEqual([eur.income, eur.expenses, eur.transfers, eur.missingRates], [0, 158, 15000, 0]);
+  assert.deepEqual([chf.income, chf.expenses, chf.transfers], [0, 150, 14250]);
+  assert.deepEqual([eur.income, eur.expenses, eur.transfers], [0, 158, 15000]);
 });
 
 test("periods cover months, leap years, complete years and all time", () => {
@@ -125,8 +123,7 @@ test("periods cover months, leap years, complete years and all time", () => {
 });
 test("converted transfer principal and fee each report once", () => {
   const debit = { ...movement("out", "a", -101), fee: { minor: 1, currency: "CHF" }, counterpartyAccount: "CH001234567890b" };
-  const data = ledger([statement("first", [debit]), statement("second", [movement("in", "b", 100)])]);
-  data.quotes = [fxQuote("CHF", "EUR", "0.5")];
+  const data = ledger([statement("first", [debit]), statement("second", [movement("in", "b", 100)])], { CHFEUR: 0.5 });
   const flows = cashFlows(data, monthPeriod("2026-01"), "EUR");
   assert.equal(flows.transfers, 50);
   assert.equal(flows.expenses, 1);
@@ -201,7 +198,7 @@ test("a recurring payment shows the price its payee charges, which exchange rate
   const data = ledger([statement("chat", [paid("a", "2026-10-20", -2000), paid("b", "2026-11-20", -2000),
     paid("c", "2026-11-21", -1500, { description: "Tool", originalAmount: { minor: -1600, currency: "USD" } })], { period: { from: "2026-10-01", to: "2026-11-30" } })]);
   data.annotations = labels(Object.fromEntries(["a", "b", "c"].map((id) => [id, { category: "expense:subscriptions", cadence: "monthly" as const }])));
-  data.quotes = [fxQuote("EUR", "CHF", "0.93", "2026-10-20"), fxQuote("EUR", "CHF", "0.92", "2026-11-20"), fxQuote("EUR", "CHF", "0.92", "2026-11-21")];
+  data.rates = { EUR: { from: "2026-11-19", values: { CHF: [0.93, 0.92] } } };
   const { rows } = recurringPayments(data, allTransactions(data), new Set(), "CHF", "2026-11-30");
   assert.deepEqual(rows.map(({ name, amount, price }) => [name, amount, price]),
     [["Chat", 1840, { minor: 2000, currency: "EUR" }], ["Tool", 1380, { minor: 1600, currency: "USD" }]]);

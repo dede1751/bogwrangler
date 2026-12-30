@@ -35,7 +35,7 @@ const state: AppState = {
   files: [],
   importMessages: [],
 };
-test("Sankey shows cash flow even when hidden transfers lack exchange rates", () => {
+test("Sankey shows cash flow without the hidden transfers", () => {
   const receipt = { ...movement("receipt", "bank", 1500, "CHF", "payment"), counterparty: '<Employer & "Co">' };
   const funding = (currency: string) => statement(currency, [{ ...movement(currency, `paypal:${currency}`, 5000, currency),
     description: "Versamento generico con carta" }], { source: "paypal" });
@@ -45,13 +45,13 @@ test("Sankey shows cash flow even when hidden transfers lack exchange rates", ()
   const chart = html.match(/<svg class="sankey[\s\S]+?<\/svg>/)?.[0];
   assert.ok(chart);
   assert.match(chart, /&lt;Employer &amp; &quot;Co&quot;&gt;/);
-  assert.doesNotMatch(html, /Internal transfers|Exchange rates needed|Bank \/ card \(unmatched\)/);
+  assert.doesNotMatch(html, /Internal transfers|Bank \/ card \(unmatched\)/);
 
   const summary = renderApp({ ...state, ledger: {
     ...makeLedger([statement("bank", [receipt]), ...statements]), dashboard: { desktop: rows("summary") },
   } });
   assert.match(summary, /<dt>Income<\/dt><dd class="amount-income">CHF\s15\.00<\/dd>/);
-  assert.match(summary, /<dt>Internal transfers<\/dt><dd class="amount-neutral">—<\/dd>/);
+  assert.match(summary, /<dt>Internal transfers<\/dt><dd class="amount-neutral">CHF\s100\.00<\/dd>/);
 
   const transfersOnly = renderApp({ ...state, ledger: { ...makeLedger(statements), dashboard } });
   assert.match(transfersOnly, /No income or expenses in this period\./);
@@ -79,15 +79,15 @@ test("account balances group source currencies and hide zero balances", () => {
   const usd = statement("usd", [], { source: "revolut", currency: "USD" });
   const wise = statement("wise", [], { source: "wise", currency: "EUR" });
   const ubs = statement("ubs", [movement("ubs", "ubs", 123, "CHF")]);
-  const ledger = { ...makeLedger([old, later, extra, eur, usd, wise, ubs]), dashboard: { desktop: rows("balances") } };
+  const ledger = { ...makeLedger([old, later, extra, eur, usd, wise, ubs], { CHFEUR: 1.1 }), dashboard: { desktop: rows("balances") } };
   const app = { ...state, ledger, currency: "EUR", period: "2026-01" };
   const html = renderApp(app);
   const list = html.match(/<ol class="payee-ranking" aria-label="Account balances">[\s\S]+?<\/ol>/)![0].replace(/\s+/g, " ");
-  // Each bank lists its nonzero currencies; without a CHF to EUR rate the total cannot be converted.
-  assert.match(list, /Revolut<\/span><strong>Rate needed<\/strong> <small>CHF\s124\.45 · €4\.56 · 2026-02-28<\/small>/);
-  assert.match(list, /UBS<\/span><strong>Rate needed<\/strong> <small>CHF\s1\.23 · /);
+  // Each bank lists its nonzero currencies beside its total.
+  assert.match(list, /Revolut<\/span><strong>€141\.46<\/strong> <small>CHF\s124\.45 · €4\.56 · 2026-02-28<\/small>/);
+  assert.match(list, /UBS<\/span><strong>€1\.35<\/strong> <small>CHF\s1\.23 · /);
   assert.doesNotMatch(list, /USD|9\.99|Wise/);
-  assert.match(html, /Some need exchange rates/);
+  assert.match(html, /Total · <strong>€142\.81</);
   const filtered = renderApp({ ...app, source: "revolut" });
   assert.doesNotMatch(filtered, /UBS<\/span>/);
 });
@@ -103,7 +103,7 @@ test("cash-flow drilldown renders the transactions behind a selected ribbon", ()
   assert.match(html, /<small>Booking date 2026-01-10<\/small>/);
   // The editor opened from the selection's table is drawn after it, so it opens on top.
   assert.match(html, /<dialog class="flow-dialog"[\s\S]+<dialog class="editor-dialog"[\s\S]+<small>2026-01-08 · [^<]+ · <span class="amount-expense">/);
-  assert.doesNotMatch(html, /Rate needed|>In CHF</);
+  assert.doesNotMatch(html, />In CHF</);
   const chart = html.match(/<svg class="sankey[\s\S]+?<\/svg>/)?.[0] ?? "";
   assert.match(chart, /Income category.*Spending group.*Expense category/s);
   assert.doesNotMatch(chart, /Coffee|Example payer|>Payer<|>Payee</);
@@ -121,21 +121,18 @@ test("cash-flow drilldown renders the transactions behind a selected ribbon", ()
   assert.match(phoneChart, />Coffee</);
 });
 
-test("foreign payments need a rate unless the statement gives the reporting amount", () => {
+test("a foreign payment shows the amount its statement gives, else its converted value", () => {
   const coffee = movement("coffee", "account", -350, "EUR", "payment");
   const wallet = statement("wallet", [movement("credit", "wallet", 1500)]);
-  const euro = makeLedger([statement("statement", [coffee]), wallet]);
+  const euro = makeLedger([statement("statement", [coffee]), wallet], { EURCHF: 0.9 });
   const converted = renderApp({ ...state, ledger: euro, view: "activity" });
   assert.match(converted, /UBS CHF/);
   assert.match(converted, />In CHF</);
-  assert.match(converted, /Rate needed/);
-  const missingRates = renderApp({ ...state, ledger: euro });
-  assert.match(missingRates, /1 movement without an exchange rate/);
+  assert.match(converted, /−€3\.50<small>−CHF\s3\.15<\/small>/);
   coffee.originalAmount = { minor: 325, currency: "CHF" };
   const original = makeLedger([statement("statement", [coffee]), wallet]);
   const originalAmount = renderApp({ ...state, ledger: original, view: "activity" });
   assert.match(originalAmount, /−€3\.50<small>−CHF\s3\.25<\/small>/);
-  assert.doesNotMatch(originalAmount, /Rate needed/);
 });
 
 test("nothing shows as zero before the ledger has loaded", () => {
@@ -565,6 +562,9 @@ test("the menu holds the display choices, Settings and the sign-out, and Setting
   for (const id of ["settings:token:codex", "settings:restore"]) assert.ok(page().includes(`<button id="${id}"`), id);
   assert.match(page({ agents: ["codex"] }), /data-agent="claude"[^>]*>Connect<[\s\S]*data-agent="codex"[^>]*>Replace token…</);
   assert.match(page({ editing: "settings:token:codex" }), /<dialog[\s\S]*Replace the token of Codex\?/);
+  // Each control of the main currencies holds the list it would save, the default first.
+  assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
+  assert.match(page(), /<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
   assert.match(page({ agentCommand: { agent: "claude", command: 'claude --header "Bearer SECRET"' } }), /shown once[\s\S]*value="claude --header &quot;Bearer SECRET&quot;"/);
 });

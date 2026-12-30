@@ -1,7 +1,8 @@
 import { agentIds, agents, type Agent } from "../core/agents";
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
+import { ecbCurrencies } from "../core/fx";
 import { sourceLabels } from "../core/model";
-import { confirmDialog, escape, plural } from "./html";
+import { confirmDialog, escape, option, plural } from "./html";
 
 /** The editor keys of the dialogs, which are their buttons' IDs, so that the focus goes back there. */
 export const replaceToken = "settings:token:", restoreLedger = "settings:restore";
@@ -44,10 +45,23 @@ const agentSetting = (connected: Agent[], made?: AgentCommand) => setting("Agent
 
 const restoreButton = `<button id="${restoreLedger}" class="danger-outline-button">Restore…</button>`;
 
+const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
+/** The main currencies, the default first. Each control holds the codes it would save. */
+function currencySetting(currencies: string[]) {
+  const others = (code: string) => currencies.filter((other) => other !== code);
+  const button = (label: string, code: string, codes: string[]) =>
+    `<button data-currencies="${codes.join(" ")}" data-focus="${label}:${code}" aria-label="${label}: ${code}">${label}</button>`;
+  const add = ecbCurrencies.filter((code) => !currencies.includes(code)).map((code) => option([...currencies, code].join(" "), `${code} · ${currencyNames.of(code)}`));
+  return setting("Main currencies", "", `<select id="add-currency" aria-label="Add a currency" data-searchable><option value="" hidden>Add…</option>${add.join("")}</select>`,
+    `<ul class="agents currencies">${currencies.map((code, index) => `<li><span>${code}<small>${currencyNames.of(code)}${index ? "" : " · default"}</small></span>
+      <div class="source-actions">${index ? button("Make default", code, [code, ...others(code)]) : ""}${currencies.length > 1 ? button("Remove", code, others(code)) : ""}</div></li>`).join("")}</ul>`);
+}
+
 /** What is set once for the whole ledger. One that didn't load, so without `payments`, can only be replaced. */
-export const settingsPage = (payments?: number, banks?: BankStatus, connected: Agent[] = [], made?: AgentCommand) => payments === undefined ? `<section class="settings">${setting("Backup", "", restoreButton)}</section>` : `<section class="settings">
+export const settingsPage = (currencies: string[], payments?: number, banks?: BankStatus, connected: Agent[] = [], made?: AgentCommand) => payments === undefined ? `<section class="settings">${setting("Backup", "", restoreButton)}</section>` : `<section class="settings">
   ${banks ? bankSetting(banks) : ""}
   ${agentSetting(connected, made)}
+  ${currencySetting(currencies)}
   ${setting("Backup", plural(payments, "payment"), `<button id="download-backup">Download</button>${restoreButton}`)}</section>`;
 
 /** Asks before a new agent token ends the one before, or a backup replaces the ledger. */

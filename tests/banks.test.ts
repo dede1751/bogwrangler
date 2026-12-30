@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { withRates } from "./fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { BankError, createBanks, type BankState } from "../scripts/banks";
 import { daysLeft } from "../src/core/banks";
@@ -19,7 +20,7 @@ const row = (entry_reference: string, amount: string, day: string, more: Partial
 });
 const feed = (bank: Feed["bank"], transactions: ApiTransaction[], more: Partial<Feed> = {}): Feed => ({ bank, day: "2026-12-22", transactions, balances: [], ...more });
 const balance = (amount: string, balance_type: string) => [{ balance_type, balance_amount: { currency: "EUR", amount } }];
-const withSources = (sources: Blob): Ledger => validateLedger({ ...emptyLedger(), sources });
+const withSources = (sources: Blob): Ledger => validateLedger(withRates({ ...emptyLedger(), currencies: ["CHF"], sources }, { EURCHF: 0.92 }));
 async function file(filename: string, text: string) {
   const [{ result }] = await parseAll([{ filename, id: filename, bytes: new TextEncoder().encode(text) }]);
   if (result instanceof Error) throw result;
@@ -222,8 +223,7 @@ test("failed fetches wait longer when the bank limits them, and an ended login s
 test("a card payment in the reporting currency counts what you paid, from the bank's own rate", () => {
   const paid = (rate: string) => withSources(addFeed(emptyBlob(), feed("revolut", [row("a", "-20.00", "2026-12-21", { bank_transaction_code: { code: "CARD_PAYMENT" },
     remittance_information: ["Example Shop"], exchange_rate: { exchange_rate: rate } })])));
-  const quotes = [{ base: "EUR", quote: "CHF", requestedDate: "2026-12-21", rateDate: "2026-12-21", rate: "0.92", provider: "test" }];
-  const value = (rate: string) => transactionValueIn(allTransactions(paid(rate))[0], "CHF", quotes);
+  const value = (rate: string) => transactionValueIn(paid(rate), allTransactions(paid(rate))[0], "CHF");
   assert.equal(value("0.9123456789012345"), -1824);
   assert.equal(value("1.1712"), -1840); // paid in some other currency
 });

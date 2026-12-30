@@ -1,12 +1,12 @@
 import { isRecord, isSourceId, isTransactionKey, type Ledger } from "./model";
 import { isDashboardLayouts, isWidgetOptions } from "./dashboard";
-import { daysBetween, isDate } from "./dates";
+import { isDate } from "./dates";
 import { allTransactions, editedKeys, transactionById } from "./ledger";
 import { addStatements, isFormat, type Blob } from "./sources";
 import { isNamed, validateConnections } from "./people";
 import { internalTransactionIds, isTransferRule } from "./transfers";
 import { annotationValidator, isCategoryId, isCategoryIcon, isDirection, isSpendingGroup, mergeAnnotations, transactionDescriptionLimit } from "./categories";
-import { isRate } from "./money";
+import { ecbCurrencies } from "./fx";
 
 const string = (value: unknown): value is string => typeof value === "string";
 const currency = (value: unknown) => string(value) && /^[A-Z]{3}$/.test(value);
@@ -18,7 +18,7 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 export function validateLedger(data: unknown): Ledger {
-  check(isRecord(data) && data.schemaVersion === 2 && Array.isArray(data.quotes) &&
+  check(isRecord(data) && data.schemaVersion === 2 &&
     isRecord(data.transferDecisions) && optional(data.dashboard, isDashboardLayouts) && optional(data.dashboardOptions, isWidgetOptions), "Invalid ledger schema");
   check(optional(data.trips, (trips) => isRecord(trips) && Object.entries(trips).every(([id, name]) =>
     /^trip:[a-f0-9]{1,16}$/.test(id) && string(name) && name.trim() !== "" && name.length <= 100)), "Invalid trips");
@@ -55,10 +55,13 @@ export function validateLedger(data: unknown): Ledger {
       isRecord(balance) && Number.isSafeInteger(balance.amount) && Array.isArray(balance.documents) && balance.documents.length > 0 &&
       balance.documents.every((id) => exists(documents, id)), "Invalid source balance");
   check(Object.entries(aliases).every(([from, to]) => isTransactionKey(from) && isTransactionKey(to)), "Invalid source alias");
-  for (const q of data.quotes)
-    check(isRecord(q) && currency(q.base) && currency(q.quote) && isDate(q.requestedDate) && isDate(q.rateDate) &&
-      q.rateDate <= q.requestedDate && daysBetween(q.rateDate, q.requestedDate) <= 7 &&
-      isRate(q.rate) && string(q.provider), "Invalid FX quote");
+  const { currencies, rates } = data;
+  check(Array.isArray(currencies) && currencies.length > 0 && new Set(currencies).size === currencies.length &&
+    currencies.every((code) => ecbCurrencies.includes(code)), "Invalid main currencies");
+  check(isRecord(rates) && Object.values(rates).every((history) => isRecord(history) && isDate(history.from) && isRecord(history.values) &&
+    Object.values(history.values).every((days) => Array.isArray(days) && days.every((rate) => typeof rate === "number" && rate > 0))), "Invalid exchange rates");
+  for (const { currency } of Object.values(accounts as Ledger["sources"]["accounts"])) for (const main of currencies)
+    check(main === currency || (rates as Ledger["rates"])[currency]?.values[main]?.length, `There are no exchange rates from ${currency} to ${main}.`);
   check(Object.values(data.transferDecisions).every(oneOf("confirmed", "rejected")), "Invalid transfer decision");
   check(optional(data.transferLinks, (links) => isRecord(links) && Object.entries(links).every(([debit, credit]) =>
     isTransactionKey(debit) && isTransactionKey(credit))), "Invalid transfer link");

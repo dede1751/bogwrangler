@@ -1,7 +1,6 @@
 import type { Money, Transaction } from "../core/model";
 import { transactionDate } from "../core/dates";
 import { format } from "../core/money";
-import { reportingCurrencies } from "../core/fx";
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 /** A bar length from 0 to 1 by square root, so one large amount does not shrink every other bar to nothing. */
@@ -112,8 +111,8 @@ export const detailDialog = (kind: "organize" | "source", name: string, detail: 
 /** A page header's filter, whose ID is its label in lower case. */
 export const filterSelect = (label: string, options: string) =>
   `<label><span class="visually-hidden">${label}</span><select id="${label.toLowerCase()}" aria-label="${label}">${options}</select></label>`;
-export const currencySelector = (currency: string) =>
-  filterSelect("Currency", reportingCurrencies.map((code) => option(code, code, code === currency)).join(""));
+export const currencySelector = (currencies: string[], currency: string) =>
+  filterSelect("Currency", currencies.map((code) => option(code, code, code === currency)).join(""));
 
 export const icon = (shapes: string, size = 20, stroke = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;

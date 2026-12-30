@@ -16,7 +16,6 @@ import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
 import { monthRange, today, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
-import { sumKnown } from "../core/money";
 import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, sectionHeading, segmented, statementText, tip, totals } from "./html";
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
@@ -125,7 +124,8 @@ export function setWidgetChoice(state: AppState, id: DashboardWidget, value: str
 }
 
 export function renderApp(state: AppState, logo: string): string {
-  const { ledger, view, currency } = state;
+  const { ledger, view } = state;
+  const currency = ledger.currencies.includes(state.currency) ? state.currency : ledger.currencies[0];
   hideAmounts(state.hideAmounts);
   const period = reportingPeriod(state.period);
   const transactions = allTransactions(ledger);
@@ -147,9 +147,8 @@ export function renderApp(state: AppState, logo: string): string {
     const showConversion = !draft && rows.some(({ amount }) => amount.currency !== currency);
     return `<div class="transaction-list" role="region" aria-label="${draft ? "New transactions" : "Transactions"}" tabindex="0"><table class="transaction-table"><thead><tr><th>Date / account</th><th>Description</th><th>Category</th><th class="number">Amount</th>${showConversion ? `<th class="number converted-amount">In ${currency}</th>` : ""}${showAllocation ? `<th class="number">Counted · ${currency}</th>` : ""}</tr></thead><tbody>
       ${rows.map((transaction) => {
-        const value = showConversion ? transactionValueIn(transaction, currency, ledger.quotes) : undefined;
-        const converted = value === undefined ? "Rate needed" : moneyLabel(value, currency);
-        const counted = showAllocation ? allocations?.get(transaction.id) ?? transactionValueIn(transaction, currency, ledger.quotes) : undefined;
+        const value = draft ? 0 : transactionValueIn(ledger, transaction, currency); // a draft's rates load when it is saved
+        const converted = moneyLabel(value, currency);
         const paired = internal.has(transaction.id);
         const category = !paired ? annotationToggle(data, transaction, Boolean(draft))
           : draft ? "Internal transfer" : editorButton(transaction, "Internal transfer", [], undefined, "Open");
@@ -159,7 +158,7 @@ export function renderApp(state: AppState, logo: string): string {
           <td class="number posted-amount amount-${directionOf(transaction)}">${amountLabel(transaction.amount)}${
             showConversion && transaction.amount.currency !== currency ? `<small>${converted}</small>` : ""}</td>
           ${showConversion ? `<td class="number converted-amount">${converted}</td>` : ""}
-          ${showAllocation ? `<td class="number supplemental-amount${allocations?.has(transaction.id) ? "" : " counted-whole"}" data-label="Counted · ${currency}">${counted === undefined ? "Rate needed" : moneyLabel(Math.abs(counted), currency)}</td>` : ""}</tr>`;
+          ${showAllocation ? `<td class="number supplemental-amount${allocations?.has(transaction.id) ? "" : " counted-whole"}" data-label="Counted · ${currency}">${moneyLabel(Math.abs(allocations?.get(transaction.id) ?? value), currency)}</td>` : ""}</tr>`;
       }).join("")}</tbody></table></div>`;
   }
 
@@ -222,16 +221,7 @@ export function renderApp(state: AppState, logo: string): string {
     const flows = cashFlows(ledger, period, currency, state.source, state.basis, { ...flowData, onExpense: sunburstData?.onExpense });
     // What the Cash flow card draws and opens: all time has hundreds of payees, too many for one column.
     const drawnFlows = lazy(() => condensed ? flows : groupSmallParties(flows));
-    const cashMissing = flows.missingIncomeRates + flows.missingExpenseRates;
-    const summary = [
-      ["Income", flows.income, "income", !flows.missingIncomeRates],
-      ["Expenses", flows.expenses, "expense", !flows.missingExpenseRates],
-      ["Net cash flow", flows.income - flows.expenses, flows.income < flows.expenses ? "expense" : "income", !cashMissing],
-      ["Internal transfers", flows.transfers, "neutral", !flows.missingTransferRates],
-    ] as const;
     const detailsWidget = state.flowWidget ?? "sankey";
-    const expenseComplete = flows.missingExpenseRates === 0;
-    const sunburstComplete = sunburstDirection === "income" ? flows.missingIncomeRates === 0 : expenseComplete;
     const latest = () => cached("latest", [state.source], () => latestDate(ledger, state.source));
     // Year-based widgets use the selected year, or the whole history when no period is selected.
     const year = state.period.slice(0, 4);
@@ -254,8 +244,7 @@ export function renderApp(state: AppState, logo: string): string {
     // Groups come from the whole ledger's places, so a town stays in the same area whichever period is shown.
     const order = () => cached("place order", [], () => placeOrder(placed()));
     const groupsAt = (level: PlaceLevel) => cached("place groups", [level], () => placeGroups(order(), level));
-    const totalsAt = (level: PlaceLevel) => cached("place totals", [...filters, level], () => groupTotals(places().places, level, groupsAt(level)));
-    const placeRateNote = () => places().missing ? empty(`Exchange rates needed for ${plural(places().missing, "payment")}.`) : "";
+    const totalsAt = (level: PlaceLevel) => cached("place totals", [...filters, level], () => groupTotals(places(), level, groupsAt(level)));
     // The map shows every level as it zooms, so any of them can open details.
     const mapLevels = () => mapZoomLevels.map(([level]): [PlaceLevel, PlaceTotal[]] => [level, totalsAt(level)]);
     // The calendar shows the selected year, or the latest year with a known place.
@@ -268,22 +257,19 @@ export function renderApp(state: AppState, logo: string): string {
       placeDays(ledger, sourceTransactions(), placed(), reportingPeriod(calendarYear()), currency));
     const dayChoices = () => [...days()].map(([date, spots]) => ({
       id: `day:${date}`, name: `${dayLabel(date)} · ${spots.map(({ place }) => place.name).join(", ")}`,
-      value: sumKnown(spots.map(({ value }) => value)), transactionIds: spots.flatMap(({ transactionIds }) => transactionIds),
+      value: spots.reduce((sum, { value }) => sum + value, 0), transactionIds: spots.flatMap(({ transactionIds }) => transactionIds),
     }));
     const flowBased = ["sankey", "expenses", "payees", "sunburst", "visits"].includes(detailsWidget);
-    const detailComplete = detailsWidget === "sankey" ? cashMissing === 0 : detailsWidget === "sunburst" ? sunburstComplete : !flowBased || expenseComplete;
-    const payees = expenseComplete && visible.has("payees") ? topPayees(flows) : [];
+    const payees = visible.has("payees") ? topPayees(flows) : [];
     // What each widget's selections open; the other widgets select cash-flow links.
     const choices: Partial<Record<DashboardWidget, () => (Selectable | FlowLink)[]>> = {
       sankey: () => drawnFlows().links, payees: () => payees, sunburst: () => flatten(wedges()), trips, recurring: () => reference() ? recurring().rows : [],
       people: peopleRows, shared, visits: () => visits().rows, map: () => mapLevels().flatMap(([, totals]) => totals), places: () => totalsAt(placesLevel), calendar: dayChoices,
     };
-    const selection = !editor && state.flowSelection && detailComplete && visible.has(detailsWidget)
+    const selection = !editor && state.flowSelection && visible.has(detailsWidget)
       ? (choices[detailsWidget]?.() ?? flows.links).find(link => link.id === state.flowSelection) : undefined;
     const selectedIn = (widget: DashboardWidget) => detailsWidget === widget ? selection?.id ?? "" : "";
 
-    const missing = visible.has("summary") ? flows.missingRates : visible.has("sankey") ? cashMissing + flows.missingInvestmentRates
-      : visible.has("expenses") || visible.has("payees") ? flows.missingExpenseRates : 0;
     const details = () => {
       if (!selection) return "";
       const names = new Map(drawnFlows().nodes.map(node => [node.id, node.label]));
@@ -293,7 +279,7 @@ export function renderApp(state: AppState, logo: string): string {
       const title = "name" in selection ? escape(selection.name)
         : `${escape(names.get(selection.from))} → ${escape(names.get(selection.to))}`;
       return `<dialog class="flow-dialog" id="flow-details" aria-labelledby="flow-details-title">
-        <div class="editor-heading"><h2 id="flow-details-title">${title}</h2><small>${["trips", "shared"].includes(detailsWidget) ? "Your cost " : ""}${selection.value === undefined ? "Rate needed" : moneyLabel(selection.value, currency)} · ${plural(ids.size, "transaction")}</small></div>
+        <div class="editor-heading"><h2 id="flow-details-title">${title}</h2><small>${["trips", "shared"].includes(detailsWidget) ? "Your cost " : ""}${moneyLabel(selection.value, currency)} · ${plural(ids.size, "transaction")}</small></div>
         <div class="flow-dialog-body" data-scroll="selection:${title}">${table(shown, flowBased ? flows.allocations : undefined)}
           ${buttons}</div>
         <div class="dialog-actions"><button type="button" id="clear-flow" autofocus>Close</button></div>
@@ -305,14 +291,13 @@ export function renderApp(state: AppState, logo: string): string {
     const paceCategories = visible.has("pace") ? categories(ledger, "expense").filter(({ id }) => id !== "expense:investments") : [];
     const paceCategory = paceCategories.find(category => category.id === widgetChoice(state, "pace"))?.id ?? "";
     const monthlyPeriod = state.period.length === 7;
-    const unavailable = empty("Exchange rates needed.");
     const widgets = {
-      summary: () => totals(summary.map(([label, value, kind, complete]) =>
-        [label, complete ? moneyLabel(value, currency, flows.missingIncomeRates ? undefined : flows.income) : "—", kind])) + (editor ? "" : countingSwitches()),
-      expenses: (width: WidgetWidth) => expenseComplete
-        ? expenseTreemap(flows, currency, selectedIn("expenses"),
-          compact ? 360 : { column: 550, wide: 900, row: 1300 }[width])
-        : unavailable,
+      summary: () => {
+        const { income, expenses, transfers } = flows, money = (minor: number) => moneyLabel(minor, currency, income);
+        return totals([["Income", money(income), "income"], ["Expenses", money(expenses), "expense"], ["Net cash flow", money(income - expenses), income < expenses ? "expense" : "income"],
+          ["Internal transfers", money(transfers), "neutral"]]) + (editor ? "" : countingSwitches());
+      },
+      expenses: (width: WidgetWidth) => expenseTreemap(flows, currency, selectedIn("expenses"), compact ? 360 : { column: 550, wide: 900, row: 1300 }[width]),
       monthly: () => monthlySpending(months(), state.period, currency),
       pace: () => {
         const args = [paceCategory, today(), ledger, currency, state.source, state.basis, flowData] as const;
@@ -321,12 +306,11 @@ export function renderApp(state: AppState, logo: string): string {
           : empty("Choose a month or a year to compare spending.");
       },
       comparison: () => monthlySpending(months(), state.period, currency, true),
-      payees: () => expenseComplete ? rankedPayees(payees, currency, selectedIn("payees"), flows.expenses) : unavailable,
+      payees: () => rankedPayees(payees, currency, selectedIn("payees"), flows.expenses),
       people: () => peopleCashFlow(peopleRows(), currency, selectedIn("people")),
       shared: () => sharedExpenses(shared(), currency, selectedIn("shared")),
       balances: () => accountBalances(ledger, currency, state.source),
-      sunburst: () => sunburstComplete
-        ? sunburst(wedges(), currency, selectedIn("sunburst"), sunburstDirection) : unavailable,
+      sunburst: () => sunburst(wedges(), currency, selectedIn("sunburst"), sunburstDirection),
       history: () => {
         const end = latest().slice(0, 7);
         const firstStatement = coverage(ledger, state.source).map(({ from }) => from).sort()[0]?.slice(0, 7);
@@ -347,12 +331,10 @@ export function renderApp(state: AppState, logo: string): string {
       trips: () => tripsList(trips(), currency, selectedIn("trips")),
       recurring: () => reference() ? recurringList(recurring(), reference(), currency, selectedIn("recurring"), averageIncome(months()))
         : empty("No payments yet."),
-      map: (width: WidgetWidth) => placesMap(places().places, cached("map bubbles", filters, () => mapBubbles(mapLevels())), compact ? "compact" : width, currency, selectedIn("map")) + placeRateNote(),
-      places: () => topPlaces(totalsAt(placesLevel), categoryIndex(ledger), currency, selectedIn("places")) + placeRateNote(),
+      map: (width: WidgetWidth) => placesMap(places(), cached("map bubbles", filters, () => mapBubbles(mapLevels())), compact ? "compact" : width, currency, selectedIn("map")),
+      places: () => topPlaces(totalsAt(placesLevel), categoryIndex(ledger), currency, selectedIn("places")),
       calendar: () => placeCalendar(days(), calendarYear(), state.period.slice(5), currency, selectedIn("calendar"), calendarLevel, compact, groupsAt(calendarLevel)),
-      sankey: (width: WidgetWidth) => cashMissing === 0
-        ? sankey(drawnFlows(), currency, selectedIn("sankey"), condensed, compact || width === "column", !compact && width === "wide")
-        : unavailable,
+      sankey: (width: WidgetWidth) => sankey(drawnFlows(), currency, selectedIn("sankey"), condensed, compact || width === "column", !compact && width === "wide"),
     };
     const choiceSelect = (id: DashboardWidget, label: string, options: readonly (readonly [string, string])[], current: string) =>
       `<select data-widget-choice="${id}" data-focus="choice:${id}" aria-label="${escape(label)}">${options.map(([value, text]) =>
@@ -392,7 +374,6 @@ export function renderApp(state: AppState, logo: string): string {
     };
     const cards = layout.map(renderWidget).join("");
     return `<div class="dashboard${editor ? " dashboard-editing" : ""}">
-      ${!editor && missing ? `<small>${plural(missing, "movement")} without an exchange rate yet.</small>` : ""}
       ${editor ? dashboardEditBar(profile, layout, state.notice) : ""}
       ${editor || layout.some(({ id }) => id === "summary") ? "" : countingSwitches()}
       <div class="dashboard-workspace${editor ? compact ? " layout-phone" : " layout-desktop" : ""}">
@@ -493,7 +474,7 @@ export function renderApp(state: AppState, logo: string): string {
   const statements = () => sourcesPage(ledger, state.banks, state.files,
     transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport && state.undo ? undoDialog(state.undo) : "");
   const payments = state.loading ? undefined : transactions.length;
-  const settings = () => settingsPage(payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
+  const settings = () => settingsPage(ledger.currencies, payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
 
   const currentMonth = today().slice(0, 7);
   const covered = coverage(ledger);
@@ -507,7 +488,7 @@ export function renderApp(state: AppState, logo: string): string {
     ${periodPicker(state.period, firstMonth, lastMonth, currentMonth)}
     ${filterSelect("Source", `<option value="" data-short="Source">All sources</option>${sources.map(({ id, label }) =>
       option(id, label, state.source === id, `data-short="${shortSources[id]}"`)).join("")}`)}
-    ${currencySelector(currency)}
+    ${currencySelector(ledger.currencies, currency)}
   </div>`;
   const editor = view === "flow" ? state.dashboardEdit : undefined;
   const hint = `<small class="page-hint"><span class="layout-drag-hint">Drag a widget to move it${editor?.profile === "desktop" ? " and drag a side handle to resize it" : ""}.</span><span class="layout-touch-hint">Touch and hold a widget to move it.</span></small>`;

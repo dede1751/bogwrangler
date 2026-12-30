@@ -1,8 +1,7 @@
 import { widgetTitles, type DashboardProfile, type DashboardWidget, type WidgetOptions, type WidgetPlacement } from "../core/dashboard";
 import { byGroup, expenseGroups, orderByAmount, type CashFlows, type Item, type topPayees } from "../core/flows";
 import { daysBetween, monthRange, shift, transactionDate } from "../core/dates";
-import { sumKnown } from "../core/money";
-import { balanceValueIn } from "../core/fx";
+import { valueIn } from "../core/fx";
 import { spentBy, type spendingPace, type YearPace, type yearlyPace } from "../core/spending-pace";
 import { monthPeriod } from "../core/period";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
@@ -71,15 +70,13 @@ export function rankedPayees(payees: ReturnType<typeof topPayees>, currency: str
 
 export function peopleCashFlow(rows: ReturnType<typeof peopleList>, currency: string, selected: string) {
   if (!rows.length) return empty("No payments linked to people in this period.");
-  if (rows.some(({ paid, received }) => paid === undefined || received === undefined)) return empty("Exchange rates needed.");
-  const max = Math.max(...rows.map(({ paid, received }) => paid! + received!));
-  const [paid, received] = [rows.reduce((sum, row) => sum + row.paid!, 0), rows.reduce((sum, row) => sum + row.received!, 0)];
+  const max = Math.max(...rows.map(({ paid, received }) => paid + received));
+  const [paid, received] = [rows.reduce((sum, row) => sum + row.paid, 0), rows.reduce((sum, row) => sum + row.received, 0)];
   // Hidden amounts are shares of all money that went either way.
   const base = paid + received;
   return `${caption(rows.length === 1 ? "1 person" : `${rows.length} people`, `Paid <strong class="amount-expense">${moneyLabel(paid, currency, base)}</strong>
       · Received <strong class="amount-income">${moneyLabel(received, currency, base)}</strong>`)}
-    ${ranking("People cash flow", selected, rows.map(({ id, name, ...row }) => {
-      const [out, back] = [row.paid!, row.received!];
+    ${ranking("People cash flow", selected, rows.map(({ id, name, paid: out, received: back }) => {
       const detail = [out ? `Paid ${plain(out, currency, base)}` : "", back ? `Received ${plain(back, currency, base)}` : ""].filter(Boolean);
       return { id, name: escape(name), amount: moneyLabel(out + back, currency, base), more: `<small>${escape(detail.join(" · "))}</small>
         <span class="payee-meter segment-meter" aria-hidden="true" style="width:${100 * rootShare(out + back, max)}%">${[["expense", out], ["income", back]].map(([kind, value]) =>
@@ -88,18 +85,17 @@ export function peopleCashFlow(rows: ReturnType<typeof peopleList>, currency: st
     ${legend([{ name: "You paid", color: "var(--expense)" }, { name: "You received", color: "var(--income)" }])}`;
 }
 
-/** The latest statement balance of each bank, converted to the reporting currency where a rate is known. */
+/** The latest statement balance of each bank, in one currency. */
 export function accountBalances(ledger: Ledger, currency: string, source: SourceId | "") {
   const accounts = accountIndex(ledger);
-  const banks = new Map<string, { native: Map<string, number>; date: string; value: number | undefined; investment?: string }>();
+  const banks = new Map<string, { native: Map<string, number>; date: string; value: number; investment?: string }>();
   for (const { accountId, amount, date } of latestBalances(ledger)) {
     const bank = accounts.get(accountId)!.source;
     if (source && source !== bank) continue;
     const row = banks.get(bank) ?? { native: new Map(), date, value: 0 };
     row.native.set(amount.currency, (row.native.get(amount.currency) ?? 0) + amount.minor);
     row.date = date > row.date ? date : row.date;
-    const converted = balanceValueIn(amount, date, currency, ledger.quotes);
-    row.value = row.value === undefined || converted === undefined ? undefined : row.value + converted;
+    row.value += valueIn(ledger, amount, date, currency);
     banks.set(bank, row);
   }
   // Investment accounts without statements show what was paid into them.
@@ -111,15 +107,15 @@ export function accountBalances(ledger: Ledger, currency: string, source: Source
     banks.set(holding.id, { native, date: transactionDate(paid.at(-1)!), value: contributed(ledger, holding, currency, undefined, source), investment: holding.label });
   }
   const rows = [...banks].filter(([, { native }]) => [...native.values()].some(Boolean))
-    .sort((a, b) => (b[1].value ?? 0) - (a[1].value ?? 0));
+    .sort((a, b) => b[1].value - a[1].value);
   if (!rows.length) return empty("No nonzero balances.");
-  const max = Math.max(...rows.map(([, { value }]) => Math.abs(value ?? 0)), 1);
-  const total = sumKnown(rows.map(([, { value }]) => value));
-  // Hidden balances are shares of the total, when it is known and positive.
-  const base = total !== undefined && total > 0 ? total : undefined;
-  return `${caption("Latest statements", total === undefined ? "Some need exchange rates" : `Total · <strong>${moneyLabel(total, currency)}</strong>`)}
+  const max = Math.max(...rows.map(([, { value }]) => Math.abs(value)), 1);
+  const total = rows.reduce((sum, [, { value }]) => sum + value, 0);
+  // Hidden balances are shares of the total, when it is positive.
+  const base = total > 0 ? total : undefined;
+  return `${caption("Latest statements", `Total · <strong>${moneyLabel(total, currency)}</strong>`)}
     <ol class="payee-ranking" aria-label="Account balances">${rows.map(([bank, { native, date, value, investment }]) => `<li><div class="payee-row">
-      <span class="payee-name">${escape(investment ?? sourceLabels[bank as SourceId])}${investment ? '<small class="row-tag investment-tag">Investment</small>' : ""}</span><strong${value !== undefined && value < 0 ? ' class="amount-expense"' : ""}>${value === undefined ? "Rate needed" : moneyLabel(value, currency, base)}</strong>
+      <span class="payee-name">${escape(investment ?? sourceLabels[bank as SourceId])}${investment ? '<small class="row-tag investment-tag">Investment</small>' : ""}</span><strong${value < 0 ? ' class="amount-expense"' : ""}>${moneyLabel(value, currency, base)}</strong>
       <small>${investment ? "Paid in · " : ""}${[...native].filter(([, minor]) => minor).map(([code, minor]) => moneyLabel(minor, code)).join(" · ")} · ${investment ? "last " : ""}${escape(date)}</small>
       ${value ? meter(Math.abs(value) / max) : ""}
     </div></li>`).join("")}</ol>`;
@@ -127,26 +123,24 @@ export function accountBalances(ledger: Ledger, currency: string, source: Source
 
 export function sharedExpenses(rows: ReturnType<typeof sharedRows>, currency: string, selected: string) {
   if (!rows.length) return empty("No shared expenses in this period.");
-  const max = rows.reduce((largest, { afterRefund }) => Math.max(largest, afterRefund ?? 0), 1);
+  const max = rows.reduce((largest, { afterRefund }) => Math.max(largest, afterRefund), 1);
   return ranking("Shared expenses", selected, rows.map(({ id, name, date, contributors, paid, afterRefund, value }) => {
-      const amounts = paid !== undefined && afterRefund !== undefined && value !== undefined
-        ? { paid, refund: paid - afterRefund, repaid: afterRefund - value, cost: value } : undefined;
+      const refund = paid - afterRefund, repaid = afterRefund - value;
       // Hidden amounts are shares of what you paid.
       const money = (minor: number) => plain(minor, currency, paid);
-      const card = tip(amounts ? {
+      const card = tip({
         title: name, sub: `With ${contributors}`,
-        rows: [["You paid", money(amounts.paid)], ...amounts.refund ? [["Refunded", `−${money(amounts.refund)}`] as const] : [],
-          ["Repaid to you", `−${money(amounts.repaid)}`, "var(--income)"]],
-        total: ["Your cost", money(amounts.cost)],
-      } : { title: name, sub: `With ${contributors}`, note: "Needs an exchange rate." });
+        rows: [["You paid", money(paid)], ...refund ? [["Refunded", `−${money(refund)}`] as const] : [], ["Repaid to you", `−${money(repaid)}`, "var(--income)"]],
+        total: ["Your cost", money(value)],
+      });
       return {
         id, name: escape(name), attributes: card, className: "shared-row",
-        amount: amounts?.cost === 0 ? "—" : `<span class="amount-expense">${amounts ? escape(money(amounts.cost)) : "Rate needed"}</span>`,
-        more: `<small>${date}</small>${amounts?.repaid ? `<small class="amount-income">${escape(money(amounts.repaid))} repaid</small>` : ""}
-        ${amounts ? `<span class="shared-flow-meter" aria-hidden="true">
-          <i class="amount-expense" style="width:${100 * (amounts.repaid + amounts.cost) / max}%"></i>
-          <i class="amount-income" style="width:${100 * amounts.repaid / max}%"></i>
-        </span>` : ""}`,
+        amount: value ? `<span class="amount-expense">${escape(money(value))}</span>` : "—",
+        more: `<small>${date}</small>${repaid ? `<small class="amount-income">${escape(money(repaid))} repaid</small>` : ""}
+        <span class="shared-flow-meter" aria-hidden="true">
+          <i class="amount-expense" style="width:${100 * afterRefund / max}%"></i>
+          <i class="amount-income" style="width:${100 * repaid / max}%"></i>
+        </span>`,
       };
     }), "compact-ranking shared-expenses");
 }
@@ -215,8 +209,8 @@ function spreadLabels(tops: number[], gap: number) {
 const dayMonth = (date: string) => `${Number(date.slice(8))} ${monthName(date)}`;
 
 /** A year's spending day by day, with a line named after each earlier year beside it. */
-export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<typeof yearlyPace>, currency: string) {
-  if (!selected) return empty(missing.includes(year) ? "Exchange rates needed for this selection." : "No statement coverage for this selection.");
+export function yearPaceChart({ selected, earlier }: ReturnType<typeof yearlyPace>, currency: string) {
+  if (!selected) return empty("No statement coverage for this selection.");
   const lines = [selected, ...earlier].map((line, index) => ({
     line, style: ["current", "previous"][index] ?? "older", color: ["var(--income)", "var(--expense)"][index] ?? "var(--muted)",
   }));
@@ -243,7 +237,7 @@ export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<t
   const comparison = last ? comparedWith(spent, spentBy(last, selected.through), last.year, `Same as ${last.year}`) : "";
   const span = [selected.from.endsWith("-01-01") ? "" : `From ${dayMonth(selected.from)}`, selected.through.endsWith("-12-31") ? "" : `Through ${dayMonth(selected.through)}`]
     .filter(Boolean).join(" · ") || "Full year";
-  return `${caption(`${span}${comparison}${missing.length ? ` · ${missing.join(", ")} without exchange rates` : ""}`,
+  return `${caption(span + comparison,
       `<strong>${moneyLabel(spent, currency, base)}</strong>${amountsHidden() && base ? ` of ${last.year}` : ""}`)}
     <div class="trend-chart pace-chart year-pace">
       ${grid(scaleLabels(step, base))}
@@ -252,7 +246,7 @@ export function yearPaceChart({ year, selected, earlier, missing }: ReturnType<t
           ${[...lines].reverse().map(({ line, style, color }) => `<polyline class="pace-${style}" style="--series:${color}" vector-effect="non-scaling-stroke" points="${points(line)}"/>`).join("")}
         </svg>
         ${lines.map(({ line, color }, index) => `<strong class="year-label${ends[index].side}" aria-hidden="true" style="left:${ends[index].left.toFixed(1)}%;top:${ends[index].top.toFixed(1)}%;color:${color}">${line.year}</strong>`).join("")}
-        ${monthRange(`${year}-01`, `${year}-12`).map((month, index) => {
+        ${monthRange(`${selected.year}-01`, `${selected.year}-12`).map((month, index) => {
           const { from, to } = monthPeriod(month);
           // The month in progress compares every year up to the same day.
           const day = selected.through >= from && selected.through < to ? selected.through : undefined;
@@ -272,7 +266,6 @@ const incomeSeries = { name: "Income", color: "var(--income)" };
 const expenseSeries = { name: "Expenses", color: "var(--expense)" };
 
 export function monthIssue(month: Month, comparison = false) {
-  if (!month.expenseRates || comparison && !month.incomeRates) return "Exchange rates needed";
   if (!month.covered && (comparison || !month.expenses)) return "No statement data";
 }
 

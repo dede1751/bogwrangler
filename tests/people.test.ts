@@ -9,7 +9,7 @@ import { mergeAnnotations, personFor } from '../src/core/categories';
 import { linkSection } from '../src/ui/people';
 import { organizePage } from '../src/ui/organize';
 import { removePerson } from '../src/core/organize';
-import { ledger as makeLedger, movement, statement, fxQuote } from './fixtures';
+import { ledger as makeLedger, movement, statement, withRates } from './fixtures';
 
 function fixture() {
   const expense = { ...movement("expense", "CHF", -10000, "CHF", "payment"), counterparty: "Restaurant", counterpartyType: "business" } as const;
@@ -36,28 +36,20 @@ test('people use stable identities, aliases, explicit overrides', () => {
   assert.equal(transactionLabel(cleared,transaction),'Alice Smith');
 });
 
-test('a receipt links up to what one expense has left, using the assigned person and booked-date rate', async (t) => {
+test('a receipt links up to what one expense has left, using the assigned person and booked-date rate', () => {
   let { ledger, expense, receipt, euro, person } = fixture();
   let bob: string;
   [ledger, bob] = savePerson(ledger, 'Bob Jones');
-  ledger = await linkPayments(ledger, receipt, expense, "repayment");
-  await assert.rejects(linkPayments(ledger, receipt, expense, "repayment"), /Unlink the existing repayment/);
+  ledger = linkPayments(ledger, receipt, expense, "repayment");
+  assert.throws(() => linkPayments(ledger, receipt, expense, "repayment"), /Unlink the existing repayment/);
   ledger = updateConnection(ledger, euro, detail => ({ ...detail, personId: "" }));
-  await assert.rejects(linkPayments(ledger, euro, expense, "repayment"), /Save a person/);
+  assert.throws(() => linkPayments(ledger, euro, expense, "repayment"), /Save a person/);
   ledger = updateConnection(ledger, euro, detail => ({ ...detail, personId: bob }));
-  const quote = fxQuote('EUR', 'CHF', '0.95', '2026-01-05', '2026-01-02');
   // EUR 20.00 is worth CHF 70.20 here, more than the CHF 70.00 the purchase has left.
-  const capped = await linkPayments({ ...ledger, quotes: [{ ...quote, rate: '3.51' }] }, euro, expense, "repayment");
+  const capped = linkPayments(withRates(ledger, { EURCHF: 3.51 }), euro, expense, "repayment");
   assert.deepEqual(capped.connections!.transactions[euro].repayments!.map(({ amount, settled }) => [amount, settled]), [[1994, 7000]]);
   validateLedger(capped);
-  const fetchRate = t.mock.method(globalThis, 'fetch', async (input: URL) => {
-    assert.equal(input.searchParams.get('base'), 'EUR');
-    assert.equal(input.searchParams.get('quotes'), 'CHF');
-    assert.equal(input.searchParams.get('to'), '2026-01-05');
-    return Response.json([{ base: 'EUR', quote: 'CHF', date: '2026-01-02', rate: 0.95 }]);
-  });
-  ledger = await linkPayments(ledger, euro, expense, "repayment");
-  assert.equal(fetchRate.mock.callCount(), 1);
+  ledger = linkPayments(withRates(ledger, { EURCHF: 0.95 }), euro, expense, "repayment");
   assert.equal(ledger.connections!.transactions[euro].repayments![0].amount, 2000);
   assert.deepEqual(expenseContributions(ledger).get(expense), new Map([[person, 3000], [bob, 1900]]));
   ledger = updateConnection(ledger, receipt, detail => ({ ...detail, repayments: [] }));
@@ -73,8 +65,8 @@ test('commercial refunds link to ordinary purchases without a person and share t
   const refund = transactionById(ledger, receipt)!;
   const editor = (transaction: typeof refund) => linkSection(ledger, transaction);
   assert.match(editor(refund), /data-open-link/);
-  await assert.rejects(linkPayments(ledger, receipt, euro, "refund"), /outgoing payment/);
-  ledger = await linkPayments(ledger, receipt, expense, "refund");
+  assert.throws(() => linkPayments(ledger, receipt, euro, "refund"), /outgoing payment/);
+  ledger = linkPayments(ledger, receipt, expense, "refund");
   assert.equal(ledger.connections!.transactions[receipt].repayments![0].person, undefined);
   assert.match(editor(refund), /Refund<\/span>.*Unlink/s);
   assert.doesNotMatch(editor(refund), /data-open-link/);
@@ -86,10 +78,8 @@ test('commercial refunds link to ordinary purchases without a person and share t
   ledger.annotations!.transactions[receipt].category = '';
   validateLedger(ledger);
 
-  ledger.quotes = [fxQuote('EUR', 'CHF', '3.51')];
-  assert.equal((await linkPayments(ledger, euro, expense, "repayment")).connections!.transactions[euro].repayments![0].settled, 7000);
-  ledger.quotes[0].rate = '1.0';
-  ledger = await linkPayments(ledger, euro, expense, "repayment");
+  assert.equal(linkPayments(withRates(ledger, { EURCHF: 3.51 }), euro, expense, "repayment").connections!.transactions[euro].repayments![0].settled, 7000);
+  ledger = linkPayments(ledger, euro, expense, "repayment");
   assert.deepEqual(expenseContributions(ledger).get(expense), new Map([['', 3000], [person, 2000]]));
   ledger = updateConnection(ledger, receipt, detail => ({ ...detail, repayments: [] }));
   assert.deepEqual(expenseContributions(ledger).get(expense), new Map([[person, 2000]]));
@@ -105,14 +95,9 @@ test('connections reject orphan repayments, invalid directions and unknown peopl
   assert.throws(() => validateLedger(malformed), /person/);
 });
 
-test('People totals convert each payment and flag missing rates instead of showing a partial sum', () => {
-  const { ledger } = fixture();
+test('People totals convert each payment', () => {
+  const ledger = withRates(fixture().ledger, { EURCHF: 0.95, CHFEUR: 1.03 });
   const peoplePage = (data: Ledger, currency: string) => organizePage(data, currency, { tab: "people" });
-  assert.match(peoplePage(ledger, "CHF"), /<dt>Received<\/dt><dd>Rate needed<\/dd>/);
-  ledger.quotes = [
-    fxQuote("EUR", "CHF", "0.95"),
-    fxQuote("CHF", "EUR", "1.03"),
-  ];
   assert.match(peoplePage(ledger, "CHF"), /<dt>Received<\/dt><dd><span class="amount-income">CHF\s49\.00<\/span>/);
   assert.match(peoplePage(ledger, "EUR"), /<dt>Received<\/dt><dd><span class="amount-income">€50\.90<\/span>/);
 });
@@ -153,7 +138,7 @@ test("people can be added from a transaction editor without duplicating existing
 
 test('merging a person moves their payments, repayments, and names; deleting one with repayments is refused', async () => {
   let { ledger, expense, receipt, person } = fixture();
-  ledger = await linkPayments(ledger, receipt, expense, "repayment");
+  ledger = linkPayments(ledger, receipt, expense, "repayment");
   assert.throws(() => removePerson(ledger, person), /Unlink Alice Smith's repayments/);
   let bob: string;
   [ledger, bob] = savePerson(ledger, 'Bob Jones');

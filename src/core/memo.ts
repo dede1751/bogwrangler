@@ -1,7 +1,7 @@
 import type { Ledger, Transaction } from "./model";
 
 // The fields reports read. Every change replaces the ledger, or at least the changed field, so their identities name a revision.
-const fields = ["sources", "annotations", "connections", "quotes", "transferDecisions", "transferLinks", "transferRules", "trips", "places"] as const;
+const fields = ["sources", "annotations", "connections", "currencies", "rates", "transferDecisions", "transferLinks", "transferRules", "trips", "places"] as const;
 const caches = new WeakMap<object, { revision: unknown[]; values: Map<string, unknown> }>();
 
 /** Layout and card preference changes leave all the inputs to reports intact. */

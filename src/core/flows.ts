@@ -36,16 +36,11 @@ export interface CashFlows {
   income: number;
   expenses: number;
   transfers: number;
-  missingRates: number;
-  missingExpenseRates: number;
-  missingIncomeRates: number;
-  missingInvestmentRates: number;
-  missingTransferRates: boolean;
   /** What a payment counts for, where that isn't its whole amount: a yearly bill's share, a transfer's fee, or what repayments left. */
   allocations: Map<string, number>;
 }
 
-type ExpenseListener = (category: string, date: string, converted: number | undefined, slice: ReturnType<typeof subscriptionSlice>,
+type ExpenseListener = (category: string, date: string, converted: number, slice: ReturnType<typeof subscriptionSlice>,
   detail: { id: string; group: string; label: string }) => void;
 type FlowData = {
   /** Linked repayments and refunds reduce their purchase, on its date, instead of counting as income. */
@@ -93,11 +88,6 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
   const byCategory = categoryIndex(ledger);
   const nodes = new Map<string, FlowNode>();
   const links = new Map<string, FlowLink>();
-  const missing = new Set<string>();
-  let missingExpenseRates = 0;
-  let missingIncomeRates = 0;
-  let missingInvestmentRates = 0;
-  let missingTransferRates = false;
   const totals = { income: 0, expense: 0, transfer: 0 };
   const net = data.netRepayments ? repaidPurchases(ledger) : undefined;
   const accountNode = (id: string): FlowNode => ({ id: `account:${id}`, label: accounts.get(id)!.label, column: flowColumns.account });
@@ -112,12 +102,9 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
     link.transactionIds.push(transactionId);
   }
 
-  function addTransfer(leg: Transaction, ids: string[], amount = Math.abs(principal(leg))) {
-    const value = transactionValueIn(leg, currency, ledger.quotes, amount);
-    if (value === undefined) {
-      missingTransferRates = true;
-      for (const id of ids) missing.add(id);
-    } else totals.transfer += value;
+  function addTransfer(leg: Transaction, amount = Math.abs(principal(leg))) {
+    const value = transactionValueIn(ledger, leg, currency, amount);
+    totals.transfer += value;
     return value;
   }
 
@@ -127,11 +114,11 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
     // A payment returned to the same account is internal but moves nothing.
     if (!selected(datedLeg) || debit.accountId === credit.accountId) continue;
     const leg = [debit, credit].find(({ amount }) => amount.currency === currency) ?? datedLeg;
-    addTransfer(leg, [debit.id, credit.id]);
+    addTransfer(leg);
   }
   for (const transaction of transactions) {
     if (!isPayPalFunding(transaction) && !moved.has(transaction.id) || paired.has(transaction.id) || !selected(transaction)) continue;
-    addTransfer(transaction, [transaction.id], isPayPalFunding(transaction) ? transaction.amount.minor : undefined);
+    addTransfer(transaction, isPayPalFunding(transaction) ? transaction.amount.minor : undefined);
   }
   // Nothing dated after the period counts, and a yearly bill spreads over at most the year after its date.
   const earliest = period.from > "0001" ? shift(period.from, -366) : "";
@@ -143,11 +130,10 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
     const investment = isContribution(transaction, marked?.id, moved);
     if (investment && inPeriod(date, period)) {
       // Drawn as one spending group, as savings leaving the account, so its few large payments don't crowd the categories.
-      const value = addTransfer(transaction, [transaction.id], Math.max(0, -principal(transaction) - (net?.repaid.get(transaction.id) ?? 0)));
-      if (value === undefined) missingInvestmentRates++;
+      const value = addTransfer(transaction, Math.max(0, -principal(transaction) - (net?.repaid.get(transaction.id) ?? 0)));
       const { color } = byCategory.get("expense:investments")!;
       const group: FlowNode = { id: "spending:investments", label: "Investments", column: flowColumns.group, color };
-      add(accountNode(transaction.accountId), group, value ?? 0, "investment", transaction.id, color);
+      add(accountNode(transaction.accountId), group, value, "investment", transaction.id, color);
     }
     const isInternal = investment || moved.has(transaction.id);
     const minor = countedMinor(transaction, isInternal, net);
@@ -157,17 +143,11 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
     const slice = spread ? subscriptionSlice(date, period) : undefined;
     if (spread ? !slice : !inPeriod(date, period)) continue;
 
-    const converted = transactionValueIn(transaction, currency, ledger.quotes, Math.abs(minor));
+    const converted = transactionValueIn(ledger, transaction, currency, Math.abs(minor));
     const category = reportedCategory(byCategory, transaction, isInternal ? "expense:fees" : annotation?.category, kind);
     const label = isInternal ? "Transfer fees" : transactionLabel(ledger, transaction);
     const group = kind === "income" ? "" : !isInternal && hasHolidayLabel(annotation) ? "holiday" : category.spendingGroup!;
     if (kind === "expense") data.onExpense?.(category.id, date, converted, slice, { id: transaction.id, group, label });
-    if (converted === undefined) {
-      missing.add(transaction.id);
-      if (kind === "expense") missingExpenseRates++;
-      else missingIncomeRates++;
-      continue;
-    }
     const value = slice ? allocate(converted, slice) : converted;
     if (slice || !investment && minor !== transaction.amount.minor) allocations.set(transaction.id, value);
     const { color } = category;
@@ -190,7 +170,6 @@ function computeFlows(ledger: Ledger, period: Period, currency: string, source: 
   return {
     nodes: [...nodes.values()], links: [...links.values()],
     income: totals.income, expenses: totals.expense, transfers: totals.transfer,
-    missingRates: missing.size, missingExpenseRates, missingIncomeRates, missingInvestmentRates, missingTransferRates,
     allocations,
   };
 }

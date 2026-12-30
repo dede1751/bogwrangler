@@ -8,7 +8,7 @@ Bogwrangler is a self-hosted finance tracker. Import your bank statements, label
 | --- | --- |
 | Statements | Revolut personal accounts, UBS and Wise (in English), Intesa Sanpaolo, PayPal (in Italian) |
 | Automatic fetching | Intesa Sanpaolo, PayPal and Revolut, optional |
-| Totals | in CHF or EUR; payments can be in any currency |
+| Totals | in the main currencies you choose, such as EUR and USD; payments can be in any currency |
 | Server | Linux on amd64, with HTTPS and an OpenID Connect provider |
 
 Another bank needs a parser of its own. A coding agent can write one from a real statement: the steps are in [bog-imports](.agents/skills/bog-imports/SKILL.md).
@@ -72,8 +72,9 @@ The files go to `data/maps/` in this checkout. For a container, copy that folder
 - **Transactions** lets you filter and edit categories, descriptions, people, trips, and whether a payment repeats monthly or yearly. **Link a transfer, repayment or refund** suggests matches by amount, person, date, and who has paid you back at that place before. One incoming payment can pay back several purchases, such as work expenses: pick them one after another. A repayment of shared trip costs can link to the whole trip. A linked payment opens from the one it is linked to.
 - Pick **Internal transfers** in the category filter to review transfer matches. Confident pairs merge on their own; open one to **Separate** it, or to **Unlink** one you linked. **Always transfers** there holds rules for payments whose other side your statements leave out, such as a bank paying for PayPal purchases.
 - **Organize** holds trips, categories, people, businesses and places. Give a person or business default categories, give a place the shortened spellings statements print, and use a business's **Place** setting for tolls, head-office addresses and online bookings.
-- **Dashboard** reports on a period, source and currency (CHF or EUR). The switches in its **Summary** choose how yearly bills and repayments count. **Edit layout**, in the menu, adds, moves and resizes cards and sets their default views. Desktop and phone layouts are saved separately.
+- **Dashboard** reports on a period, source and main currency. The switches in its **Summary** choose how yearly bills and repayments count. **Edit layout**, in the menu, adds, moves and resizes cards and sets their default views. Desktop and phone layouts are saved separately.
 - **Sources** lists each bank with its statements, and can undo the last import.
+- **Settings** holds your main currencies, the ones every amount can be shown in. Choose them once: each one adds its exchange rates for your whole history to the ledger.
 - **Hide amounts**, in the menu, is for showing the app to someone.
 
 ## Agents (MCP)
@@ -86,7 +87,7 @@ What an agent reads goes to the company that runs its model. Edits apply at once
 
 ## Data
 
-Your ledger stays on your server, and there is no telemetry. For payments in another currency, the app asks [Frankfurter](https://frankfurter.dev) for exchange rates, which tells it currencies and dates but no amounts. A bank connection talks to Enable Banking, and signing in to your provider. Nothing else is contacted while the app runs.
+Your ledger stays on your server, and there is no telemetry. When payments are added or the main currencies change, the app asks [Frankfurter](https://frankfurter.dev) for exchange rates. This tells it your currencies and since when you use them, but no amounts. A bank connection talks to Enable Banking, and signing in to your provider. Nothing else is contacted while the app runs.
 
 Everything is in one folder: `/data` in the container, and `data/` in a checkout. `DATA_DIR` changes that.
 

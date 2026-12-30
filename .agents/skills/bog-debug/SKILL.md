@@ -61,7 +61,6 @@ same figures. Then:
 | Too high | a payment doubled, or a transfer counted as spending | section 2 |
 | Too low | a payment is missing, or the switch "Net out repayments" is on | section 2, `repaidPurchases` |
 | A month has a twelfth of a yearly bill | "Spread yearly bills" is on | `subscriptionSlice` in `src/core/subscriptions.ts` |
-| `—` or "Exchange rates needed" | a payment has no rate for its booking date | `fetchQuotes`; the server tries again every five minutes, and logs `Couldn't load CHF exchange rates` |
 | Two cards disagree | one doesn't use `cashFlows`, or uses another period or basis | compare their arguments in `src/ui/view.ts` |
 | An edit is saved, but the total stays | code changed a ledger or report in place, or `fields` in `src/core/memo.ts` lacks the section | `bog-reports`, "The cache" |
 | A balance is off by a payment | a row was skipped, or a file is missing in between | Sources page; `npm run check:statements` prints `Balance: ... off by` |

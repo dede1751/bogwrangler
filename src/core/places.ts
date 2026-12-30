@@ -3,7 +3,6 @@ import { categoryIndex, businessFor, hasHolidayLabel, personFor, reportedCategor
 import { transactionDate } from "./dates";
 import { transactionValueIn } from "./fx";
 import { getOrAdd } from "./memo";
-import { sumKnown } from "./money";
 import { accountIndex } from "./ledger";
 import { inPeriod, type Period } from "./period";
 import { countryName, distanceKm, findPlace, placeInText, placeKey, radians, type Place } from "./gazetteer";
@@ -122,14 +121,12 @@ export function placeTotals(ledger: Ledger, transactions: Transaction[], located
   selected: (transaction: Transaction) => boolean) {
   const totals = new Map<string, PlaceTotal>();
   const byCategory = categoryIndex(ledger);
-  let missing = 0;
   for (const transaction of transactions) {
     if (!selected(transaction) || transaction.amount.minor >= 0) continue;
     const found = located.get(transaction.id);
     if (!found) continue;
     const { place } = found;
-    const value = transactionValueIn(transaction, currency, ledger.quotes, -transaction.amount.minor);
-    if (value === undefined) { missing++; continue; }
+    const value = transactionValueIn(ledger, transaction, currency, -transaction.amount.minor);
     const total = getOrAdd(totals, place.id, () => ({ id: `place:${place.id}`, name: place.name, place, value: 0, trip: 0, transactionIds: [], categories: new Map() }));
     total.value += value;
     if (found.trip) total.trip += value;
@@ -137,10 +134,10 @@ export function placeTotals(ledger: Ledger, transactions: Transaction[], located
     const { id: category } = reportedCategory(byCategory, transaction, resolveAnnotation(ledger, transaction).annotation?.category, "expense");
     total.categories.set(category, (total.categories.get(category) ?? 0) + value);
   }
-  return { places: [...totals.values()].sort((a, b) => b.value - a.value), missing };
+  return [...totals.values()].sort((a, b) => b.value - a.value);
 }
 
-interface DaySpot { place: Place; value: number | undefined; trip: boolean; direct: number; transactionIds: string[] }
+interface DaySpot { place: Place; value: number; trip: boolean; direct: number; transactionIds: string[] }
 
 /** Rank places by direct purchases first and spending second. */
 export function placeDays(ledger: Ledger, transactions: Transaction[], located: Map<string, PaymentPlace>, period: Period, currency: string) {
@@ -149,15 +146,15 @@ export function placeDays(ledger: Ledger, transactions: Transaction[], located: 
     const found = located.get(transaction.id);
     const date = transactionDate(transaction);
     if (!found || found.source === "trip" || found.transit || !inPeriod(date, period)) continue;
-    const value = transactionValueIn(transaction, currency, ledger.quotes, -transaction.amount.minor);
+    const value = transactionValueIn(ledger, transaction, currency, -transaction.amount.minor);
     const current = getOrAdd(getOrAdd(days, date, () => new Map()), found.place.id, (): DaySpot =>
       ({ place: found.place, value: 0, trip: false, direct: 0, transactionIds: [] }));
-    current.value = sumKnown([current.value, value]);
+    current.value += value;
     current.trip ||= found.trip;
     if (found.source === "statement" || found.source === "description") current.direct++;
     current.transactionIds.push(transaction.id);
   }
-  return new Map([...days].map(([date, day]) => [date, [...day.values()].sort((a, b) => b.direct - a.direct || (b.value ?? 0) - (a.value ?? 0))]));
+  return new Map([...days].map(([date, day]) => [date, [...day.values()].sort((a, b) => b.direct - a.direct || b.value - a.value)]));
 }
 
 export type PlaceLevel = "town" | "area" | "region" | "country";

@@ -9,7 +9,7 @@ import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
 import { runSql } from "../scripts/agent-sql";
 import type { Ledger } from "../src/core/model";
-import { fxQuote, labels, ledger, movement, statement, withPlaces } from "./fixtures";
+import { labels, ledger, movement, statement, withPlaces, withRates } from "./fixtures";
 
 /** A card account with purchases and a repayment, and a second bank a transfer goes to. */
 function sample(): Ledger {
@@ -19,11 +19,10 @@ function sample(): Ledger {
     on("2026-01-15", "To savings", -50000, { kind: "transfer", counterpartyAccount: "CH001234567890second" }), on("2026-01-25", "Employer AG", 500000),
   ], { accountId: "main", opening: 100000 });
   const second = statement("second", [{ ...movement("From UBS", "second", 50000), bookedOn: "2026-01-15" }], { source: "revolut", accountId: "second" });
-  const data = ledger([main, second]);
-  return { ...data, quotes: ["2026-01-05", "2026-01-10", "2026-01-12", "2026-01-15", "2026-01-25", "2026-01-31"].map((day) => fxQuote("CHF", "EUR", "1.1", day)) };
+  return ledger([main, second], { CHFEUR: 1.1 });
 }
 
-async function fixture(t: TestContext, data = sample()) {
+async function fixture(t: TestContext, data = sample(), loadRates = async (ledger: Ledger) => withRates(ledger, { CHFEUR: 1.1 })) {
   const directory = await mkdtemp(join(tmpdir(), "bogwrangler-mcp-"));
   const ledgerPath = (user: string) => join(directory, "users", user, "ledger.sqlite");
   const seed = openSqlite(ledgerPath("alice"));
@@ -32,7 +31,7 @@ async function fixture(t: TestContext, data = sample()) {
   seed.close();
   const auth = openAuth(join(directory, "auth.sqlite"));
   const [aliceToken, bobToken] = ["alice", "bob"].map((user) => { auth.signIn(user); return auth.newAgentToken(user, "claude"); });
-  const server = createAppServer({ ledgerPath, staticRoot: directory, hostname: "finance.example.ts.net", auth });
+  const server = createAppServer({ ledgerPath, staticRoot: directory, hostname: "finance.example.ts.net", auth, loadRates });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     server.closeAllConnections();
@@ -119,7 +118,7 @@ function year(): Ledger {
 test("SQL net amounts reconcile to reported expenses", async (t) => {
   const { call } = await fixture(t, year());
   const { rows } = await call("query", { sql: "SELECT label, payee, net_minor FROM payments WHERE id IN ('Dinner Place', 'Ada Lovelace', 'To savings', 'Broker', 'Kiosk') ORDER BY id" });
-  assert.deepEqual(rows.map(Object.values), [["Ada Lovelace", "Ada Lovelace", 0], ["Broker", "Broker", 0], ["Birthday", "Dinner Place", -6000], ["Kiosk", "Kiosk", null], ["To savings", null, -150]]);
+  assert.deepEqual(rows.map(Object.values), [["Ada Lovelace", "Ada Lovelace", 0], ["Broker", "Broker", 0], ["Birthday", "Dinner Place", -6000], ["Kiosk", "Kiosk", -700], ["To savings", null, -150]]);
   const total = await call("query", { sql: "SELECT -sum(net_minor) / 100.0 AS expenses FROM payments" });
   assert.equal(total.rows[0].expenses, (await call("report", { report: "summary", spread_yearly: false })).expenses);
 });
@@ -138,7 +137,6 @@ test("the breakdown groups and filters the summary's expenses", async (t) => {
   assert.deepEqual((await breakdown({ ...groceries, group_by: ["payee"] })).rows, [{ payee: "CORNER MARKET", amount: 60, payments: 2 }, { payee: "Dinner Place", amount: 60, payments: 1 }]);
   assert.deepEqual((await breakdown({ ...groceries, group_by: ["month"], exclude_trips: true })).rows, [{ month: "2026-01", amount: 40, payments: 1 }, { month: "2026-03", amount: 20, payments: 1 }]);
   assert.deepEqual((await breakdown({ country: "ES", group_by: ["country"] })).rows, [{ country: "ES", amount: 60, payments: 1 }]);
-  assert.equal((await breakdown({ country: "none" })).payments_missing_rates, 1);
   // A bill paid in July is spread by days over two years.
   assert.deepEqual((await breakdown({ category: "Transport", group_by: ["year"] })).rows.map(Object.values), [["2026", 184, 1], ["2027", 181, 1]]);
   assert.equal((await breakdown({ group_by: ["month"], limit: 1 })).rows_left_out, 14);
@@ -190,6 +188,22 @@ test("agents label payments, link repayments and organize items by the app's rul
   await call("delete_item", { kind: "transfer_rules", id: rule.id });
   await call("delete_item", { kind: "businesses", id: business.id });
   assert.deepEqual([await call("list_items", { kind: "transfer_rules" }), await call("list_items", { kind: "businesses" })], [[], []]);
+});
+
+test("an import is saved together with its exchange rates, or not at all", async (t) => {
+  let online = false;
+  const { call } = await fixture(t, sample(), async (ledger) => {
+    if (!online) throw new Error("Couldn't load exchange rates");
+    return withRates(ledger, { CHFEUR: 1.08 });
+  });
+  const { import: key, upload } = await call("start_import");
+  const csv = "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\nCard Payment,Current,2026-02-03 10:00:00,2026-02-04 11:00:00,Bakery,-7.50,0.00,CHF,COMPLETED,492.50\n";
+  await fetch(`${/"(http[^"]+)"$/.exec(upload)![1]}account-statement_2026-02-01_2026-02-28_en-us_x.csv`, { method: "PUT", body: csv });
+  await assert.rejects(call("save_import", { import: key }), /Couldn't load exchange rates/);
+  assert.equal((await call("search_payments", { text: "bakery" })).count, 0);
+  online = true;
+  assert.equal((await call("save_import", { import: key })).new_payments, 1);
+  assert.equal((await call("report", { report: "summary", period: "2026-02", currency: "EUR" })).expenses, 8.1);
 });
 
 test("agents import a statement through an upload address, undo it, and back up the ledger", async (t) => {
