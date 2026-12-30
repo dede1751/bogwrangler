@@ -1,5 +1,5 @@
 import { sourceLabels, type Account, type Ledger, type Money, type Repayment, type SourceId, type Transaction } from "./model";
-import { bookedDate, collisions, coverageGaps, entries, reconcile, reportDate, type Blob, type Entry, type RawAccount } from "./sources";
+import { accounts as namedAccounts, balances as endOfDay, bookedDate, collisions, coverageGaps, entries, reconcile, reportDate, type Blob, type Entry, type RawAccount } from "./sources";
 import { derived, getOrAdd } from "./memo";
 import { daysBetween, transactionDate } from "./dates";
 
@@ -13,7 +13,7 @@ function dailyBalances(sources: Blob, completed: Entry[]) {
   const accounts = new Map<string, Map<string, Day>>();
   const on = (account: string, date: string): Day =>
     getOrAdd(getOrAdd(accounts, account, () => new Map()), date, () => ({ movements: [] }));
-  for (const [key, { amount }] of Object.entries(sources.balances))
+  for (const [key, { amount }] of endOfDay(sources))
     on(key.slice(0, -11), key.slice(-10)).printed = amount;
   // Holds count too, since a hold and its release can fall on different days.
   for (const entry of completed) on(entry.account, bookedDate(entry)).movements.push(entry);
@@ -68,7 +68,8 @@ const views = new WeakMap<Blob, LedgerView>();
 const ledgerView = ({ sources }: Pick<Ledger, "sources">) => getOrAdd(views, sources, () => buildView(sources));
 
 function buildView(sources: Blob): LedgerView {
-  const accounts = new Map(Object.values(sources.accounts).map((a): [string, Account] =>
+  const named = namedAccounts(sources);
+  const accounts = new Map([...named.values()].map((a): [string, Account] =>
     [a.id, { id: a.id, source: a.institution, currency: a.currency, identifiers: a.identifiers, label: `${sourceLabels[a.institution]}${a.kind === "card" ? " card" : ""} ${a.currency}` }]));
   // Accounts that would share a label are told apart by the end of their number.
   const labels = [...accounts.values()].map(({ label }) => label);
@@ -76,11 +77,11 @@ function buildView(sources: Blob): LedgerView {
     account.label += ` ·${(account.identifiers[0] ?? account.id).replace(/\s/g, "").slice(-4)}`;
   const completed = entries(sources);
   // A movement of nothing, such as UBS's zero "Balance closing of service prices", is no transaction.
-  const transactions = completed.filter((e) => e.amount !== 0 && !neutral.test(e.description)).map((e) => transaction(e, sources.accounts[e.account]))
+  const transactions = completed.filter((e) => e.amount !== 0 && !neutral.test(e.description)).map((e) => transaction(e, named.get(e.account)!))
     .sort((a, b) => b.bookedOn.localeCompare(a.bookedOn) || a.id.localeCompare(b.id));
   const balances = dailyBalances(sources, completed);
   const coverage = Object.values(sources.documents).flatMap((d) => d.coverage.map(({ account, from, to }) =>
-    ({ accountId: account, source: sources.accounts[account].institution, from, to })));
+    ({ accountId: account, source: named.get(account)!.institution, from, to })));
   return { accounts, coverage, balances, transactions, byId: new Map(transactions.map((t) => [t.id, t])) };
 }
 

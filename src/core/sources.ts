@@ -14,29 +14,31 @@ export interface RawAccount {
   institution: SourceId;
   currency: string;
   kind: "current" | "card" | "wallet";
-  identifiers: string[]; // IBANs, account and card numbers seen on any document
+  identifiers: string[]; // the IBANs, account and card numbers a document prints
 }
-export interface RawDocument {
+interface RawDocument {
   id: string; // SHA-256 of the file
   format: Format;
   filename: string; // what the parser names it: source, kind of statement and period
   generated: string; // ISO date the institution produced the file; a newer document's values win
   /** Per account, the anchor dates for which this document lists every completed movement. */
   coverage: { account: string; from: string; to: string }[];
+  accounts: RawAccount[];
+  observations: Observation[];
+  balances: Record<string, number>; // end-of-day balance, keyed by account and date
 }
+export type DocumentHeader = Omit<RawDocument, "accounts" | "observations" | "balances">;
 /** Whether a document holds what a bank connection fetched instead of a file. It has no end: each fetch adds to it. */
 export const isFeed = ({ format }: { format: Format }) => format.endsWith("-api");
 export interface Seen { document: string; position: string }
 
 /**
- * What documents of one format say about one movement, normalized: signed minor units, ISO dates, split merchant
- * and town. Parsers read every column and printed line of an entry into these fields, so documents are not kept.
+ * What a document says about one movement, normalized: signed minor units, ISO dates, split merchant
+ * and town. Parsers read every column and printed line of an entry into these fields.
  */
 export interface Observation {
-  entry: string; // the movement's ID, the same from every format that reports it
-  format: Format;
-  fieldSources?: Record<string, string>; // fields carried forward from a document older than the most recent one
-  seen: Seen[]; // the documents and positions that reported it
+  entry: string; // the movement's ID, the same from every document that reports it
+  position: string; // where the document lists it
   account: string;
   amount: number; // signed minor units: the total effect on the balance, fees included
   kind: "payment" | "transfer" | "exchange" | "fee" | "interest";
@@ -57,24 +59,26 @@ export interface Observation {
   category?: string; // the institution's own category
   extra?: Record<string, string>; // printed facts no other field holds
 }
-export type Parsed = Omit<Observation, "format" | "fieldSources">;
-export type Entry = Parsed & { formats: Format[] };
+type Movement = Omit<Observation, "position">;
+/** What all documents together say about one movement. */
+export type Entry = Movement & { formats: Format[]; seen: Seen[] };
+
+/** What an import added and what that made redundant: whole files, and of a bank connection only the movements. */
+interface Import { added: string[]; replaced: RawDocument[] }
 
 export interface Blob {
-  version: 1;
-  accounts: Record<string, RawAccount>;
   documents: Record<string, RawDocument>;
-  observations: Record<string, Observation>; // keyed by entry and format
-  balances: Record<string, { amount: number; documents: string[] }>; // end-of-day balance, keyed by account and date
   aliases: Record<string, string>; // an entry ID that turned out to be the same movement as an older one
+  imports: Import[]; // the last ones, which can be undone
 }
-export const emptyBlob = (): Blob => ({ version: 1, accounts: {}, documents: {}, observations: {}, balances: {}, aliases: {} });
+const undoLimit = 5;
+export const emptyBlob = (): Blob => ({ documents: {}, aliases: {}, imports: [] });
 
 /**
  * How an institution names its movements. The anchor is a date every format of the institution prints; the
  * discriminator separates movements with the same anchor and amount; equal ones are numbered in date-time order.
  */
-const identities: Record<SourceId, (o: Pick<Parsed, "dates" | "balanceAfter" | "ids">) => [anchor: string | undefined, discriminator: string]> = {
+const identities: Record<SourceId, (o: Pick<Observation, "dates" | "balanceAfter" | "ids">) => [anchor: string | undefined, discriminator: string]> = {
   // Both Revolut files print the completion date and the running balance, which tells equal payments apart. The bank
   // feed has no running balance but a reference.
   revolut: (o) => [o.dates.completed?.slice(0, 10), String(o.balanceAfter ?? o.ids?.api)],
@@ -88,11 +92,11 @@ const identities: Record<SourceId, (o: Pick<Parsed, "dates" | "balanceAfter" | "
 };
 
 /** Gives each observation its entry ID; movements equal in every identifying field are numbered. */
-export function identify<T extends Parsed>(observations: T[], institution: SourceId): T[] {
-  const groups = new Map<string, T[]>();
+export function identify(observations: Observation[], institution: SourceId) {
+  const groups = new Map<string, Observation[]>();
   for (const o of observations) {
     const [anchor, discriminator] = identities[institution](o);
-    if (!anchor) throw new Error(`${institution} movement at ${o.seen[0].position} has no anchor date`);
+    if (!anchor) throw new Error(`${institution} movement at ${o.position} has no anchor date`);
     getOrAdd(groups, `${o.account}/${anchor}/${o.amount}/${discriminator}`, () => []).push(o);
   }
   for (const [key, group] of groups) {
@@ -104,18 +108,12 @@ export function identify<T extends Parsed>(observations: T[], institution: Sourc
 }
 
 /** A blob holding one parsed document. */
-export function documentBlob(document: RawDocument, accounts: RawAccount[], observations: Parsed[],
+export function documentBlob(document: DocumentHeader, accounts: RawAccount[], observations: Observation[],
   balances: { account: string; date: string; amount: number }[] = []): Blob {
-  const blob = emptyBlob();
-  blob.documents[document.id] = document;
-  for (const account of accounts) blob.accounts[account.id] = account;
-  for (const o of observations) {
-    const key = `${o.entry}|${document.format}`;
-    if (blob.observations[key]) throw new Error(`Two movements share entry ${o.entry} in ${document.filename}`);
-    blob.observations[key] = { ...o, format: document.format };
-  }
-  for (const b of balances) blob.balances[`${b.account}|${b.date}`] = { amount: b.amount, documents: [document.id] };
-  return blob;
+  if (new Set(observations.map(({ entry }) => entry)).size < observations.length) throw new Error(`Two movements share an entry in ${document.filename}`);
+  return {
+    ...emptyBlob(), documents: { [document.id]: { ...document, accounts, observations, balances: Object.fromEntries(balances.map(({ account, date, amount }) => [`${account}|${date}`, amount])) } },
+  };
 }
 
 const nested = new Set(["dates", "merchant", "counterparty", "ids", "extra"]);
@@ -124,83 +122,38 @@ const union = <T>(a: T[] = [], b: T[] = []) =>
 
 export type FieldValue = string | number | Money | string[];
 
-function* fields(report: Parsed): IterableIterator<[string, FieldValue]> {
+function* fields(report: Movement): IterableIterator<[string, FieldValue]> {
   for (const [field, value] of Object.entries(report)) {
-    if (["seen", "entry", "format", "formats", "fieldSources"].includes(field) || value === undefined || value === "") continue;
+    if (["seen", "entry", "position", "formats"].includes(field) || value === undefined || value === "") continue;
     if (!nested.has(field)) yield [field, value as FieldValue];
     else for (const [name, item] of Object.entries(value))
       if (item !== undefined && item !== "") yield [`${field}.${name}`, item];
   }
 }
 
-function assignFields(header: Record<string, unknown>, values: Iterable<[string, unknown]>) {
-  const result = { ...header };
-  for (const [field, value] of values) {
-    const dot = field.indexOf(".");
-    if (dot < 0) result[field] = value;
-    else result[field.slice(0, dot)] = { ...(result[field.slice(0, dot)] as object | undefined), [field.slice(dot + 1)]: value };
-  }
-  return result;
-}
-
-/** A field's document travels with it, so a missing field in a newer export does not make an older value win. */
+/** The documents of all blobs. */
 export function merge(...blobs: Blob[]): Blob {
   const result = emptyBlob();
-  for (const { accounts, documents, aliases } of blobs) {
-    for (const account of Object.values(accounts)) {
-      const existing = result.accounts[account.id];
-      result.accounts[account.id] = { ...existing ?? account, identifiers: union(existing?.identifiers, account.identifiers) };
-    }
+  for (const { documents, aliases, imports } of blobs) {
     Object.assign(result.documents, documents);
     Object.assign(result.aliases, aliases);
-  }
-  const age = (id: string) => `${result.documents[id].generated}|${id}`;
-  const latest = (ids: string[]) => ids.reduce((a, b) => age(a) >= age(b) ? a : b);
-  const reports = new Map<string, Observation[]>();
-  for (const blob of blobs) {
-    for (const [key, o] of Object.entries(blob.observations)) getOrAdd(reports, key, () => []).push(o);
-    for (const [key, balance] of Object.entries(blob.balances)) {
-      const existing = result.balances[key];
-      const newer = !existing || age(latest(balance.documents)) > age(latest(existing.documents));
-      result.balances[key] = { amount: newer ? balance.amount : existing.amount, documents: union(existing?.documents, balance.documents) };
-    }
-  }
-  for (const [key, group] of reports) {
-    const [{ entry, format }] = group;
-    const seen = union(group.flatMap((o) => o.seen));
-    const newest = latest(seen.map(({ document }) => document));
-    const values = new Map<string, { origin: string; value: unknown }>();
-    const related = union(group.flatMap((o) => o.related ?? []));
-    for (const o of group) {
-      const fallback = latest(o.seen.map(({ document }) => document));
-      for (const [field, value] of fields(o)) {
-        if (field === "related") continue;
-        const origin = o.fieldSources?.[field] ?? fallback;
-        const prior = values.get(field);
-        if (!prior || age(origin) > age(prior.origin) ||
-          (origin === prior.origin && JSON.stringify(value) > JSON.stringify(prior.value))) values.set(field, { origin, value });
-      }
-    }
-    const fieldSources = Object.fromEntries([...values].filter(([, { origin }]) => origin !== newest).map(([field, { origin }]) => [field, origin]));
-    result.observations[key] = assignFields({
-      entry, format, seen, ...(related.length ? { related } : {}), ...(Object.keys(fieldSources).length ? { fieldSources } : {}),
-    }, [...values].map(([field, { value }]) => [field, value])) as unknown as Observation;
+    result.imports.push(...imports);
   }
   return result;
 }
 
 /** The days a file can miss before its end: a card payment made then may settle, and so be listed, days later. */
 const settling = 7;
-const name = (o: Parsed) => (o.merchant?.name ?? o.counterparty?.name ?? o.description).toLowerCase().replace(/[^\p{L}\d]/gu, "").slice(0, 5);
+const name = (o: Movement) => (o.merchant?.name ?? o.counterparty?.name ?? o.description).toLowerCase().replace(/[^\p{L}\d]/gu, "").slice(0, 5);
 
 /**
  * Pairs what a bank connection reported with the movements statements list, for banks whose two sources name them
  * differently. A pair has the same account and amount, and the same PayPal code or a date between paying and
  * settling. The same shop goes first, then the nearest day.
  */
-export function matchFeed(fed: Parsed[], stated: Parsed[]): Map<string, string> {
-  const key = (o: Parsed) => `${o.account}|${o.amount}`;
-  const candidates = new Map<string, Parsed[]>();
+export function matchFeed(fed: Movement[], stated: Movement[]): Map<string, string> {
+  const key = (o: Movement) => `${o.account}|${o.amount}`;
+  const candidates = new Map<string, Movement[]>();
   for (const s of stated) if (s.amount) getOrAdd(candidates, key(s), () => []).push(s);
   const pairs = fed.flatMap((f) => (candidates.get(key(f)) ?? []).flatMap((s) => {
     if (f.ids?.paypal && s.ids?.paypal) return f.ids.paypal === s.ids.paypal ? [{ f: f.entry, s: s.entry, other: false, days: 0 }] : [];
@@ -222,89 +175,79 @@ export function listedDays({ documents }: Blob) {
   for (const document of Object.values(documents)) if (!isFeed(document))
     for (const { account, from, to } of document.coverage) getOrAdd(ranges, account, () => []).push({ from, to });
   for (const [account, list] of ranges) ranges.set(account, joined(list));
-  return (o: Parsed) => Boolean(ranges.get(o.account)?.some(({ from, to }) => bookedDate(o) >= from && bookedDate(o) <= shift(to, -settling)));
+  return (o: Movement) => Boolean(ranges.get(o.account)?.some(({ from, to }) => bookedDate(o) >= from && bookedDate(o) <= shift(to, -settling)));
 }
 const onlyFed = (e: Entry) => e.formats.every((format) => isFeed({ format }));
 
-/** Movements only a bank connection reported, on days the statements list completely. */
-function unlisted(blob: Blob, all = entries(blob)): Entry[] {
-  const listed = listedDays(blob);
-  return all.filter((e) => onlyFed(e) && listed(e));
-}
-
 /**
- * Drops files that a newer one of the same format makes redundant, because it covers their days and lists all their
- * movements. UBS exports always start when the account opened, so each one replaces the last.
+ * Whether a newer file of the same format makes one redundant, because it covers its days and lists all its movements
+ * with all their details. UBS exports always start when the account opened, so each one replaces the last.
  */
-function dropSuperseded(blob: Blob): Blob {
-  const listed = new Map<string, Set<string>>(), needed = new Set<string>();
-  for (const [key, { seen, fieldSources }] of Object.entries(blob.observations)) {
-    for (const { document } of seen) getOrAdd(listed, document, () => new Set()).add(key);
-    // A detail that only the older file has keeps that file.
-    for (const id of Object.values(fieldSources ?? {})) needed.add(id);
-  }
-  const all = Object.values(blob.documents);
-  const replaces = (next: RawDocument, old: RawDocument) => next.format === old.format && next.generated > old.generated &&
-    old.coverage.every((c) => next.coverage.some((n) => n.account === c.account && n.from <= c.from && n.to >= c.to)) &&
-    [...listed.get(old.id) ?? []].every((key) => listed.get(next.id)?.has(key));
-  const dropped = new Set(all.filter((old) => !isFeed(old) && !needed.has(old.id) && all.some((next) => replaces(next, old))).map(({ id }) => id));
-  if (!dropped.size) return blob;
-  // merge creates fresh observations and balances, so pruning them leaves the inputs intact.
-  for (const id of dropped) delete blob.documents[id];
-  for (const o of Object.values(blob.observations)) o.seen = o.seen.filter(({ document }) => !dropped.has(document));
-  for (const [key, balance] of Object.entries(blob.balances)) {
-    balance.documents = balance.documents.filter(id => !dropped.has(id));
-    if (!balance.documents.length) delete blob.balances[key];
-  }
-  return blob;
+function replaces(next: RawDocument, old: RawDocument) {
+  if (next.format !== old.format || next.generated <= old.generated ||
+    !old.coverage.every((c) => next.coverage.some((n) => n.account === c.account && n.from <= c.from && n.to >= c.to))) return false;
+  const listed = new Map(next.observations.map((o) => [o.entry, new Map(fields(o))]));
+  return old.observations.every((o) => [...fields(o)].every(([field]) => listed.get(o.entry)?.has(field)));
 }
 
 /**
- * Merges files into a ledger's blob. Statements outrank bank connections: a movement both report becomes one under
- * the ID it already had, and what only a connection reported on days the files list is dropped, unless it has edits.
+ * Adds files to a ledger's blob. Statements outrank bank connections: a movement both report becomes one under
+ * the ID it already had, and what only a connection reported on days the files list goes, unless it has edits.
  * Files that a newer one makes redundant go too.
  */
 export function addStatements(blob: Blob, files: Blob[], edited: ReadonlySet<string> = new Set()): Blob {
-  const merged = merge(blob, ...files);
-  if (!Object.values(merged.documents).some(isFeed)) return dropSuperseded(merged);
-  const all = entries(merged), known = new Set(Object.values(blob.observations).map(({ entry }) => entry));
-  for (const [fed, stated] of matchFeed(all.filter(onlyFed), all.filter((e) => !e.formats.some((format) => isFeed({ format }))))) {
+  const merged = merge(blob, ...files), found = entries(merged);
+  const known = new Set(Object.values(blob.documents).flatMap(({ observations }) => observations.map(({ entry }) => entry)));
+  const aliases = { ...merged.aliases };
+  const matches = matchFeed(found.filter(onlyFed), found.filter((e) => !e.formats.some((format) => isFeed({ format })))), listed = listedDays(merged);
+  for (const [fed, stated] of matches) {
     const [from, to] = known.has(stated) ? [fed, stated] : [stated, fed];
-    merged.aliases[from] = to;
+    aliases[from] = to;
   }
-  const dropped = new Set(unlisted(merged).map(({ entry }) => entry).filter((entry) => !edited.has(entry)));
-  for (const [key, { entry }] of Object.entries(merged.observations)) if (dropped.has(entry)) delete merged.observations[key];
-  // A balance worked out from a connection gives way where a file covers its day.
-  for (const [key, { documents }] of Object.entries(merged.balances)) {
-    const [account, day] = key.split("|");
-    if (documents.every((id) => isFeed(merged.documents[id])) &&
-      Object.values(merged.documents).some((d) => !isFeed(d) && d.coverage.some((c) => c.account === account && c.from <= day && day <= c.to))) delete merged.balances[key];
+  const unreal = new Set(found.filter((e) => onlyFed(e) && listed(e) && !matches.has(e.entry) && !edited.has(e.entry)).flatMap(({ seen }) => seen.map(({ document, position }) => `${document}|${position}`)));
+  const all = Object.values(merged.documents), documents = { ...merged.documents }, replaced: RawDocument[] = [];
+  for (const document of all) {
+    if (isFeed(document)) {
+      const [gone, kept] = [true, false].map((out) => document.observations.filter(({ position }) => unreal.has(`${document.id}|${position}`) === out));
+      if (!gone.length) continue;
+      documents[document.id] = { ...document, observations: kept };
+      replaced.push({ ...document, observations: gone });
+    } else if (all.some((next) => replaces(next, document))) {
+      delete documents[document.id];
+      replaced.push(document);
+    }
   }
-  return dropSuperseded(merged);
+  const added = Object.keys(documents).filter((id) => !blob.documents[id]);
+  return { ...merged, documents, aliases,
+    imports: added.length ? [...blob.imports, { added, replaced: replaced.filter(({ id }) => blob.documents[id]) }].slice(-undoLimit) : blob.imports };
 }
 
-/** An earlier blob with everything the bank feeds hold now, so undoing an import keeps what was fetched since. */
-export function withFeeds(earlier: Blob, current: Blob): Blob {
-  const documents = Object.fromEntries(Object.entries(current.documents).filter(([, document]) => isFeed(document)));
-  const fed = <T>(records: Record<string, T>, keep: (value: T) => boolean) => Object.fromEntries(Object.entries(records).filter(([, value]) => keep(value)));
-  const accounts = new Set(Object.values(documents).flatMap(({ coverage }) => coverage.map(({ account }) => account)));
-  return {
-    ...earlier,
-    accounts: { ...earlier.accounts, ...fed(current.accounts, ({ id }) => accounts.has(id)) },
-    documents: { ...earlier.documents, ...documents },
-    observations: { ...earlier.observations, ...fed(current.observations, isFeed) },
-    balances: { ...earlier.balances, ...fed(current.balances, (balance) => balance.documents.every((id) => id in documents)) },
-  };
+/** Takes the last import out again. What bank connections fetched since stays, and so do joined movements. */
+export function removeLastImport(blob: Blob): Blob {
+  const { added, replaced } = blob.imports.at(-1)!;
+  const documents = Object.fromEntries(Object.entries(blob.documents).filter(([id]) => !added.includes(id)));
+  for (const document of replaced) {
+    const now = documents[document.id]?.observations ?? [], positions = new Set(now.map(({ position }) => position));
+    documents[document.id] = { ...document, ...documents[document.id], observations: [...now, ...document.observations.filter(({ position }) => !positions.has(position))] };
+  }
+  return { ...blob, documents, imports: blob.imports.slice(0, -1) };
 }
 
 /** The day a movement affected its account balance. */
-export const bookedDate = ({ dates }: Pick<Parsed, "dates">) => (dates.booked ?? dates.completed ?? dates.value ?? dates.started ?? "").slice(0, 10);
+export const bookedDate = ({ dates }: Pick<Observation, "dates">) => (dates.booked ?? dates.completed ?? dates.value ?? dates.started ?? "").slice(0, 10);
 
 /** The day you paid wherever a statement gives it, else the day the money moved. */
-export const reportDate = ({ dates }: Pick<Parsed, "dates">) => (dates.started ?? dates.value ?? dates.booked ?? dates.completed ?? "").slice(0, 10);
+export const reportDate = ({ dates }: Pick<Observation, "dates">) => (dates.started ?? dates.value ?? dates.booked ?? dates.completed ?? "").slice(0, 10);
 
-/** The merged view of each movement: every format's fields, the preferred format's first, under its oldest alias. */
-export function entries(blob: Blob): Entry[] {
+/** Least preferred first: by format, then a newer document over an older one. */
+const ranked = ({ documents }: Blob) => Object.values(documents).sort((a, b) => formats.indexOf(b.format) - formats.indexOf(a.format) ||
+  a.generated.localeCompare(b.generated) || a.id.localeCompare(b.id));
+
+const cache = new WeakMap<Blob, Entry[]>();
+/** The merged view of each movement: of each field the preferred document's value, under its oldest alias. */
+export const entries = (blob: Blob) => getOrAdd(cache, blob, () => mergeEntries(blob));
+
+function mergeEntries(blob: Blob): Entry[] {
   // A joined ID points at the one it joined; the IDs of a loop all resolve to its smallest.
   const resolve = (id: string) => {
     const path: string[] = [];
@@ -314,22 +257,44 @@ export function entries(blob: Blob): Entry[] {
     }
     return path.includes(id) ? path.slice(path.indexOf(id)).sort()[0] : id;
   };
-  const groups = new Map<string, Observation[]>();
-  for (const o of Object.values(blob.observations)) getOrAdd(groups, resolve(o.entry), () => []).push(o);
+  const groups = new Map<string, { document: RawDocument; o: Observation }[]>();
+  for (const document of ranked(blob)) for (const o of document.observations) getOrAdd(groups, resolve(o.entry), () => []).push({ document, o });
   return [...groups].map(([entry, group]) => {
-    group.sort((a, b) => formats.indexOf(b.format) - formats.indexOf(a.format));
-    const values = new Map<string, unknown>();
-    for (const report of group) for (const [field, value] of fields(report)) {
-      if (field === "related") continue;
-      const prior = values.get(field);
-      if (field.startsWith("dates.") && typeof prior === "string" && typeof value === "string" && prior.startsWith(value)) continue;
-      values.set(field, value);
+    const related = union(group.flatMap(({ o }) => o.related ?? []));
+    const result: Record<string, any> = { formats: [...new Set(group.map(({ document }) => document.format))].sort(),
+      seen: group.map(({ document, o }) => ({ document: document.id, position: o.position })).reverse() };
+    for (const { o: { position: _, ...report } } of group) for (const [field, value] of Object.entries(report)) {
+      if (value === undefined || value === "") continue;
+      if (!nested.has(field)) result[field] = value;
+      else for (const [name, item] of Object.entries(value)) {
+        // A date with a time stays when a preferred document prints only the day.
+        if (item === undefined || item === "" || field === "dates" && result.dates?.[name]?.startsWith(item)) continue;
+        (result[field] ??= {})[name] = item;
+      }
     }
-    const related = union(group.flatMap((o) => o.related ?? []));
-    return assignFields({
-      entry, formats: union(group.map((o) => o.format)), seen: union(group.flatMap((o) => o.seen)), ...(related.length ? { related } : {}),
-    }, values) as unknown as Entry;
+    return { ...result, entry, ...(related.length ? { related } : {}) } as Entry;
   }).sort((a, b) => reportDate(b).localeCompare(reportDate(a)) || a.entry.localeCompare(b.entry));
+}
+
+/** Every account the documents name by ID, with the numbers any of them prints. */
+export function accounts({ documents }: Blob) {
+  const result = new Map<string, RawAccount>();
+  for (const account of Object.values(documents).flatMap(({ accounts }) => accounts).sort((a, b) => a.id.localeCompare(b.id)))
+    result.set(account.id, { ...account, identifiers: union(result.get(account.id)?.identifiers, account.identifiers) });
+  return result;
+}
+
+/**
+ * End-of-day balances, keyed by account and date. One worked out from a bank connection (`fed`) gives way where a file
+ * covers its day.
+ */
+export function balances(blob: Blob) {
+  const result = new Map<string, { amount: number; fed: boolean }>(), documents = ranked(blob);
+  for (const document of documents) for (const [key, amount] of Object.entries(document.balances)) {
+    const [account, day] = key.split("|"), fed = isFeed(document);
+    if (!fed || !documents.some((d) => !isFeed(d) && d.coverage.some((c) => c.account === account && c.from <= day && day <= c.to))) result.set(key, { amount, fed });
+  }
+  return result;
 }
 
 /** Fields gained or changed on movements the ledger already knew. */
@@ -355,10 +320,14 @@ export function changes(before: Blob, after: Blob) {
 const overlapping = (a: RawDocument, b: RawDocument, account: string) => a.coverage.some((x) => x.account === account &&
   b.coverage.some((y) => y.account === account && x.from <= y.to && y.from <= x.to));
 
-/** Observations two documents of one format both reported though their periods do not overlap: likely twins given one ID. */
+/** Movements that two documents of one format list though their periods do not overlap: likely twins given one ID. */
 export function collisions(blob: Blob) {
-  return Object.values(blob.observations).filter((o) => o.seen.some((a, i) => o.seen.slice(i + 1).some((b) =>
-    a.document !== b.document && !overlapping(blob.documents[a.document], blob.documents[b.document], o.account))));
+  const { documents } = blob;
+  return entries(blob).flatMap((e) => {
+    const twin = e.seen.find((a, i) => e.seen.slice(i + 1).some((b) => a.document !== b.document && documents[a.document].format === documents[b.document].format &&
+      !overlapping(documents[a.document], documents[b.document], e.account)));
+    return twin ? [{ ...e, formats: [documents[twin.document].format] }] : [];
+  });
 }
 
 /** Date ranges joined where they touch. */
@@ -382,15 +351,15 @@ export function coverageGaps(blob: Blob) {
   // What a bank connection lacks says nothing, since files outrank it.
   for (const { format, coverage } of Object.values(blob.documents)) if (!isFeed({ format })) for (const range of coverage)
     getOrAdd(getOrAdd(covered, range.account, () => new Map()), format, () => []).push(range);
-  const all = entries(blob);
-  const gaps = new Set(unlisted(blob, all));
+  const all = entries(blob), named = accounts(blob);
+  const listed = listedDays(blob), gaps = new Set(all.filter((e) => onlyFed(e) && listed(e)));
   for (const [account, formats] of covered) for (const [a, rangesA] of formats) for (const [b, rangesB] of formats) {
     if (a >= b) continue;
     for (const ra of joined(rangesA)) for (const rb of joined(rangesB)) {
       const from = shift(ra.from > rb.from ? ra.from : rb.from, edge), to = shift(ra.to < rb.to ? ra.to : rb.to, -edge);
       for (const entry of all) {
         if (entry.account !== account) continue;
-        const anchor = identities[blob.accounts[account].institution](entry)[0];
+        const anchor = identities[named.get(account)!.institution](entry)[0];
         if (anchor && anchor >= from && anchor <= to && entry.formats.includes(a) !== entry.formats.includes(b)) gaps.add(entry);
       }
     }
@@ -401,10 +370,10 @@ export function coverageGaps(blob: Blob) {
 /** Checks that the movements between consecutive balances in files add up to the change, per account. */
 export function reconcile(blob: Blob) {
   const problems: { account: string; from: string; to: string; difference: number }[] = [];
-  const all = entries(blob);
+  const all = entries(blob), printed = balances(blob);
   const checkpoints = new Map<string, { date: string; amount: number }[]>();
-  for (const [key, { amount, documents }] of Object.entries(blob.balances)) {
-    if (documents.every((id) => isFeed(blob.documents[id]))) continue;
+  for (const [key, { amount, fed }] of printed) {
+    if (fed) continue;
     const [account, date] = key.split("|");
     getOrAdd(checkpoints, account, () => []).push({ date, amount });
   }
@@ -416,5 +385,5 @@ export function reconcile(blob: Blob) {
       if (difference) problems.push({ account, from: points[i - 1].date, to: points[i].date, difference });
     }
   }
-  return { checkpoints: Object.keys(blob.balances).length, problems };
+  return { checkpoints: printed.size, problems };
 }

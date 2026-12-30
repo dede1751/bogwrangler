@@ -112,7 +112,7 @@ test("agents read payments, reports and SQL without bank secrets", async (t) => 
   for (const kind of ["categories", "people", "businesses", "trips", "places", "transfer_rules"]) assert.ok(Array.isArray(await call("list_items", { kind })));
   const details = await call("get_payment", { payment: await idOf("To savings") });
   assert.equal(details.transfers[0].status, "confirmed");
-  assert.equal(details.statements[0].files[0], "synthetic.csv, row 4");
+  assert.equal(details.statements[0].file, "synthetic.csv, row 4");
   const inEuro = await call("query", { sql: "SELECT amount_minor, value_minor, net_minor FROM payments WHERE label = 'Dinner Place' AND internal = 0", currency: "EUR" });
   assert.deepEqual(inEuro, { currency: "EUR", rows: [{ amount_minor: -9000, value_minor: -9900, net_minor: -9900 }], more: false });
   assert.ok(!JSON.stringify([overview, await call("list_sources")]).includes("SECRET"));

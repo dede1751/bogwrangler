@@ -1,6 +1,6 @@
 import { daysBetween, shift, today } from "./dates";
 import type { Ledger, Money, RateHistory, Transaction } from "./model";
-import { allTransactions, coverage, principal } from "./ledger";
+import { accountIndex, allTransactions, coverage, principal } from "./ledger";
 
 /** The currencies the European Central Bank publishes rates for. The main currencies come from these. */
 export const ecbCurrencies = ["AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK",
@@ -68,7 +68,7 @@ export async function withRates(ledger: Ledger): Promise<Ledger> {
   const rates: Ledger["rates"] = {};
   try {
     // One after another, since the service refuses several long ranges at a time.
-    for (const currency of new Set(Object.values(ledger.sources.accounts).map(({ currency }) => currency))) {
+    for (const currency of new Set([...accountIndex(ledger).values()].map(({ currency }) => currency))) {
       const targets = ledger.currencies.filter((target) => target !== currency);
       if (targets.length) rates[currency] = await loadHistory(currency, first, targets, ledger.rates[currency]);
     }

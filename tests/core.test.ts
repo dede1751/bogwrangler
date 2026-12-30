@@ -88,15 +88,15 @@ test("ledger validation rejects unknown schemas, invalid movements and broken re
   assert.throws(() => validateLedger({ ...valid, sources: {} }), /Invalid sources/);
   for (const fields of [
     { dates: { booked: "2026-02-31" } }, { dates: {} }, { amount: 1.5 }, { fee: { minor: 1, currency: "chf" } },
-    { seen: [{ document: "missing", position: "row 1" }] }, { fieldSources: { description: "missing" } },
+    { account: "missing" }, { position: 1 },
   ]) {
     const invalid = structuredClone(valid);
-    Object.assign(invalid.sources.observations["t|ubs-csv"], fields);
+    Object.assign(invalid.sources.documents.a.observations[0], fields);
     assert.throws(() => validateLedger(invalid), JSON.stringify(fields));
   }
-  const { sources } = valid;
-  const accounts = { a: { ...sources.accounts.a, institution: "unknown" } };
-  assert.throws(() => validateLedger({ ...valid, sources: { ...sources, accounts } }), /Invalid account/);
+  const unknown = structuredClone(valid);
+  Object.assign(unknown.sources.documents.a.accounts[0], { institution: "unknown" });
+  assert.throws(() => validateLedger(unknown), /Invalid account/);
   const invalid = structuredClone(valid);
   invalid.sources.documents.a.coverage[0].account = "missing";
   assert.throws(() => validateLedger(invalid));
@@ -220,7 +220,6 @@ test("a purchase with a linked repayment counts as edited when joining movements
   // The quarterly statement is another format and was seen first, so without edits its ID would be kept.
   const quarterly = blob(statement("quarterly", [{ ...transaction("c", "bank", -100, "CHF", "payment"), valuedOn: "2026-01-16" }], { source: "intesa" }));
   quarterly.documents.quarterly.format = "intesa-pdf";
-  quarterly.observations = { "c|intesa-pdf": { ...quarterly.observations["c|intesa-xlsx"], format: "intesa-pdf" } };
   const [data] = savePerson({ ...live, sources: merge(live.sources, quarterly) }, "Alice Example");
   data.annotations = { a: { payee: Object.keys(data.payees)[0] } };
   data.repayments = { "1": { type: "repayment", receipt: "a", expense: "b", amount: 100, settled: 100 } };

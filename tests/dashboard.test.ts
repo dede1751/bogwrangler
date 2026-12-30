@@ -25,7 +25,7 @@ test("daily balances start at an unambiguous close, ignore conflicting running v
     row("unknown", "01", 20), row("later", "02", -10, 90), row("earlier", "02", 50, 100),
     row("conflict", "03", 15, 900), row("printed", "05", 30, 135), row("tail", "08", -12),
   ])]);
-  data.sources.balances = { "bank|2026-01-05": { amount: 0, documents: ["jan"] } };
+  data.sources.documents.jan.balances = { "bank|2026-01-05": 0 };
   assert.deepEqual(["01", "02", "04", "05", "09"].map(day => balanceOn(data, "bank", `2026-01-${day}`)),
     [undefined, 90, 105, 0, -12]);
   assert.deepEqual(latestBalances(data), [{ accountId: "bank", date: "2026-01-08", amount: { minor: -12, currency: "CHF" } }]);
@@ -34,7 +34,7 @@ test("daily balances start at an unambiguous close, ignore conflicting running v
 test("balance history includes a zero balance implied by a held movement", () => {
   const held = { ...movement("held", "bank", -1200), description: "Blocco conto per autorizzazione aperta", balanceAfter: { minor: 0, currency: "CHF" } };
   const data = ledger([statement("bank", [held], { opening: 1200 })]);
-  data.sources.balances = {};
+  data.sources.documents.bank.balances = {};
   assert.equal(allTransactions(data).length, 0);
   assert.equal(balanceOn(data, "bank", held.bookedOn), 0);
   assert.deepEqual(balanceHistory(data, ["2026-01"], "CHF", "").series[0]?.values, [0]);

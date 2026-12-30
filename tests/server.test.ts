@@ -20,9 +20,10 @@ import { DatabaseSync } from "node:sqlite";
 import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
 import { merge } from "../src/core/sources";
+import { previewImport, undoImport } from "../src/core/ledger-state";
+import { blob, ledger, movement, statement, rows, withRates } from "./fixtures";
+import { loadLedger, updateLedger } from "../src/core/storage";
 import { internalTransactionIds } from "../src/core/transfers";
-import { ledger, movement, statement, rows, withRates } from "./fixtures";
-import { loadLedger, undoImport, updateLedger } from "../src/core/storage";
 import { saveBusiness, savePerson } from "../src/core/people";
 
 const username = "alice";
@@ -547,7 +548,6 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   assert.equal((await patch({ sources: ledger([statement(id, [movement("b", "bank", -200, "EUR")])]).sources, categories: equipment.categories })).status, 204);
   const store = openStore(username);
   store.saveBanks({ app: { id: "app", key: "SECRET" }, pending: {}, connections: {} });
-  const previous = store.previousSources();
   store.close();
   const saved = await (await fetch(url)).json();
   const download = await fetch(base + "/api/backup");
@@ -564,7 +564,6 @@ test("a downloaded backup restores the whole ledger into another account, and a 
   const copy = openStore("bob");
   t.after(() => copy.close());
   assert.equal(copy.banks()!.app!.key, "SECRET");
-  assert.deepEqual(copy.previousSources(), previous);
 
   // Moving to a new server, where nobody has opened a ledger yet.
   const newAuth = openAuth(join(staticRoot, "..", "new", "auth.sqlite"));
@@ -647,37 +646,23 @@ test("map files are served in byte ranges to signed-in clients only", async (t) 
     assert.equal((await fetch(base + path)).status, 404, path);
 });
 
-test("undo restores the sources from before the last import, keeps the decision on a transfer it takes apart, and refuses to orphan a refund", async (t) => {
-  const { url, base, revision, patch } = await fixture(t);
-  const undo = async () => fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } });
-  const asked = () => fetch(base + "/api/sources/undo");
-  const first = statement("first", [movement("out", "bank", -100, "EUR")]);
-  const second = statement("second", [movement("in", "savings", 100, "EUR")]);
-  assert.equal((await undo()).status, 409);
-  assert.equal((await asked()).status, 409);
-  assert.equal((await patch({ sources: ledger([first]).sources })).status, 204);
-  // The first import keeps no snapshot, so undo can never empty the ledger.
-  assert.equal((await undo()).status, 409);
-  const both = ledger([first, second]).sources;
-  assert.equal((await patch({ sources: both })).status, 204);
-  // Joining movements, or resending unchanged sources alongside another edit, keeps no extra snapshot.
-  assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } } })).status, 204);
-  assert.equal((await patch({ sources: { ...both, aliases: { "in-copy": "in" } }, repayments: { a: { type: "refund", receipt: "in", expense: "out", amount: 100, settled: 100 } } })).status, 204);
-  // Asking names the file that would go, and changes nothing.
-  assert.deepEqual(await (await asked()).json(), { removes: Object.values(both.documents).filter(({ id }) => !ledger([first]).sources.documents[id]).map(({ filename }) => filename), restores: [] });
-  const refused = await undo();
-  assert.equal(refused.status, 422);
-  assert.match((await refused.json()).error, /Undoing the last import/);
-  assert.equal((await patch({ repayments: { a: null }, transfers: { a: { debitId: "out", creditId: "in", decision: "confirmed" } } })).status, 204);
-  assert.equal((await undo()).status, 204);
-  const undone = await (await fetch(url)).json();
-  assert.deepEqual(undone.sources, JSON.parse(JSON.stringify(ledger([first]).sources)));
+test("undo takes the last import out again, keeps the decision on a transfer it takes apart, and refuses to orphan a refund", async (t) => {
+  await fixture(t);
+  const add = (...files: Parameters<typeof blob>) => updateLedger((current) => withRates(previewImport(current, [blob(...files)]).ledger));
+  await assert.rejects(updateLedger((current) => undoImport(current)), /no import to undo/);
+  const first = await add(statement("first", [movement("out", "bank", -100, "EUR")]));
+  const both = await add(statement("second", [movement("in", "savings", 100, "EUR")]));
+  await updateLedger((current) => ({ ...current, repayments: { a: { type: "refund", receipt: "in", expense: "out", amount: 100, settled: 100 } } }));
+  await assert.rejects(updateLedger((current) => undoImport(current)), /Undoing the last import would break edits/);
+  await updateLedger((current) => ({ ...current, repayments: {}, transfers: { a: { debitId: "out", creditId: "in", decision: "confirmed" } } }));
+  const undone = await updateLedger((current) => undoImport(current, both.sources.imports[1].added));
+  assert.deepEqual(undone.sources, first.sources);
   assert.deepEqual([undone.transfers.a.decision, internalTransactionIds(undone).size], ["confirmed", 0]);
-  assert.equal((await undo()).status, 409);
+  await assert.rejects(updateLedger((current) => undoImport(current, both.sources.imports[1].added)), /Another device changed the imports/);
 });
 
 test("an import's original files are kept in the ledger's database, downloadable by their owner, until it is undone", async (t) => {
-  const { base, revision, patch } = await fixture(t);
+  const { base, patch } = await fixture(t);
   const bytes = Buffer.from("Date;Amount\n2026-01-01;1.00\n"), id = createHash("sha256").update(bytes).digest("hex");
   const save = () => fetch(base + "/api/files", { method: "POST", body: bytes });
   const ids = async () => (await fetch(base + "/api/files")).json();
@@ -687,12 +672,12 @@ test("an import's original files are kept in the ledger's database, downloadable
   assert.equal((await save()).status, 204);
   assert.equal((await save()).status, 204);
   assert.equal((await fetch(`${base}/api/files/${id}`)).status, 404); // not in the ledger yet
-  assert.equal((await patch({ sources: merge(first, second) })).status, 204);
+  await updateLedger((current) => withRates(previewImport(current, [second]).ledger));
   const file = await fetch(`${base}/api/files/${id}`);
   assert.match(file.headers.get("Content-Disposition")!, /^attachment; filename\*=UTF-8''UBS%20account/);
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
   assert.deepEqual(await ids(), [id]);
-  assert.equal((await fetch(base + "/api/sources/undo", { method: "POST", headers: { "If-Match": await revision() } })).status, 204);
+  await updateLedger((current) => undoImport(current));
   assert.deepEqual(await ids(), []);
 });
 
@@ -713,25 +698,21 @@ test("overlapping imports keep both statements and the original uploaded before 
   assert.equal(await (await fetch(`${base}/api/files/${id}`)).text(), "first upload");
 });
 
-test("undo rejects stale tabs and keeps originals for exactly five earlier imports", async (t) => {
-  const { base, patch } = await fixture(t);
+test("the originals of replaced files stay for exactly five imports", async (t) => {
+  const { base } = await fixture(t);
   const id = (n: number) => createHash("sha256").update(String(n)).digest("hex");
-  const replace = async (n: number) => {
-    assert.equal((await fetch(base + "/api/files", { method: "POST", body: String(n) })).status, 204);
-    const { sources } = ledger([statement(id(n), [movement("a", "bank", -100, "EUR")])]);
-    assert.equal((await patch({ sources })).status, 204);
-  };
   const files = async () => (await fetch(base + "/api/files")).json();
+  // Each file covers the days of the one before, so it replaces it.
+  const replace = async (n: number) => {
+    const file = blob(statement(id(n), [movement("a", "bank", -100, "EUR")]));
+    file.documents[id(n)].generated = `2026-02-0${n + 1}`;
+    return updateLedger((current) => withRates(previewImport(current, [file]).ledger), [new TextEncoder().encode(String(n))]);
+  };
   for (let n = 0; n <= 5; n++) await replace(n);
-  assert.ok((await files()).includes(id(0)));
-  const shown = await loadLedger();
+  assert.deepEqual((await files()).sort(), [0, 1, 2, 3, 4, 5].map(id).sort());
   await replace(6);
   assert.deepEqual((await files()).sort(), [1, 2, 3, 4, 5, 6].map(id).sort());
-  const latest = await loadLedger();
-  await assert.rejects(undoImport(shown), /Another device changed/);
-  let restored = await undoImport(latest);
-  assert.deepEqual(restored, shown);
-  for (let n = 4; n >= 1; n--) restored = await undoImport(restored);
+  for (let n = 5; n >= 1; n--) assert.deepEqual(Object.keys((await updateLedger((current) => undoImport(current))).sources.documents), [id(n)]);
   assert.deepEqual(await files(), [id(1)]);
   assert.equal(await (await fetch(`${base}/api/files/${id(1)}`)).text(), "1");
 });
@@ -779,10 +760,9 @@ test("a bank login returns without the session cookie, finishes with it, and kee
   assert.deepEqual(fetched.rates, withRates(fetched).rates);
   assert.equal(personFor(fetched, allTransactions(fetched)[0]), personId);
   for (const text of [saved, JSON.stringify(status)]) assert.doesNotMatch(text, /PRIVATE KEY|session-secret/);
-  // A fetch is no import to undo.
+  assert.deepEqual(fetched.sources.imports, [], "a fetch is no import to undo");
   const store = openStore(username);
   t.after(() => store.close());
-  assert.equal(store.previousSources(), undefined);
   const kept = store.banks()!;
   assert.match(kept.app!.key, /PRIVATE KEY/);
   // Opening the app starts the next fetch, once the last one is long enough ago.

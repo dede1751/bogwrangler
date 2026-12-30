@@ -1,6 +1,6 @@
 import { shift } from "../core/dates";
 import type { PdfLine } from "../core/model";
-import { documentBlob, identify, type Parsed, type RawAccount } from "../core/sources";
+import { documentBlob, identify, type Observation, type RawAccount } from "../core/sources";
 import { document, isoDate, kindOf, listing, minor, observation, rawAccount, records, xlsxRows, type Input } from "./common";
 
 const account = (number: string, identifiers: string[]) => rawAccount("intesa", number, "EUR", "current", identifiers);
@@ -17,7 +17,7 @@ export function intesaAccount(iban: string) {
  * Fields every Intesa format prints in the same words. The quarterly PDF keeps punctuation and line breaks; the live
  * export drops the punctuation inside numbers and joins the lines, and the bank feed is one line too, so each pattern accepts both styles.
  */
-export function intesaFields(o: Parsed, text: string) {
+export function intesaFields(o: Observation, text: string) {
   // Day and month without a year belong to the latest year that keeps them before the value date.
   const value = o.dates.value!, year = Number(value.slice(0, 4));
   const yearOf = (day: string, month: string) => String(`${year}-${month}-${day}` > value ? year - 1 : year);
@@ -100,7 +100,7 @@ export function intesaPdf(input: Input, lines: PdfLine[]) {
     const description = line.cells.filter((c) => c.x >= 155 && c.x < 390).map((c) => c.text).join(" ");
     const [booked, value] = line.text.split(" ", 2).map(isoDate);
     // Debits print left of the credit column.
-    const o = observation(input, `${line.page}:${line.row}`, {
+    const o = observation(`${line.page}:${line.row}`, {
       account: owner.id, amount: minor(amounts[0].text, ",") * (amounts[0].x < 480 ? -1 : 1), kind: kindOf(description),
       dates: { booked, value }, description, details,
     });
@@ -131,7 +131,7 @@ export function intesaXlsx(input: Input) {
     const owner = owners.get(number) ?? account(number, [cells["Conto o carta"].replace(/^Conto /, "")]);
     owners.set(number, owner);
     const { Operazione: operation, Dettagli: detail } = cells;
-    const o = observation(input, `row ${row}`, {
+    const o = observation(`row ${row}`, {
       account: owner.id, amount: minor(cells.Importo), kind: kindOf(operation),
       dates: { value: isoDate(cells.Data) }, description: operation, details: detail && detail !== "N.D" ? [detail] : [],
       category: cells.Categoria.trim(),

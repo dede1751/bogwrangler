@@ -103,16 +103,6 @@ export async function updateLedger(change: (current: Ledger) => Ledger | Promise
   throw new Error("Another device is editing the ledger. Please try saving again.");
 }
 
-/** The names of the files that undoing the last import removes, and of those it brings back. */
-export interface ImportUndo { removes: string[]; restores: string[] }
-export const loadUndo = async (): Promise<ImportUndo> => (await request(undefined, "/api/sources/undo")).json();
-/** Undo only the import the user saw, even if a refresh has already fetched another one. */
-export async function undoImport(current: Ledger): Promise<Ledger> {
-  const response = await request({ method: "POST", headers: { "If-Match": revisions.get(current)! } }, "/api/sources/undo");
-  if (response.status === 412) throw new Error("Another device changed the ledger. Try again.");
-  return loadLedger();
-}
-
 export const signOut = async () => void await request({ method: "POST" }, "/api/logout");
 /** Replaces the ledger with a downloaded backup. */
 export async function restoreBackup(file: Blob): Promise<Ledger> {

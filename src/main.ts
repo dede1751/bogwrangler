@@ -11,10 +11,10 @@ import { withRates } from "./core/fx";
 import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
-import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, loadUndo, newAgentToken, restoreBackup, saveFile, signedInUser, signOut, undoImport, updateLedger } from "./core/storage";
+import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, restoreBackup, saveFile, signedInUser, signOut, updateLedger } from "./core/storage";
 import { replaceToken, restoreLedger } from "./ui/settings";
 import { undoLastImport } from "./ui/sources";
-import { applyImportDraft, previewImport } from "./core/ledger-state";
+import { applyImportDraft, previewImport, undoImport } from "./core/ledger-state";
 import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "./core/ledger";
 import { addTransferRule, decideTransfer, removeTransferRule } from "./core/transfers";
 import { isLinkType, linkPayments, linkTrip, suggestedLinkType } from "./core/links";
@@ -351,11 +351,10 @@ const restore = (form?: HTMLFormElement) => act(async () => {
   showToast("Ledger restored.");
 }, form);
 
-const undo = (form: HTMLFormElement) => act(async () => {
-  state.ledger = await undoImport(state.ledger);
-  state.transactionResults = undefined;
-  showToast("Import undone.");
-}, form);
+const undo = (form: HTMLFormElement) => {
+  const { added } = state.ledger.sources.imports.at(-1)!;
+  return save((ledger) => undoImport(ledger, added), "Import undone.", form, () => { state.transactionResults = undefined; });
+};
 
 const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
   const command = connectCommand(agent, `${location.origin}/mcp`, await newAgentToken(agent));
@@ -444,10 +443,10 @@ const actions: Record<string, () => void> = {
     render();
   },
   "remove-orphans": () => void save((current) => removeOrphanedEdits(current, sourceIssues(current).orphans), "Deleted the edits of missing payments."),
-  [undoLastImport]: () => void act(async () => {
-    state.undo = await loadUndo();
+  [undoLastImport]: () => {
     state.editing = undoLastImport;
-  }),
+    render();
+  },
   "download-backup": () => Object.assign(document.createElement("a"), { href: "/api/backup", download: "" }).click(),
   [restoreLedger]: chooseBackup,
   "sign-out": () => void act(async () => {

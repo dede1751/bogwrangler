@@ -16,7 +16,7 @@ export function wiseCsv(input: Input) {
     const [date, time] = cells["Date Time"].split(" ");
     // The amount after exchange is in the target currency, so it is another currency's amount only on the source side.
     const target = cells["Exchange To"] !== currency && cells["Exchange To Amount"] ? cells["Exchange To"] : "";
-    return observation(input, `row ${row}`, {
+    return observation(`row ${row}`, {
       account: owner.id, amount: minor(cells.Amount), 
       kind: cells["TransferWise ID"].startsWith("FEE-") ? "fee" : /^(?:Sent money|Received money|Topped up account)/.test(cells.Description) ? "transfer" : kindOf(cells.Description),
       dates: { started: `${isoDate(date)}T${time.slice(0, 8)}`, value: isoDate(cells.Date) },

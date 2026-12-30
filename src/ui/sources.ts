@@ -1,7 +1,6 @@
 import { daysLeft, isBank, type BankStatus } from "../core/banks";
 import { accountIndex, allTransactions, latestBalances, sourceIssues } from "../core/ledger";
 import { daysBetween, today } from "../core/dates";
-import type { ImportUndo } from "../core/storage";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
@@ -17,7 +16,9 @@ const time = (value: string) => new Date(value).toLocaleString("sv-SE", { dateSt
 /** The editor key of the dialog that undoes the last import, which is its button's ID. */
 export const undoLastImport = "undo-import";
 /** Names the files before they go. */
-export function undoDialog({ removes, restores }: ImportUndo) {
+export function undoDialog({ sources: { documents, imports } }: Ledger) {
+  const { added, replaced } = imports.at(-1)!, removes = added.map((id) => documents[id].filename);
+  const restores = replaced.filter((document) => !isFeed(document)).map(({ filename }) => filename);
   const list = (names: string[]) => `<ul>${names.map((name) => `<li>${escape(name)}</li>`).join("")}</ul>`;
   return confirmDialog(`data-confirmed="${undoLastImport}"`, "Undo last import?", `<p>Removes ${removes.length === 1 ? "this file and the payments only it has" : "these files and the payments only they have"}:</p>${list(removes)}
     ${restores.length ? `<p>Brings back what the import replaced:</p>${list(restores)}` : ""}
@@ -32,7 +33,7 @@ function attention(ledger: Ledger) {
   const movement = (e: Entry) => `${reportDate(e)} · ${escape(account(e.account).label)} · ${amount(e.amount, e.account)} · ${statementText(e.description)}`;
   const names = (e: Entry) => e.formats.map((format) => formatLabels[format]).join(" and ");
   return [
-    ...issues.collisions.map((o) => `<li>${movement({ ...o, formats: [o.format] })} is in two ${formatLabels[o.format]} files that cover different days, so it may be two equal payments sharing one ID.</li>`),
+    ...issues.collisions.map((o) => `<li>${movement(o)} is in two ${names(o)} files that cover different days, so it may be two equal payments sharing one ID.</li>`),
     ...issues.gaps.map(({ entry, match, keep }) => `<li>${movement(entry)} is only in the ${names(entry)}.${match ? ` The ${names(match)} has ${movement(match)}.
       ${keep ? `<button data-join="${escape(keep)}" data-join-other="${escape(keep === entry.entry ? match.entry : entry.entry)}">Same movement</button>` : " Both have edits, so they cannot be joined."}`
       : entry.formats.every((format) => isFeed({ format })) ? " The statement for that day doesn't list it. It stays because you edited it; clear its label and links, and the next import removes it." : ""}</li>`),
@@ -50,7 +51,7 @@ function statementRows(ledger: Ledger, source: SourceId, stored: Set<string>) {
   const rows: Row[] = [], files: (Omit<Row, "files"> & { account: string; extension: string; link: string })[] = [];
   for (const document of Object.values(ledger.sources.documents)) {
     const [first] = document.coverage;
-    if (isFeed(document) || !first || ledger.sources.accounts[first.account].institution !== source) continue;
+    if (isFeed(document) || !first || accountIndex(ledger).get(first.account)!.source !== source) continue;
     // The name reads "Revolut CHF 2026-01-01 to 2026-03-31.csv", and the page already says which bank.
     const [, title, from, to, extension] = /^\S+ (.+) (\S+) to (\S+)\.(\w+)$/.exec(document.filename) ?? ["", document.filename, first.from, first.to, "file"];
     files.push({ title: title[0].toUpperCase() + title.slice(1), from, to, account: first.account, extension, link: stored.has(document.id)
@@ -76,10 +77,10 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
   const items = (Object.keys(sourceLabels) as SourceId[]).map((source) => {
     const plan = statementPlan(ledger, source, day), rows = statementRows(ledger, source, stored);
     const login = isBank(source) ? banks?.logins[source] : undefined, left = login ? daysLeft(login) : 0;
-    const balances = latestBalances(ledger).filter(({ accountId }) => ledger.sources.accounts[accountId].institution === source);
+    const balances = latestBalances(ledger).filter(({ accountId }) => accountIndex(ledger).get(accountId)!.source === source);
     const nonzero = balances.filter(({ amount }) => amount.minor);
     const covered = Object.values(ledger.sources.documents).filter((document) => !isFeed(document)).flatMap(({ coverage }) => coverage)
-      .filter(({ account }) => ledger.sources.accounts[account].institution === source).map(({ to }) => to).sort().at(-1);
+      .filter(({ account }) => accountIndex(ledger).get(account)!.source === source).map(({ to }) => to).sort().at(-1);
     return { source, name: sourceLabels[source], plan, rows, login, left,
       amounts: (nonzero.length ? nonzero : balances.slice(0, 1)).map(({ amount }) => amountLabel(amount)),
       recent: login?.fetched ? `Updated ${time(login.fetched).slice(0, 10)}` : covered ? `Up to ${covered}` : "No statements yet",
@@ -110,7 +111,7 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
   const list = `<div class="organize-list"><ul>${items.map(({ source, name, amounts, recent, tag }) => `<li>
     <button type="button" class="source-item" data-source-item="${source}" aria-pressed="${source === item?.source}"><span>${name}${tag ? `<span class="tag">${tag}</span>` : `<small>${recent}</small>`}</span>
       <span class="source-amounts">${amounts.map((amount) => `<span>${amount}</span>`).join("")}</span></button></li>`).join("")}
-    ${Object.values(ledger.sources.documents).every(isFeed) ? ""
+    ${!ledger.sources.imports.length ? ""
       : `<li class="list-footer"><button type="button" id="undo-import" class="danger-outline-button">${icon('<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 18)}Undo last import…</button></li>`}</ul></div>`;
   return `${unlabelled ? `<p class="bank-reminder">${plural(unlabelled, "new payment")} without a category. <button class="link-button" data-organize-show="category:new" data-focus="label-payments">Label ${unlabelled === 1 ? "it" : "them"}</button></p>` : ""}
     ${problems.length ? `<section>${sectionHeading("Needs a look")}<ul class="source-issues">${problems.join("")}</ul></section>` : ""}

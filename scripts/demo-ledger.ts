@@ -9,7 +9,7 @@ import { linkPayments, linkTrip } from "../src/core/links";
 import { emptyLedger, type Cadence, type Ledger, type PlaceDefinition } from "../src/core/model";
 import { ensureTrip, labelPayment, savePayeeDefaults, savePlace } from "../src/core/organize";
 import { ensurePerson, saveBusiness } from "../src/core/people";
-import { documentBlob, identify, merge, type Format, type Parsed, type RawAccount } from "../src/core/sources";
+import { documentBlob, identify, merge, type Format, type Observation, type RawAccount } from "../src/core/sources";
 import { document, rawAccount } from "../src/sources/common";
 import { ledgerFields, openSqlite } from "./ledger-store";
 
@@ -81,15 +81,15 @@ export function demoLedger(): Ledger {
     seed = seed * 48271 % 2147483647;
     return Math.round(low + seed / 2147483647 * (high - low));
   }
-  const movements: Parsed[] = [];
-  function add(account: RawAccount, date: string, description: string, amount: number, more: Partial<Parsed> = {}) {
+  const movements: Observation[] = [];
+  function add(account: RawAccount, date: string, description: string, amount: number, more: Partial<Observation> = {}) {
     const time = `${String(between(8, 21)).padStart(2, "0")}:${String(between(0, 59)).padStart(2, "0")}:00`;
-    const movement: Parsed = { entry: "", seen: [], account: account.id, amount, kind: "payment", description,
+    const movement: Observation = { entry: "", position: "", account: account.id, amount, kind: "payment", description,
       dates: { started: `${date}T${time}`, booked: date, completed: `${date}T${time}` }, ...more };
     movements.push(movement);
     return movement;
   }
-  const buy = (date: string, name: string, amount: number, town = "", original?: Parsed["original"]) =>
+  const buy = (date: string, name: string, amount: number, town = "", original?: Observation["original"]) =>
     add(revolut, date, name, -amount, { merchant: { name, ...town && { town } }, ...original && { original } });
   const transfer = (account: RawAccount, date: string, description: string, amount: number, name: string, number?: string) =>
     add(account, date, description, amount, { kind: "transfer", counterparty: { name, ...number && { account: number } } });
@@ -140,7 +140,7 @@ export function demoLedger(): Ledger {
         { account: account.id, date: end, amount: listed.at(-1)!.balanceAfter! }];
       return formats.map((format) => {
         const file = document({ id: hash(`${format} ${start}`), filename: "", bytes: new Uint8Array() }, format, title, end, [{ account: account.id, from: start, to: end }]);
-        return documentBlob(file, [account], listed.map((movement, i) => ({ ...movement, seen: [{ document: file.id, position: `row ${i + 1}` }] })), balances);
+        return documentBlob(file, [account], listed.map((movement, i) => ({ ...movement, position: `row ${i + 1}` })), balances);
       });
     });
   }

@@ -10,14 +10,13 @@ import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
 import { validateLedger } from "../src/core/ledger-state";
 import { labelImport } from "../src/core/imports";
-import { isFeed, withFeeds } from "../src/core/sources";
 import { allTransactions } from "../src/core/ledger";
 import { isAgent } from "../src/core/agents";
 import { bankReturn } from "../src/core/banks";
 import { ratesOrigin, withRates } from "../src/core/fx";
 import { recordSections } from "../src/core/memo";
 import { isRecord, type Ledger } from "../src/core/model";
-import { ledgerFields, openSqlite, restoreSqlite, type LedgerField, type LedgerStore } from "./ledger-store";
+import { ledgerFields, openSqlite, restoreSqlite, type LedgerStore } from "./ledger-store";
 import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
@@ -148,9 +147,6 @@ const json = (response: ServerResponse, status: number, body: unknown) =>
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(body));
 const reply = (response: ServerResponse, status: number, message: string) => json(response, status, { error: message });
 
-/** The imported files, whose change is what an undo snapshot marks. */
-const documentIds = ({ sources }: Ledger) => Object.keys(sources.documents).filter((id) => !isFeed(sources.documents[id])).sort().join();
-
 type Snapshot = { version: number; ledger: Ledger; data: ReturnType<typeof encodeLedger> };
 
 /** A user's ledger store with the encoded snapshot of its latest revision, and their bank connections. */
@@ -162,15 +158,14 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
     return cached!;
   }
   /**
-   * Saves those of `fields` that differ from `base` and returns the encoded ledger, "stale" when another save came first,
-   * or undefined when the store failed. A change to the imported files keeps an undo snapshot.
+   * Saves what differs from `base` and returns the encoded ledger, "stale" when another save came first,
+   * or undefined when the store failed.
    */
-  function commit(base: Snapshot, next: Ledger, fields: readonly LedgerField[], undo = false) {
-    const changed = fields.filter((field) => JSON.stringify(next[field]) !== JSON.stringify(base.ledger[field]));
+  function commit(base: Snapshot, next: Ledger) {
+    const changed = ledgerFields.filter((field) => next[field] !== base.ledger[field] && JSON.stringify(next[field]) !== JSON.stringify(base.ledger[field]));
     if (!changed.length) return base.data;
-    const history = undo ? "drop" : documentIds(next) !== documentIds(base.ledger) ? "keep" : undefined;
     try {
-      if (!store.save(base.version, next, changed, history)) return "stale";
+      if (!store.save(base.version, next, changed)) return "stale";
     } catch (error) {
       return void console.error("Could not save shared ledger", error);
     }
@@ -179,11 +174,11 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
   }
 
   /** Saves a change made here. Another device may save meanwhile, so a stale revision starts again on the newer ledger. */
-  async function edit(change: (ledger: Ledger) => Ledger | Promise<Ledger>, undo = false) {
+  async function edit(change: (ledger: Ledger) => Ledger | Promise<Ledger>) {
     for (;;) {
       const base = current();
       const next = validateLedger(await change(base.ledger));
-      const saved = commit(base, next, ledgerFields.filter((field) => next[field] !== base.ledger[field]), undo);
+      const saved = commit(base, next);
       if (!saved) throw new Error(saveFailed);
       if (saved !== "stale") return { before: base.ledger, after: next };
     }
@@ -200,7 +195,7 @@ function userLedger(user: string, store: LedgerStore, { hostname, loadRates = wi
     save: (change) => addPayments((ledger) => ({ ...ledger, sources: change(ledger.sources) })),
   });
   const agent = createAgent({
-    user, edit, addPayments, loadRates, ledger: () => current().ledger, previousSources: store.previousSources, saveFile: (bytes) => store.saveFile(hash(bytes), bytes),
+    user, edit, addPayments, loadRates, ledger: () => current().ledger, saveFile: (bytes) => store.saveFile(hash(bytes), bytes),
     backup: store.backup, banks,
   });
   return { store, current, commit, banks, agent };
@@ -248,23 +243,21 @@ export function createAppServer(options: {
   const redirect = (response: ServerResponse, location: string, cookie?: string) =>
     response.writeHead(303, { Location: location, "Cache-Control": "no-store", ...(cookie && { "Set-Cookie": cookie }) }).end();
 
-  /** Applies a ledger PATCH or an import undo to the revision the request names. */
-  async function write(request: IncomingMessage, response: ServerResponse, { store, current, commit }: UserLedger, undo: boolean) {
-    if (!undo && contentType(request) !== "application/json") return reply(response, 415, "Expected application/json.");
+  /** Applies a ledger PATCH to the revision the request names. */
+  async function write(request: IncomingMessage, response: ServerResponse, { current, commit }: UserLedger) {
+    if (contentType(request) !== "application/json") return reply(response, 415, "Expected application/json.");
     if (!request.headers["if-match"]) return reply(response, 428, "A ledger revision is required.");
-    let body = undo ? Buffer.alloc(0) : await readBody(request, maxBodyBytes);
+    let body = await readBody(request, maxBodyBytes);
     if (body && request.headers["content-encoding"] === "gzip") body = await decompressGzip(body, { maxOutputLength: maxBodyBytes }).catch(() => undefined);
     if (!body) return reply(response, 413, "Request is too large.");
     // Check after reading the body, since another device may have saved meanwhile.
     const base = current();
     if (!Object.values(base.data.revisions).includes(request.headers["if-match"]))
       return reply(response, 412, "The shared ledger has changed.");
-    const sources = undo ? store.previousSources() : undefined;
-    if (undo && !sources) return reply(response, 409, "There is no import to undo.");
     let patch: Record<string, unknown>;
     let next: Ledger;
     try {
-      patch = sources ? { sources: withFeeds(sources, base.ledger.sources) } : JSON.parse(body.toString("utf8"));
+      patch = JSON.parse(body.toString("utf8"));
       if (!isRecord(patch) || Object.keys(patch).some((key) => !(ledgerFields as readonly string[]).includes(key))) throw new Error("Invalid ledger update.");
       const updated: Record<string, unknown> = { ...base.ledger, ...patch };
       for (const [key, value] of Object.entries(patch)) if (value === null) delete updated[key];
@@ -273,10 +266,9 @@ export function createAppServer(options: {
         updated[section] = Object.fromEntries(Object.entries({ ...base.ledger[section], ...patch[section] }).filter(([, item]) => item !== null));
       next = validateLedger(updated);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Invalid ledger update.";
-      return reply(response, 422, undo ? `Undoing the last import would break edits on its payments: ${message}` : message);
+      return reply(response, 422, error instanceof Error ? error.message : "Invalid ledger update.");
     }
-    const data = commit(base, next, Object.keys(patch) as LedgerField[], undo);
+    const data = commit(base, next);
     if (data === "stale") return reply(response, 412, "The shared ledger has changed.");
     if (!data) return reply(response, 500, saveFailed);
     response.writeHead(204, data.headers(encodingFor(request.headers["accept-encoding"]))).end();
@@ -309,7 +301,7 @@ export function createAppServer(options: {
     const host = URL.canParse(`http://${request.headers.host}`) && new URL(`http://${request.headers.host}`).hostname;
     if (!host || !hosts.has(host)) return reply(response, 403, "Host is not allowed.");
     const read = request.method === "GET" || request.method === "HEAD";
-    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], "/api/backup": ["GET", "PUT"], "/api/sources/undo": ["GET", "HEAD", "POST"], "/api/files": ["GET", "HEAD", "POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
+    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], "/api/backup": ["GET", "PUT"], "/api/files": ["GET", "HEAD", "POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
       (pathname.startsWith("/api/agents/") || pathname.startsWith("/api/banks/") && pathname !== callbackPath ? ["POST"] : pathname.startsWith(uploadPath) ? ["PUT"] : ["GET", "HEAD"]);
     if (!methods.includes(request.method ?? "")) return reply(response, 405, "Method is not allowed.");
     if (!read && !sameOrigin(request)) return reply(response, 403, "Cross-origin requests are not allowed.");
@@ -427,14 +419,7 @@ export function createAppServer(options: {
       });
       return response.end(bytes);
     }
-    if (read && pathname === "/api/sources/undo") {
-      const earlier = ledger.store.previousSources()?.documents, now = ledger.current().ledger.sources.documents;
-      if (!earlier) return reply(response, 409, "There is no import to undo.");
-      const only = (documents: typeof now, others: typeof now) =>
-        Object.values(documents).filter((document) => !isFeed(document) && !others[document.id]).map(({ filename }) => filename);
-      return json(response, 200, { removes: only(now, earlier), restores: only(earlier, now) });
-    }
-    if (!read) return write(request, response, ledger, pathname === "/api/sources/undo");
+    if (!read) return write(request, response, ledger);
     if (pathname === "/api/ledger") {
       const { data } = ledger.current(), encoding = encodingFor(request.headers["accept-encoding"]);
       const headers = data.headers(encoding);

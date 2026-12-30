@@ -11,8 +11,9 @@ How a file becomes payments:
 file ── parse() ──────► one parser ──────► Blob        src/sources/index.ts, src/sources/<bank>.ts
                         records(), minor(), identify(), documentBlob()
 Blob ── addStatements() ─► ledger.sources               src/core/sources.ts
-        merge(), matchFeed(), drops what only the feed had
+        matchFeed(), drops what files make redundant, keeps it in `imports` for undo
 ledger.sources ── entries() ─► allTransactions()        src/core/sources.ts, src/core/ledger.ts
+        merges what the documents say, each time the ledger loads
 ```
 
 Nothing after the parser knows about file formats, and nothing before
@@ -104,11 +105,14 @@ comm -3 <scratch folder>/before.txt <scratch folder>/after.txt | wc -l          
 
 ## Merging
 
+The ledger keeps what each document said, unmerged. `entries` merges it: it takes the documents
+from the least to the most preferred (`ranked`), and the last value of each field wins.
+
 | Situation | What happens | In |
 |---|---|---|
-| same file again | nothing: documents are keyed by the file's SHA-256 | `merge` |
-| two files of one format list a movement | the newer document wins field by field; a field only the older one had is kept | `merge`, `fieldSources` |
-| a newer file of the format covers all an older one's days and movements | the older file goes, unless a detail comes only from it. UBS exports always start when the account opened, so each replaces the last | `dropSuperseded` |
+| same file again | nothing: documents are keyed by the file's SHA-256 | `addStatements` |
+| two files of one format list a movement | the newer document wins field by field; a field only the older one had is kept | `entries` |
+| a newer file of the format covers all an older one's days and movements | the older file goes, unless a detail comes only from it. UBS exports always start when the account opened, so each replaces the last | `replaces` |
 | two formats list a movement | one entry with the fields of both; where they differ, the format earlier in `formats` wins | `entries` |
 | a file lists what the feed already had | one entry, under the ID the ledger already used, so labels stay | `matchFeed`, `addStatements` |
 | only the feed has it, on a day the files cover | dropped, unless the user edited it. The last seven days of a file are exempt, since a card payment can still settle | `unlisted`, `settling` |
@@ -118,8 +122,11 @@ Before anything is saved, the import review shows what the files add. It lists n
 payments, details that known payments gained, and values a newer file replaces (`changes`). Labels the user drafts there give way to labels saved meanwhile
 (`applyImportDraft`).
 
-`merge` gives the same result in any order and any number of times, and
-`check:statements` tests that on real files. Keep it that way.
+**Undo.** `sources.imports` lists the last five imports: the files each added, and the files and feed
+movements it made redundant. `undoImport` (`src/core/ledger-state.ts`) takes the last one out and puts
+those back. What the feeds fetched since stays, and so do joined movements.
+
+The order of imports doesn't change the payments, and `check:statements` tests that on real files. Keep it that way.
 
 ## Checks under "Needs a look"
 
@@ -179,7 +186,7 @@ npm run check:statements -- <folder>     # or another folder
 | `Only in revolut-csv ...` | a gap: the other format covers that day and lacks it |
 | `Twins given one ID: ...` | a collision |
 | `Balance: <account> <from> to <to> off by <x>` | movements missing or misread between two balances |
-| `Merge results differ by order, batch size, or repetition` | `merge` is no longer a plain union |
+| `Merge results differ by order` | `entries` depends on the order of the documents, not only on `ranked` |
 
 Compare with its output before your change (`git stash` would also hide other
 sessions' work, so run it first): old files can have known findings. It names

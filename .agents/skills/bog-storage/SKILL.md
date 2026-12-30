@@ -59,7 +59,7 @@ save((current) => renameTrip(current, trip, text("name")), "Trip saved.", form);
 `handle` in `scripts/server.ts` lists the paths. What isn't obvious there:
 
 - `/api/health` answers before the check of the host name, since a cluster's probe asks by IP address.
-- `PATCH /api/ledger` and the undo need `If-Match` with the revision on screen, never a
+- `PATCH /api/ledger` needs `If-Match` with the revision on screen, never a
   fresh one. The status codes are in `bog-debug`, "A save fails".
 - `PUT /api/backup` replaces everything, bank connections too, without `If-Match`.
 - `/mcp` and its upload addresses need no session (`bog-mcp`).
@@ -84,16 +84,14 @@ server writes goes there, since the rest of its container can be read-only.
 |---|---|
 | `revision` | one number that rises with each save; the `ETag` comes from it |
 | `ledger_sections` | one row of JSON per section in `ledgerFields` |
-| `sources_history` | `sources` from before each of the last five imports, for undo |
 | `files` | the original statements, gzipped, by the SHA-256 of their content |
 | `banks` | Enable Banking key and sessions: **secret**, and only here and in backups |
 
 - A save raises `revision` only if it is still the expected one, in the same
   transaction as the sections. That check is what makes conflicts safe.
 - `updateLedger(change, files)` uploads originals before each import attempt.
-  A competing import can prune them before the ledger PATCH, so a retry must
-  send them again. Imports and undos keep files named in the current ledger
-  or any undo copy. Undo keeps what bank feeds fetched since (`withFeeds`).
+  Any save of `sources` deletes files that neither its documents nor its `imports` name, so a
+  retry must send them again. An undo is an edit like any other (`bog-imports`, "Merging").
 - **One process per file**: `bog-deploy` says what happened otherwise.
 - A backup is a copy of the whole file. `restoreSqlite` in `scripts/ledger-store.ts` builds
   a new file from it and swaps that in. It lists the tables to copy: a new table goes there
