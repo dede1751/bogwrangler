@@ -16,6 +16,7 @@
 !scripts/oidc.ts
 !scripts/banks.ts
 !scripts/mcp.ts
+!scripts/metrics.ts
 !scripts/agent-data.ts
 !scripts/agent-sql.ts
 !scripts/demo-ledger.ts

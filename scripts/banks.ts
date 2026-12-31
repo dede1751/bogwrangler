@@ -1,10 +1,10 @@
 import { createPrivateKey, randomBytes, sign } from "node:crypto";
-import { Counter } from "@prometheus-io/client";
 import { banks, daysLeft, isBank, type Bank, type BankLogin, type BankStatus } from "../src/core/banks";
 import { shift } from "../src/core/dates";
 import { sourceLabels } from "../src/core/model";
 import type { Blob } from "../src/core/sources";
 import { addFeed, type ApiBalance, type ApiTransaction, type Feed } from "../src/sources/enablebanking";
+import { bankFetches } from "./metrics";
 
 interface App { id: string; key: string }
 interface Connection extends Omit<BankLogin, "fetching"> { session: string; accounts: { uid: string; iban?: string }[]; asked?: number }
@@ -13,7 +13,6 @@ export interface BankState { app?: App; pending: Record<string, { bank: Bank; ex
 
 export const callbackPath = "/api/banks/callback";
 const hour = 36e5;
-const fetches = new Counter({ name: "bogwrangler_bank_fetches_total", help: "Total number of fetches from banks", labelNames: ["status"] });
 // Enable Banking's name and country for each bank. Revolut and PayPal log you in the same way under any country.
 const names: Record<Bank, [name: string, country: string]> = { intesa: ["Intesa Sanpaolo", "IT"], paypal: ["PayPal", "IT"], revolut: ["Revolut", "LT"] };
 const endedCodes = ["EXPIRED_SESSION", "REVOKED_SESSION", "CLOSED_SESSION", "SESSION_DOES_NOT_EXIST", "WRONG_SESSION_STATUS"];
@@ -103,9 +102,9 @@ export function createBanks({ load, store, save, callback, call = request, now =
       if (!current()) return;
       await save((sources) => feeds.reduce(addFeed, sources));
       report({ fetched: iso(now()), error: undefined });
-      fetches.inc({ status: "success" });
+      bankFetches.inc({ status: "success" });
     } catch (error) {
-      fetches.inc({ status: "error" });
+      bankFetches.inc({ status: "error" });
       if (!(error instanceof BankError)) console.error(`Could not fetch from ${bank}`, error);
       report({ error: error instanceof Error ? error.message : "The fetch failed.", ended: error instanceof BankError && endedCodes.includes(error.code) || undefined });
     }

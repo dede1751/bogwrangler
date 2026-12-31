@@ -8,7 +8,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
-import { collectDefaultMetrics, Histogram, register } from "@prometheus-io/client";
+import { collectDefaultMetrics, register } from "@prometheus-io/client";
 import { applyImportDraft, previewImport, validateLedger, type ImportDraft } from "../src/core/ledger-state";
 import { labelImport } from "../src/core/imports";
 import { allTransactions } from "../src/core/ledger";
@@ -23,9 +23,8 @@ import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
 import { parse } from "../src/sources";
+import { requests } from "./metrics";
 import { agentPath, createAgent, uploadPath, type Statement } from "./mcp";
-
-const requests = new Histogram({ name: "httpsrv_request_duration_seconds", help: "HTTP request latency in seconds", labelNames: ["method", "status"] });
 
 const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",

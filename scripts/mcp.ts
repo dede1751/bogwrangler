@@ -3,7 +3,6 @@
 import { randomBytes } from "node:crypto";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { Counter } from "@prometheus-io/client";
 import { banks as bankIds } from "../src/core/banks";
 import { allCategories, directionOf, isCategoryIcon, normalizeLabel, payeeFor, resolveAnnotation, removeCategory, saveCategory, transactionDescriptionLimit } from "../src/core/categories";
 import type { withRates } from "../src/core/fx";
@@ -20,6 +19,7 @@ import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core
 import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
 import { runSql } from "./agent-sql";
 import type { Banks } from "./banks";
+import { agentCalls } from "./metrics";
 
 /** What an agent may do with its user's ledger. */
 interface AgentAccess {
@@ -83,7 +83,6 @@ function withDefaults(ledger: Ledger, id: string, { expense_default, income_defa
 export interface Statement { id: string; bytes: Uint8Array; blob: Blob }
 interface PendingImport { expires: number; statements: Statement[] }
 const importLifetime = 60 * 60_000;
-const calls = new Counter({ name: "bogwrangler_agent_calls_total", help: "Total number of tool calls by agents", labelNames: ["status"] });
 
 export function createAgent(access: AgentAccess) {
   // Uploaded files wait here for review, under an unguessable ID that is also their upload address.
@@ -106,10 +105,10 @@ export function createAgent(access: AgentAccess) {
         try {
           if (kind === "read") await access.banks.fetchDue(); // an agent would not come back later for the new payments
           const text = JSON.stringify(await run(args));
-          calls.inc({ status: "success" });
+          agentCalls.inc({ status: "success" });
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
-          calls.inc({ status: "error" });
+          agentCalls.inc({ status: "error" });
           throw error;
         }
       }) as never);
