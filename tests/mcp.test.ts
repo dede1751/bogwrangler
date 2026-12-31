@@ -9,6 +9,7 @@ import { openAuth } from "../scripts/auth";
 import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
 import { runSql } from "../scripts/agent-sql";
+import { agentCalls } from "../scripts/metrics";
 import type { Ledger } from "../src/core/model";
 import { ledger, movement, statement, withPlaces, withRates } from "./fixtures";
 
@@ -69,7 +70,10 @@ test("the MCP endpoint needs an agent token and keeps users apart", async (t) =>
   assert.equal(tools.find(({ name }: any) => name === "query").annotations.readOnlyHint, true);
   assert.equal(tools.find(({ name }: any) => name === "delete_item").annotations.destructiveHint, true);
   assert.equal((await call("overview")).payments, 4);
+  agentCalls.reset();
   assert.equal((await call("overview", {}, bobToken)).payments, 0);
+  await assert.rejects(call("query", { sql: "DELETE FROM payments" }));
+  assert.deepEqual((await agentCalls.get()).values.map(({ labels, value }) => [labels.status, value]), [["success", 1], ["error", 1]]);
 });
 
 test("an agent's first question in a while waits for the bank, and the next ones don't ask it again", async (t) => {

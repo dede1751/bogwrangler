@@ -4,6 +4,7 @@ import { shift } from "../src/core/dates";
 import { sourceLabels } from "../src/core/model";
 import type { Blob } from "../src/core/sources";
 import { addFeed, type ApiBalance, type ApiTransaction, type Feed } from "../src/sources/enablebanking";
+import { bankFetches } from "./metrics";
 
 interface App { id: string; key: string }
 interface Connection extends Omit<BankLogin, "fetching"> { session: string; accounts: { uid: string; iban?: string }[]; asked?: number }
@@ -101,7 +102,9 @@ export function createBanks({ load, store, save, callback, call = request, now =
       if (!current()) return;
       await save((sources) => feeds.reduce(addFeed, sources));
       report({ fetched: iso(now()), error: undefined });
+      bankFetches.inc({ status: "success" });
     } catch (error) {
+      bankFetches.inc({ status: "error" });
       if (!(error instanceof BankError)) console.error(`Could not fetch from ${bank}`, error);
       report({ error: error instanceof Error ? error.message : "The fetch failed.", ended: error instanceof BankError && endedCodes.includes(error.code) || undefined });
     }

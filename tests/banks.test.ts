@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { withRates } from "./fixtures";
 import { generateKeyPairSync } from "node:crypto";
 import { BankError, createBanks, type BankState } from "../scripts/banks";
+import { bankFetches } from "../scripts/metrics";
 import { daysLeft } from "../src/core/banks";
 import { allTransactions, balanceOn, sourceIssues } from "../src/core/ledger";
 import { transactionValueIn } from "../src/core/fx";
@@ -197,8 +198,10 @@ test("a failed fetch waits like any other, and an ended login stops them until y
   await login();
   env.fail = "ASPSP_ERROR";
   env.now += 4 * 36e5;
+  bankFetches.reset();
   await banks.fetchDue();
   assert.equal(intesa().error, "The bank refused.");
+  assert.deepEqual((await bankFetches.get()).values.map(({ labels, value }) => [labels.status, value]), [["error", 1]]);
   env.calls.length = 0;
   await banks.fetchDue();
   assert.equal(env.calls.length, 0);
