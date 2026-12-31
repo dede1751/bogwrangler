@@ -5,6 +5,7 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { register } from "@prometheus-io/client";
 import { openAuth } from "../scripts/auth";
 import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
@@ -69,7 +70,10 @@ test("the MCP endpoint needs an agent token and keeps users apart", async (t) =>
   assert.equal(tools.find(({ name }: any) => name === "query").annotations.readOnlyHint, true);
   assert.equal(tools.find(({ name }: any) => name === "delete_item").annotations.destructiveHint, true);
   assert.equal((await call("overview")).payments, 4);
+  register.resetMetrics();
   assert.equal((await call("overview", {}, bobToken)).payments, 0);
+  await assert.rejects(call("query", { sql: "DELETE FROM payments" }));
+  assert.match(await register.metrics(), /agent_calls_total\{status="success"\} 1\nbogwrangler_agent_calls_total\{status="error"\} 1\n/);
 });
 
 test("an agent's first question in a while waits for the bank, and the next ones don't ask it again", async (t) => {

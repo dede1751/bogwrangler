@@ -26,6 +26,7 @@ Run `ghcr.io/dede1751/bogwrangler:<version>` with:
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the client you registered there, with the redirect URL `<PUBLIC_URL>/api/login/callback` |
 | `/data` | a volume that user 1000 can write. It holds everything the app keeps: see [Data](#data) |
 | port 8787 | plain HTTP, for a proxy that adds HTTPS |
+| port 8146 | optional: metrics for [Prometheus](https://prometheus.io). It has no sign-in, so keep it off the internet. `METRICS_PORT` changes the port |
 
 Run one copy of the container at a time: two would write to the same SQLite files. The proxy must allow requests of 64 MB for imports and backups, and a few minutes for an answer to an agent, which can wait for a bank.
 

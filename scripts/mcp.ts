@@ -19,6 +19,7 @@ import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core
 import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
 import { runSql } from "./agent-sql";
 import type { Banks } from "./banks";
+import { agentCalls } from "./metrics";
 
 /** What an agent may do with its user's ledger. */
 interface AgentAccess {
@@ -101,8 +102,15 @@ export function createAgent(access: AgentAccess) {
         description, inputSchema: z.strictObject(input),
         annotations: { readOnlyHint: kind === "read", destructiveHint: kind === "delete", openWorldHint: false },
       }, (async (args: z.infer<z.ZodObject<S>>) => {
-        if (kind === "read") await access.banks.fetchDue(); // an agent would not come back later for the new payments
-        return { content: [{ type: "text" as const, text: JSON.stringify(await run(args)) }] };
+        try {
+          if (kind === "read") await access.banks.fetchDue(); // an agent would not come back later for the new payments
+          const text = JSON.stringify(await run(args));
+          agentCalls.inc({ status: "success" });
+          return { content: [{ type: "text" as const, text }] };
+        } catch (error) {
+          agentCalls.inc({ status: "error" });
+          throw error;
+        }
       }) as never);
     const read = tool("read"), write = tool("write"), remove = tool("delete");
     /** Saves an edit and shows the payments it touched. */

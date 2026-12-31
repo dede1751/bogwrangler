@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withRates } from "./fixtures";
 import { generateKeyPairSync } from "node:crypto";
+import { register } from "@prometheus-io/client";
 import { BankError, createBanks, type BankState } from "../scripts/banks";
 import { daysLeft } from "../src/core/banks";
 import { allTransactions, balanceOn, sourceIssues } from "../src/core/ledger";
@@ -194,11 +195,13 @@ test("a refused login says why, and an unlinked account asks to be linked", asyn
 test("a failed fetch waits like any other, and an ended login stops them until you log in again", async () => {
   const { env, banks, login, intesa } = connections();
   await banks.setup(`${id}.pem`, pem);
+  register.resetMetrics();
   await login();
   env.fail = "ASPSP_ERROR";
   env.now += 4 * 36e5;
   await banks.fetchDue();
   assert.equal(intesa().error, "The bank refused.");
+  assert.match(await register.metrics(), /bank_fetches_total\{status="success"\} 2\nbogwrangler_bank_fetches_total\{status="error"\} 1\n/);
   env.calls.length = 0;
   await banks.fetchDue();
   assert.equal(env.calls.length, 0);

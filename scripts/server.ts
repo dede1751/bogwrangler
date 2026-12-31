@@ -8,6 +8,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { brotliCompress, constants, gunzip, gzip } from "node:zlib";
+import { collectDefaultMetrics, register } from "@prometheus-io/client";
 import { applyImportDraft, previewImport, validateLedger, type ImportDraft } from "../src/core/ledger-state";
 import { labelImport } from "../src/core/imports";
 import { allTransactions } from "../src/core/ledger";
@@ -22,6 +23,7 @@ import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
 import { parse } from "../src/sources";
+import { requests } from "./metrics";
 import { agentPath, createAgent, uploadPath, type Statement } from "./mcp";
 
 const contentTypes: Record<string, string> = {
@@ -323,6 +325,8 @@ export function createAppServer(options: {
     const { pathname } = url;
     // A cluster's probe asks by IP address, so this comes before the check of the host.
     if (pathname === "/api/health") return response.writeHead(204, { "Cache-Control": "no-store" }).end();
+    const stop = requests.startTimer({ method: request.method });
+    response.once("finish", () => stop({ status: response.statusCode }));
     const host = URL.canParse(`http://${request.headers.host}`) && new URL(`http://${request.headers.host}`).hostname;
     if (!host || !hosts.has(host)) return reply(response, 403, "Host is not allowed.");
     const read = request.method === "GET" || request.method === "HEAD";
@@ -508,8 +512,8 @@ export function createAppServer(options: {
 if (import.meta.main) {
   const { values: { "dev-user": devUser } } = parseArgs({ options: { "dev-user": { type: "string" } } });
   const { PUBLIC_URL: publicUrl, OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret } = process.env;
-  const port = Number(process.env.PORT ?? 8787), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT.");
+  const port = Number(process.env.PORT ?? 8787), metricsPort = Number(process.env.METRICS_PORT ?? 8146), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
+  if ([port, metricsPort].some((value) => !Number.isInteger(value) || value < 1 || value > 65535)) throw new Error("Invalid PORT or METRICS_PORT.");
   const root = fileURLToPath(new URL("../", import.meta.url)), data = resolve(process.env.DATA_DIR ?? join(root, "data"));
   if (publicUrl && !publicUrl.startsWith("https://")) throw new Error("PUBLIC_URL needs to start with https://.");
   let signIn: Oidc | undefined;
@@ -528,6 +532,13 @@ if (import.meta.main) {
     ledgerPath: (user) => join(data, "users", user, "ledger.sqlite"), staticRoot: join(root, "dist"), mapsRoot: join(data, "maps"),
     hostname: publicUrl && new URL(publicUrl).hostname, auth: openAuth(join(data, "auth.sqlite"), devUser), signIn,
   }).listen(port, bind, () => console.log(`bogwrangler running at http://${bind}:${port}, data in ${data}`));
+  // On a port of their own, since a proxy makes the app's public. A development server has nobody to read them.
+  if (signIn) {
+    collectDefaultMetrics();
+    createServer((_, response) => {
+      register.metrics().then((text) => response.setHeader("Content-Type", register.contentType).end(text)).catch(console.error);
+    }).listen(metricsPort, bind).unref();
+  }
   // Finishes open requests and closes the ledgers. As a container's first process, Node would otherwise ignore the signal.
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
     server.close();

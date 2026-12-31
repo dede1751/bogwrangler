@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createServer, get, type Server } from "node:http";
+import { register } from "@prometheus-io/client";
 import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { promisify } from "node:util";
@@ -99,6 +100,14 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   const restored = await fetch(restarted + "/api/ledger");
   assert.equal(restored.headers.get("ETag"), latestRevision);
   assert.deepEqual(await restored.json(), equipment);
+});
+
+test("metrics time answered requests, but not health checks", async (t) => {
+  const { base, revision } = await fixture(t);
+  register.resetMetrics();
+  await revision();
+  await fetch(base + "/api/health");
+  assert.deepEqual((await register.metrics()).match(/^httpsrv_request_duration_seconds_count.*$/gm), ['httpsrv_request_duration_seconds_count{method="GET",status="200"} 1']);
 });
 
 test("hashed assets and ledger snapshots negotiate compression without mixing revisions", async (t) => {
