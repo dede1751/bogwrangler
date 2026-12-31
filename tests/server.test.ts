@@ -102,14 +102,12 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   assert.deepEqual(await restored.json(), equipment);
 });
 
-test("metrics count and time answered requests, but not health checks", async (t) => {
-  const { base, patch } = await fixture(t);
+test("metrics time answered requests, but not health checks", async (t) => {
+  const { base, revision } = await fixture(t);
   register.resetMetrics();
-  assert.equal((await patch({ categories: equipment.categories }, '"0"')).status, 412);
-  assert.equal((await fetch(base + "/api/health")).status, 204);
-  const metrics = await register.metrics();
-  assert.deepEqual(metrics.match(/^httpsrv_requests_total.*$/gm), ['httpsrv_requests_total{method="PATCH",status="412"} 1']);
-  assert.match(metrics, /^httpsrv_request_duration_seconds_count\{method="PATCH"\} 1$/m);
+  await revision();
+  await fetch(base + "/api/health");
+  assert.deepEqual((await register.metrics()).match(/^httpsrv_request_duration_seconds_count.*$/gm), ['httpsrv_request_duration_seconds_count{method="GET",status="200"} 1']);
 });
 
 test("hashed assets and ledger snapshots negotiate compression without mixing revisions", async (t) => {

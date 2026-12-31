@@ -12,5 +12,5 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/build/server.mjs ./build/server.mjs
 RUN mkdir /data && chown node:node /data
 USER node
-EXPOSE 8787 8146
+EXPOSE 8787
 CMD ["node", "build/server.mjs"]
