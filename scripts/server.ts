@@ -512,8 +512,8 @@ export function createAppServer(options: {
 if (import.meta.main) {
   const { values: { "dev-user": devUser } } = parseArgs({ options: { "dev-user": { type: "string" } } });
   const { PUBLIC_URL: publicUrl, OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret } = process.env;
-  const port = Number(process.env.PORT ?? 8787), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT.");
+  const port = Number(process.env.PORT ?? 8787), metricsPort = Number(process.env.METRICS_PORT ?? 8146), bind = devUser === undefined ? "0.0.0.0" : "127.0.0.1";
+  if ([port, metricsPort].some((value) => !Number.isInteger(value) || value < 1 || value > 65535)) throw new Error("Invalid PORT or METRICS_PORT.");
   const root = fileURLToPath(new URL("../", import.meta.url)), data = resolve(process.env.DATA_DIR ?? join(root, "data"));
   if (publicUrl && !publicUrl.startsWith("https://")) throw new Error("PUBLIC_URL needs to start with https://.");
   let signIn: Oidc | undefined;
@@ -537,7 +537,7 @@ if (import.meta.main) {
     collectDefaultMetrics();
     createServer((_, response) => {
       register.metrics().then((text) => response.setHeader("Content-Type", register.contentType).end(text)).catch(console.error);
-    }).listen(8146, bind).unref();
+    }).listen(metricsPort, bind).unref();
   }
   // Finishes open requests and closes the ledgers. As a container's first process, Node would otherwise ignore the signal.
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
