@@ -83,7 +83,7 @@ function withDefaults(ledger: Ledger, id: string, { expense_default, income_defa
 export interface Statement { id: string; bytes: Uint8Array; blob: Blob }
 interface PendingImport { expires: number; statements: Statement[] }
 const importLifetime = 60 * 60_000;
-const failures = new Counter({ name: "bogwrangler_agent_failures_total", help: "Tool calls by agents that failed" });
+const calls = new Counter({ name: "bogwrangler_agent_calls_total", help: "Total number of tool calls by agents", labelNames: ["status"] });
 
 export function createAgent(access: AgentAccess) {
   // Uploaded files wait here for review, under an unguessable ID that is also their upload address.
@@ -105,9 +105,11 @@ export function createAgent(access: AgentAccess) {
       }, (async (args: z.infer<z.ZodObject<S>>) => {
         try {
           if (kind === "read") await access.banks.fetchDue(); // an agent would not come back later for the new payments
-          return { content: [{ type: "text" as const, text: JSON.stringify(await run(args)) }] };
+          const text = JSON.stringify(await run(args));
+          calls.inc({ status: "success" });
+          return { content: [{ type: "text" as const, text }] };
         } catch (error) {
-          failures.inc();
+          calls.inc({ status: "error" });
           throw error;
         }
       }) as never);
