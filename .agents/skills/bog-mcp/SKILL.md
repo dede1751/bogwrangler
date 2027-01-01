@@ -113,6 +113,6 @@ change, and an edit there is real. Never test on it.
 
 | A client gets | Cause |
 |---|---|
-| 401 `Sign in, or send an agent token.` | not connected, disconnected in Settings, or over 30 days after the last sign-in. The user signs in, or connects it again |
+| 401 `Sign in, or send an agent token.` | not connected, disconnected in Settings, connected again elsewhere, or over 30 days after the last sign-in. The user signs in, or connects it again |
 | the old tools, after a deploy | it read the list when it connected. Reconnect it |
 | 404 `This upload address has expired.` | over an hour, or the server restarted. Call `start_import` again |

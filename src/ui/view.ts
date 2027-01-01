@@ -19,8 +19,8 @@ import { transactionValueIn } from "../core/fx";
 import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
-import type { Agent, Connection } from "../core/agents";
-import { settingsDialog, settingsPage } from "./settings";
+import type { Agent } from "../core/agents";
+import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
 import { sourcesPage, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
 import { annotationDialog, transactionDetails, annotationToggle, categoryOptions, editorButton } from "./annotations";
@@ -79,12 +79,12 @@ export interface AppState {
   /** Amounts show as shares of a total, or blurred, for showing the app to others. */
   hideAmounts: boolean;
   user?: string;
-  /** What may use the ledger through the MCP endpoint at `agentAddress`. */
-  agents?: Connection[];
+  /** The agents that have a token. */
+  agents?: Agent[];
+  agentCommand?: AgentCommand;
+  /** The MCP endpoint, and the agent open in Settings. */
   agentAddress: string;
-  /** The agent open in Settings, and whether it shows its token instead of the sign-in. */
   agentItem?: Agent;
-  agentToken?: boolean;
   /** A backup waiting for a yes to replace the ledger. */
   backup?: File;
 }
@@ -473,9 +473,7 @@ export function renderApp(state: AppState, logo: string): string {
   const statements = () => sourcesPage(ledger, state.banks, state.files,
     transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport ? undoDialog(ledger) : "");
   const payments = state.loading ? undefined : transactions.length;
-  const settings = () => settingsPage(ledger.currencies, payments, state.banks, state.agents && {
-    connections: state.agents, address: state.agentAddress, selected: state.agentItem, byToken: state.agentToken, compact: state.compactChart,
-  }) + settingsDialog(state.editing, payments, state.backup?.name);
+  const settings = () => settingsPage(ledger.currencies, payments, state.banks, { connected: state.agents ?? [], made: state.agentCommand, address: state.agentAddress, selected: state.agentItem, compact: state.compactChart }) + settingsDialog(state.editing, payments, state.backup?.name);
 
   const currentMonth = today().slice(0, 7);
   const covered = coverage(ledger);

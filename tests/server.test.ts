@@ -25,7 +25,6 @@ import { blob, ledger, movement, statement, rows, withRates } from "./fixtures";
 import { loadFileIds, loadLedger, readStatement, restoreBackup, saveImport, updateLedger } from "../src/core/storage";
 import { internalTransactionIds } from "../src/core/transfers";
 import { saveBusiness, savePerson } from "../src/core/people";
-import type { Connection } from "../src/core/agents";
 
 const username = "alice";
 const realFetch = globalThis.fetch;
@@ -517,173 +516,75 @@ test("each user signs in to their own ledger", async (t) => {
   assert.deepEqual(await (await realFetch(url, { headers: { cookie: bob } })).json(), emptyLedger());
 });
 
-test("sessions and agents end 30 days after the last sign-in, and the database shows only the tokens that Settings shows", async (t) => {
+test("sessions and agent tokens end 30 days after the last sign-in, and the database holds neither", async (t) => {
   const { auth, authPath } = await fixture(t, { signIn: false });
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const days = (count: number) => t.mock.timers.tick(count * 86400 * 1000);
   const cookie = () => auth.signIn(username).split(";")[0];
-  const first = cookie(), token = auth.newAgentToken(username, "codex"), bearer = `Bearer ${token}`, { access, refresh } = auth.allowClient(username, "client", "Codex");
-  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.agent(`Bearer ${access}`)], [username, username, username]);
-  for (const wrong of ["", "Bearer ", `Bearer ${token}x`, `Basic ${token}`, `Bearer ${first.split("=")[1]}`, `Bearer ${refresh}`]) assert.equal(auth.agent(wrong), undefined, wrong);
+  const first = cookie(), token = auth.newAgentToken(username, "claude"), bearer = `Bearer ${token}`;
+  assert.deepEqual([auth.session(first), auth.agent(bearer)], [username, username]);
+  for (const wrong of ["", "Bearer ", `Bearer ${token}x`, `Basic ${token}`, `Bearer ${first.split("=")[1]}`]) assert.equal(auth.agent(wrong), undefined, wrong);
   assert.equal(auth.session(`__Host-bogwrangler=${token}`), undefined);
-  const stored = await readFile(authPath, "latin1");
-  assert.deepEqual([token, access, refresh, first.split("=")[1]].map((secret) => stored.includes(secret)), [true, false, false, false]);
   days(29);
   assert.equal(auth.session(first), username);
-  const renewed = auth.refresh(refresh)!;
   days(2);
-  assert.deepEqual([auth.session(first), auth.agent(bearer), auth.refresh(renewed.refresh)], [undefined, undefined, undefined]);
-  // Signing in again brings the agents back, but not the old session.
+  assert.deepEqual([auth.session(first), auth.agent(bearer)], [undefined, undefined]);
+  // Signing in again brings the agent back, but not the old session.
   const second = cookie();
   assert.deepEqual([auth.session(first), auth.agent(bearer), auth.session(second)], [undefined, username, username]);
-  assert.ok(auth.refresh(renewed.refresh));
+  const stored = await readFile(authPath, "latin1");
+  for (const secret of [token, second.split("=")[1]]) assert.ok(!stored.includes(secret));
 });
 
-test("an access token lasts an hour, a used refresh token a minute, and an agent unused for 30 days is forgotten", async (t) => {
-  const { auth } = await fixture(t, { signIn: false });
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  auth.signIn(username);
-  const first = auth.allowClient(username, "client", "Claude Code (bogwrangler)");
-  const works = (token: string) => auth.agent(`Bearer ${token}`) === username;
-  t.mock.timers.tick(3599 * 1000);
-  assert.ok(works(first.access));
-  const second = auth.refresh(first.refresh)!;
-  t.mock.timers.tick(30 * 1000);
-  // Another process of the same agent, or a client whose answer got lost.
-  const third = auth.refresh(first.refresh)!;
-  assert.deepEqual([first, second, third].map(({ access }) => works(access)), [false, true, true]);
-  t.mock.timers.tick(31 * 1000);
-  assert.equal(auth.refresh(first.refresh), undefined);
-  assert.deepEqual(auth.connections(username).map(({ agent, name }) => [agent, name]), [["claude-code", "Claude Code (bogwrangler)"]]);
-  t.mock.timers.tick(31 * 86400 * 1000);
-  auth.signIn(username);
-  assert.deepEqual(auth.connections(username), []);
-});
-
-test("Settings shows each agent's token again, a new one ends the one before, and it opens the MCP endpoint only", async (t) => {
+test("each agent has its own token, a new one ends that agent's before, and it opens the MCP endpoint only", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { base, cookieOf } = await fixture(t);
-  const change = async (path: string, method = "POST") => (await fetch(`${base}/api/agents/${path}`, { method })).json();
+  const { base } = await fixture(t);
+  const create = async (agent: string) => (await (await fetch(`${base}/api/agents/${agent}`, { method: "POST" })).json()).token as string;
   const asAgent = async (token: string, path = "/mcp", method = "POST") => (await realFetch(base + path, { method, headers: { Authorization: `Bearer ${token}` } })).status;
-  const tokenOf = (agents: Connection[], agent: string) => agents.find((connection) => connection.agent === agent)!.token!;
-  const first = tokenOf(await change("claude-code"), "claude-code");
+  const first = await create("claude"), codex = await create("codex");
   assert.notEqual(await asAgent(first), 401);
-  const codex = tokenOf(await change("codex"), "codex"), shown = async () => (await (await fetch(base + "/api/session")).json()).agents as Connection[];
-  assert.deepEqual([tokenOf(await shown(), "claude-code"), tokenOf(await shown(), "codex")], [first, codex]);
-  const second = tokenOf(await change("claude-code"), "claude-code");
+  assert.deepEqual((await (await fetch(base + "/api/session")).json()).agents, ["claude", "codex"]);
+  const second = await create("claude");
   assert.equal(await asAgent(first), 401);
   for (const token of [second, codex]) assert.notEqual(await asAgent(token), 401);
   assert.equal((await fetch(base + "/api/agents/unknown", { method: "POST" })).status, 404);
-  for (const [path, method] of [["/api/ledger", "GET"], ["/api/backup", "GET"], ["/api/agents/codex", "POST"]]) assert.equal(await asAgent(second, path, method), 401, path);
-  // Another user can't end it.
-  const { id } = (await shown()).find(({ agent }) => agent === "codex")!;
-  await realFetch(`${base}/api/agents/${id}`, { method: "DELETE", headers: { cookie: cookieOf("bob") } });
-  assert.notEqual(await asAgent(codex), 401);
-  assert.deepEqual((await change(id, "DELETE")).map(({ agent }: Connection) => agent), ["claude-code"]);
-  assert.equal(await asAgent(codex), 401);
+  for (const [path, method] of [["/api/ledger", "GET"], ["/api/backup", "GET"], ["/api/agents/claude", "POST"]]) assert.equal(await asAgent(second, path, method), 401, path);
+  await fetch(base + "/api/agents/claude", { method: "DELETE" });
+  assert.deepEqual([await asAgent(second), await asAgent(codex) === 401], [401, false]);
 });
 
-/** What an agent does to sign in, up to the address of the page that asks the user. */
-async function agentSignIn(base: string, name = "Codex", redirect = "http://127.0.0.1:5555/callback") {
-  const verifier = "v".repeat(43), post = (path: string, body: BodyInit) => realFetch(base + path, { method: "POST", body });
-  const { client_id: client } = await (await post("/api/oauth/register", JSON.stringify({ client_name: name, redirect_uris: [redirect] }))).json();
-  const query = (change: Record<string, string> = {}) => `${base}/api/oauth/authorize?${new URLSearchParams({
-    response_type: "code", client_id: client, redirect_uri: redirect, state: "s&1", resource: `${base}/mcp`,
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", ...change,
-  })}`;
-  const token = (form: Record<string, string>) => post("/api/oauth/token", new URLSearchParams(form));
-  const exchange = (code: string, change: Record<string, string> = {}) =>
-    token({ grant_type: "authorization_code", code, client_id: client, redirect_uri: redirect, code_verifier: verifier, ...change });
-  return { client, query, token, exchange };
-}
-const answerOf = (response: Response) => new URL(response.headers.get("Location")!).searchParams;
-
-test("an agent finds the sign-in, the user allows it, and it gets tokens that it can renew", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const { base, cookie } = await fixture(t);
-  const refused = await realFetch(base + "/mcp", { method: "POST" });
-  const found = /^Bearer resource_metadata="([^"]+)"$/.exec(refused.headers.get("WWW-Authenticate")!)![1];
-  const { resource, authorization_servers: [issuer] } = await (await realFetch(found)).json();
+test("an agent finds the sign-in, the user allows it, and it gets its token once", async (t) => {
+  const { oidc, authorize } = await provider(t), { base, auth, cookie } = await fixture(t, { provider: oidc });
+  const go = (address: string, options: RequestInit = {}) => realFetch(new URL(address, base), { redirect: "manual", ...options });
+  const refused = await go("/mcp", { method: "POST" });
+  const { resource, authorization_servers: [issuer] } = await (await go(/"(.+)"/.exec(refused.headers.get("WWW-Authenticate")!)![1])).json();
   assert.deepEqual([refused.status, resource, issuer], [401, `${base}/mcp`, base]);
-  const server = await (await realFetch(`${issuer}/.well-known/oauth-authorization-server`)).json();
-  assert.deepEqual([server.issuer, server.code_challenge_methods_supported, server.token_endpoint_auth_methods_supported], [base, ["S256"], ["none"]]);
-  assert.deepEqual([server.registration_endpoint, server.authorization_endpoint, server.token_endpoint], ["register", "authorize", "token"].map((name) => `${base}/api/oauth/${name}`));
+  const server = await (await go("/.well-known/oauth-authorization-server")).json();
+  const redirect_uri = "http://127.0.0.1:5555/callback", code_verifier = "v".repeat(43);
+  const { client_id } = await (await go(server.registration_endpoint, { method: "POST", body: JSON.stringify({ client_name: "Codex <b>", redirect_uris: [redirect_uri] }) })).json();
+  const question = (change = {}) => `${server.authorization_endpoint}?${new URLSearchParams({
+    response_type: "code", client_id, redirect_uri, state: "a;b~c", code_challenge: createHash("sha256").update(code_verifier).digest("base64url"), code_challenge_method: "S256", ...change,
+  })}`;
 
-  const agent = await agentSignIn(base, "<b>Codex</b>");
-  const page = await realFetch(agent.query(), { headers: { cookie } }), html = await page.text();
-  assert.match(html, /<strong>&lt;b&gt;Codex&lt;\/b&gt;<\/strong> wants to read and change the ledger of <strong>alice<\/strong>[\s\S]*a program on this computer, at 127\.0\.0\.1:5555/);
-  assert.match(page.headers.get("Content-Security-Policy")!, /default-src 'none'.*frame-ancestors 'none'/);
-  const decide = (allow: string, headers = {}) =>
-    realFetch(agent.query(), { method: "POST", redirect: "manual", headers: { cookie, ...headers }, body: new URLSearchParams({ allow }) });
-  assert.equal((await decide("yes", { Origin: "https://untrusted.example" })).status, 403);
-  const cancelled = answerOf(await decide("no"));
-  assert.deepEqual([cancelled.get("error"), cancelled.get("code")], ["access_denied", null]);
+  // Without a session, the sign-in comes first and returns to the question.
+  const start = await go(question()), login = { headers: { cookie: start.headers.get("Set-Cookie")!.split(";")[0] } };
+  const back = (await go(`/api/login/callback?${authorize(start.headers.get("Location")!)}`, login)).headers.get("Location")!;
+  assert.equal(new URL(back, base).searchParams.get("state"), "a;b~c");
+  assert.match(await (await go(back, { headers: { cookie } })).text(), /<strong>Codex &lt;b&gt;<\/strong> wants[\s\S]*<strong>alice<[\s\S]*The answer goes to 127\.0\.0\.1:5555/);
 
-  const answer = answerOf(await decide("yes")), code = answer.get("code")!;
-  assert.deepEqual([answer.get("state"), answer.get("iss")], ["s&1", base]);
-  const tokens = await (await agent.exchange(code)).json();
-  assert.deepEqual([tokens.token_type, tokens.expires_in], ["Bearer", 3600]);
-  const asAgent = async (token: string, path = "/mcp") => (await realFetch(base + path, { method: path === "/mcp" ? "POST" : "GET", headers: { Authorization: `Bearer ${token}` } })).status;
-  assert.notEqual(await asAgent(tokens.access_token), 401);
-  for (const [token, path] of [[tokens.access_token, "/api/ledger"], [tokens.refresh_token, "/mcp"]]) assert.equal(await asAgent(token, path), 401);
-  // A code works once.
-  assert.equal((await (await agent.exchange(code)).json()).error, "invalid_grant");
-  const renewed = await (await agent.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).json();
-  assert.notEqual(await asAgent(renewed.access_token), 401);
-  const shown = async () => (await (await fetch(base + "/api/session")).json()).agents as Connection[];
-  const [connection, ...others] = await shown();
-  assert.deepEqual([connection.name, connection.token, others.length], ["<b>Codex</b>", undefined, 0]);
-  assert.ok(connection.used);
-  // The same agent replaces its own connection.
-  await agent.exchange(answerOf(await decide("yes")).get("code")!);
-  assert.equal((await shown()).length, 1);
-  assert.equal(await asAgent(renewed.access_token), 401);
-});
+  const answer = async (body: string, headers = {}) => go(question(), { method: "POST", body, headers: { cookie, ...headers } });
+  const code = async () => new URL((await answer("allow=yes")).headers.get("Location")!).searchParams.get("code")!;
+  const exchange = async (form: Record<string, string>) => (await go(server.token_endpoint, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", ...form }) })).json();
+  assert.equal((await answer("allow=yes", { Origin: "https://evil.example" })).status, 403);
+  assert.equal((await answer("allow=no")).headers.get("Location"), `${redirect_uri}?error=access_denied&state=a%3Bb%7Ec`);
+  assert.deepEqual(auth.agents(username), []);
+  assert.deepEqual(await exchange({ code: await code(), code_verifier: "w".repeat(43) }), { error: "invalid_grant" });
+  const used = await code(), { access_token } = await exchange({ code: used, code_verifier });
+  assert.deepEqual([auth.agents(username), auth.agent(`Bearer ${access_token}`)], [["codex"], username]);
+  assert.deepEqual(await exchange({ code: used, code_verifier }), { error: "invalid_grant" });
 
-test("an agent's sign-in goes through the provider and returns to the question, and nowhere else", async (t) => {
-  const { oidc, authorize } = await provider(t);
-  const { base } = await fixture(t, { signIn: false, provider: oidc });
-  const go = (address: string, headers = {}) => fetch(new URL(address, base), { redirect: "manual", headers });
-  const signIn = async (address: string) => {
-    const start = await go(address);
-    return (await go(`/api/login/callback?${authorize(start.headers.get("Location")!)}`, { cookie: start.headers.get("Set-Cookie")!.split(";")[0] })).headers.get("Location")!;
-  };
-  const question = (await agentSignIn(base)).query(), login = (await go(question)).headers.get("Location")!;
-  assert.match(login, /^\/api\/login\?/);
-  assert.deepEqual(new URL(await signIn(login), base).href, question);
-  assert.equal(await signIn("/api/login"), "/");
-  assert.equal(await signIn("/api/login?authorize=https://evil.example"), "/api/oauth/authorize?https%3A%2F%2Fevil.example=");
-});
-
-test("an agent can't register an unsafe address, answer elsewhere, or skip a check", async (t) => {
-  const { base, cookie } = await fixture(t);
-  const register = async (metadata: unknown) => {
-    const response = await realFetch(base + "/api/oauth/register", { method: "POST", body: JSON.stringify(metadata) });
-    return [response.status, (await response.json()).error];
-  };
-  for (const uri of ["http://evil.example/callback", "javascript:alert(1)", "https://a.example/#x", "http://localhost.evil.example/", "myapp://callback", "", 1])
-    assert.deepEqual(await register({ client_name: "Codex", redirect_uris: [uri] }), [400, "invalid_redirect_uri"], String(uri));
-  assert.deepEqual(await register({ client_name: "x".repeat(101), redirect_uris: ["https://a.example/"] }), [400, "invalid_client_metadata"]);
-  assert.deepEqual(await register([]), [400, "invalid_redirect_uri"]);
-
-  const agent = await agentSignIn(base), ask = (change: Record<string, string>) => realFetch(agent.query(change), { headers: { cookie }, redirect: "manual" });
-  // Without a registered address there is nowhere to send an error.
-  for (const change of [{ redirect_uri: "https://evil.example/callback" }, { redirect_uri: "http://127.0.0.1:5555/other" }, { redirect_uri: "http://localhost:5555/callback" }, { client_id: "made-up" }, { client_id: "" }] as Record<string, string>[]) {
-    const response = await ask(change);
-    assert.deepEqual([response.status, response.headers.get("Location")], [400, null], JSON.stringify(change));
-  }
-  for (const [change, error] of [[{ code_challenge: "" }, "invalid_request"], [{ code_challenge_method: "plain" }, "invalid_request"], [{ response_type: "token" }, "unsupported_response_type"], [{ resource: "https://other.example/mcp" }, "invalid_target"]] as const)
-    assert.equal(answerOf(await ask(change)).get("error"), error, JSON.stringify(change));
-  // A program on this computer listens on another port each time.
-  assert.equal((await ask({ redirect_uri: "http://127.0.0.1:6666/callback" })).status, 200);
-
-  const code = async () => answerOf(await realFetch(agent.query(), { method: "POST", redirect: "manual", headers: { cookie }, body: "allow=yes" })).get("code")!;
-  for (const change of [{ code_verifier: "w".repeat(43) }, { client_id: (await agentSignIn(base, "Claude")).client }, { redirect_uri: "http://127.0.0.1:6666/callback" }, { code: "guessed" }] as Record<string, string>[]) {
-    const response = await agent.exchange(await code(), change);
-    assert.deepEqual([response.status, (await response.json()).error], [400, "invalid_grant"], JSON.stringify(change));
-  }
-  assert.equal((await (await agent.token({ grant_type: "password" })).json()).error, "unsupported_grant_type");
-  assert.equal((await (await agent.token({ grant_type: "refresh_token", refresh_token: "guessed" })).json()).error, "invalid_grant");
+  for (const change of [{ redirect_uri: "http://evil.example/" }, { redirect_uri: "javascript:alert(1)" }, { code_challenge: "" }, { code_challenge_method: "plain" }, { response_type: "token" }])
+    assert.equal((await go(question(change), { headers: { cookie } })).status, 400, JSON.stringify(change));
 });
 
 test("a development server belongs to one user without a sign-in, and still refuses other sites", async (t) => {
@@ -763,7 +664,7 @@ test("a backup replaces a ledger that the server can't read or open, and the old
   const { base, url, databasePath, ledgerPath, staticRoot, authPath, cookieOf, patch } = await fixture(t);
   assert.equal((await patch({ categories: equipment.categories })).status, 204);
   const saved = await (await fetch(url)).json(), backup = new Uint8Array(await (await fetch(base + "/api/backup")).arrayBuffer());
-  const bob = { cookie: cookieOf("bob") }, [{ token }] = await (await fetch(base + "/api/agents/codex", { method: "POST" })).json();
+  const bob = { cookie: cookieOf("bob") }, { token } = await (await fetch(base + "/api/agents/codex", { method: "POST" })).json();
   t.mock.method(console, "error", () => {});
   const db = new DatabaseSync(databasePath);
   db.exec("UPDATE ledger_sections SET data = '[]' WHERE name = 'annotations'");

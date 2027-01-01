@@ -1,4 +1,3 @@
-import { agents, type Agent, type Connection } from "../src/core/agents";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -20,7 +19,6 @@ const renderApp = (state: AppState) => renderView(state, logo);
 
 const state: AppState = {
   ledger: emptyLedger(),
-  agentAddress: "https://ledger.example/mcp",
   view: "flow",
   currency: "CHF",
   source: "",
@@ -36,6 +34,7 @@ const state: AppState = {
   pendingFiles: [],
   importDraft: {},
   files: [],
+  agentAddress: "https://ledger.example/mcp",
   importMessages: [],
 };
 test("Sankey shows cash flow without the hidden transfers", () => {
@@ -552,36 +551,19 @@ test("the menu holds the display choices, Settings and the sign-out, and Setting
   const ledger = makeLedger([statement("a", [movement("coffee", "account", -350)])]);
   const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, view: "settings", user: "<alice>", ledger, ...extra });
   assert.match(page({ view: "flow" }), /id="menu"[\s\S]*&lt;alice&gt;[\s\S]*Hide amounts[\s\S]*(?:Light|Dark) mode[\s\S]*data-view="settings"[\s\S]*id="sign-out"/);
-  assert.match(page({ agents: [] }), /Claude<[\s\S]*Claude Code<[\s\S]*ChatGPT<[\s\S]*Codex<[\s\S]*OpenCode<[\s\S]*Other agents<[\s\S]*1 payment/);
-  assert.doesNotMatch(page({ agents: [] }), /<dialog/);
+  assert.match(page(), /id="agent-title">Claude<[\s\S]*value="https:\/\/ledger\.example\/mcp"[\s\S]*href="https:\/\/claude\.ai\/[\s\S]*1 payment/);
+  assert.doesNotMatch(page(), /shown once|<dialog/);
   // Closing a dialog focuses the button whose ID is its editor key.
-  const agents = [{ id: "c1", agent: "codex" as const, name: "Codex", created: "2026-05-01T10:00:00Z", token: "SECRET" }];
-  for (const id of ["settings:token:codex", "settings:restore"]) assert.ok(page({ agents }).includes(`<button id="${id}"`), id);
+  for (const id of ["settings:token:codex", "settings:restore"]) assert.ok(page({ agents: ["codex"] }).includes(`<button id="${id}"`), id);
+  assert.match(page({ agents: ["codex"] }), /id="agent-title">Codex<[\s\S]*>Disconnect<[\s\S]*codex mcp add bogwrangler --url https:\/\/ledger\.example\/mcp"[\s\S]*>Replace token…</);
+  assert.match(page({ agentItem: "codex" }), />Use a token</);
+  assert.match(page({ agentItem: "codex", compactChart: true }), /<dialog[\s\S]*id="agent-title">Codex</);
   assert.match(page({ editing: "settings:token:codex" }), /<dialog[\s\S]*Replace the token of Codex\?/);
   // Each control of the main currencies holds the list it would save, the default first.
   assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
   assert.match(page(), />Remove<[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
-});
-
-test("Settings shows how to connect each agent, its token again, and what is connected", () => {
-  const ledger = makeLedger([statement("a", [movement("coffee", "account", -350)])]);
-  const page = (extra: Partial<AppState>) => renderApp({ ...state, view: "settings", ledger, ...extra });
-  const connection = (agent: Agent, extra: Partial<Connection> = {}): Connection => ({ id: `id-${agent}`, agent, name: agents[agent], created: "2026-05-01T10:00:00Z", ...extra });
-  // Signing in comes first, and the agents that the user connects on their own page need only the address.
-  assert.match(page({ agents: [] }), /aria-pressed="true"[\s\S]*id="agent-title">Claude<[\s\S]*value="https:\/\/ledger\.example\/mcp"[\s\S]*href="https:\/\/claude\.ai\//);
-  const codex = page({ agents: [], agentItem: "codex" });
-  assert.match(codex, /value="sign-in"[^>]*aria-pressed="true"[\s\S]*value="codex mcp remove bogwrangler; codex mcp add bogwrangler --url https:\/\/ledger\.example\/mcp"/);
-  assert.doesNotMatch(codex, /data-disconnect|Replace token/);
-  assert.match(page({ agents: [], agentItem: "codex", agentToken: true }), /data-new-token="codex"[^>]*>Create token</);
-  // An agent that only has a token opens on it.
-  const withToken = [connection("codex", { token: "SECRET", used: "2026-05-02T10:00:00Z" })];
-  assert.match(page({ agents: withToken }), /id="agent-title">Codex<[\s\S]*Bearer SECRET[\s\S]*data-replace-token="codex"[\s\S]*Token<small>Used 2026-05-02 [\s\S]*data-disconnect="id-codex"/);
-  assert.doesNotMatch(page({ agents: withToken, agentItem: "codex", agentToken: false }), /SECRET/);
-  assert.match(page({ agents: [connection("other", { name: "<Inspector>" })], agentItem: "other" }), /&lt;Inspector&gt;<small>Not used yet · since 2026-05-01/);
-  // A phone opens an agent in a dialog.
-  assert.doesNotMatch(page({ agents: withToken, compactChart: true }), /<dialog|SECRET/);
-  assert.match(page({ agents: withToken, compactChart: true, agentItem: "codex" }), /<dialog class="flow-dialog agent-dialog"[\s\S]*SECRET[\s\S]*id="close-agent"/);
+  assert.match(page({ agentItem: "claude", agentCommand: { agent: "claude", command: 'claude --header "Bearer SECRET"' } }), /shown once[\s\S]*value="claude --header &quot;Bearer SECRET&quot;"/);
 });
 test("a page that the bar names keeps its title for screen readers only, and only the dashboard offers its layout and how to count", () => {
   const page = (view: AppState["view"], extra: Partial<AppState> = {}) => renderApp({ ...state, view, ledger: makeLedger([statement("a", [movement("coffee", "account", -350)])]), ...extra });

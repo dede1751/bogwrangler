@@ -22,7 +22,7 @@ import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
-import { createOAuth, OAuthError, resourceMetadata, serverMetadata, type Request as AgentRequest } from "./oauth";
+import { agentRequest, createOAuth, oauthPaths, serverMetadata, type AgentRequest } from "./oauth";
 import { parse } from "../src/sources";
 import { escape } from "../src/ui/html";
 import { requests } from "./metrics";
@@ -34,10 +34,9 @@ const contentTypes: Record<string, string> = {
   ".png": "image/png", ".webmanifest": "application/manifest+json", ".pmtiles": "application/vnd.pmtiles", ".pbf": "application/x-protobuf",
 };
 
-const maxBodyBytes = 64 * 1024 * 1024;
+const maxBodyBytes = 64 * 1024 * 1024, maxFormBytes = 16 * 1024;
 const loginPath = "/api/login", loginCallbackPath = "/api/login/callback";
-const oauthPaths = { authorize: "/api/oauth/authorize", token: "/api/oauth/token", register: "/api/oauth/register" };
-const resourcePath = `/.well-known/oauth-protected-resource${agentPath}`, oauthServerPath = "/.well-known/oauth-authorization-server";
+const resourcePath = `/.well-known/oauth-protected-resource${agentPath}`;
 /** A file under `root` for a URL path, or undefined when the path leaves it or cannot be decoded. */
 function fileIn(root: string, pathname: string) {
   try {
@@ -99,12 +98,9 @@ const signInPage = (title: string, body: string) => `<!doctype html>
 const loginPage = (failed: boolean) => signInPage("Sign in", `${failed ? '<p role="alert">That sign-in didn’t work. Try again.</p>' : ""}
   <a href="${loginPath}">Sign in</a>`);
 /** Asks the user whether an agent may use the ledger. Any program can call itself Claude, so it says where the answer goes. */
-const allowPage = (user: string, { name, redirect }: AgentRequest) => {
-  const { protocol, host } = new URL(redirect);
-  return signInPage("Connect an agent", `<p><strong>${escape(name)}</strong> wants to read and change the ledger of <strong>${escape(user)}</strong>.</p>
-  <small>The answer goes to ${protocol === "http:" ? `a program on this computer, at ${escape(host)}` : escape(host)}.</small>
+const allowPage = (user: string, { client_id: name, redirect_uri: { host } }: AgentRequest) => signInPage("Connect an agent", `<p><strong>${escape(name)}</strong> wants to read and change the ledger of <strong>${escape(user)}</strong>.</p>
+  <small>The answer goes to ${escape(host)}.</small>
   <form method="post"><button name="allow" value="yes">Allow</button><button name="allow" value="no">Cancel</button></form>`);
-};
 
 // A bank's redirect opens this page, which keeps the bank's answer in the tab and opens the app, or the sign-in page first;
 // the app then finishes the login.
@@ -333,39 +329,6 @@ export function createAppServer(options: {
   /** This server's address as the client reached it: only the public host name is served over HTTPS. */
   const origin = ({ headers: { host } }: IncomingMessage) => `${options.hostname && new URL(`http://${host}`).hostname === options.hostname ? "https" : "http"}://${host}`;
 
-  function page(response: ServerResponse, content: string, policy = loginPolicy, status = 200) {
-    response.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": policy }).end(content);
-  }
-
-  /** What agents call themselves to register and to get their tokens, without a session. */
-  async function serveOAuth(request: IncomingMessage, response: ServerResponse, pathname: string) {
-    const body = await readBody(request, 16 * 1024);
-    if (!body) return reply(response, 413, "Request is too large.");
-    try {
-      if (pathname === oauthPaths.register) return json(response, 201, oauth.register(JSON.parse(body.toString("utf8"))));
-      return json(response, 200, oauth.token(new URLSearchParams(body.toString("utf8"))));
-    } catch (error) {
-      if (error instanceof SyntaxError) return json(response, 400, { error: "invalid_client_metadata", error_description: "Expected JSON." });
-      if (error instanceof OAuthError) return json(response, 400, { error: error.code, error_description: error.message });
-      throw error;
-    }
-  }
-
-  /** Asks the signed-in user about an agent, and takes the answer. */
-  async function authorize(request: IncomingMessage, response: ServerResponse, user: string, query: URLSearchParams, read: boolean) {
-    const issuer = origin(request);
-    try {
-      const asked = oauth.read(query, issuer, issuer + agentPath);
-      if (typeof asked === "string") return redirect(response, asked);
-      if (read) return page(response, allowPage(user, asked));
-      const body = await readBody(request, 1024);
-      return redirect(response, oauth.decide(asked, issuer, user, new URLSearchParams(body?.toString("utf8")).get("allow") === "yes"));
-    } catch (error) {
-      if (error instanceof OAuthError) return page(response, signInPage("Connect an agent", `<p role="alert">${escape(error.message)}</p>`), loginPolicy, 400);
-      throw error;
-    }
-  }
-
   async function handle(request: IncomingMessage, response: ServerResponse) {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("X-Frame-Options", "DENY");
@@ -390,9 +353,17 @@ export function createAppServer(options: {
       response.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin(request)}${resourcePath}"`);
       return reply(response, 401, "Sign in, or send an agent token.");
     }
-    if (pathname === resourcePath) return json(response, 200, resourceMetadata(origin(request), origin(request) + agentPath));
-    if (pathname === oauthServerPath) return json(response, 200, serverMetadata(origin(request), oauthPaths));
-    if (pathname === oauthPaths.token || pathname === oauthPaths.register) return serveOAuth(request, response, pathname);
+    if (pathname === resourcePath) return json(response, 200, { resource: origin(request) + agentPath, authorization_servers: [origin(request)] });
+    if (pathname === "/.well-known/oauth-authorization-server") return json(response, 200, serverMetadata(origin(request)));
+    if (pathname === oauthPaths.register) {
+      const agent = JSON.parse(String(await readBody(request, maxFormBytes)));
+      return json(response, 201, { ...agent, client_id: agent.client_name ?? "Unnamed agent", token_endpoint_auth_method: "none" });
+    }
+    if (pathname === oauthPaths.token) {
+      const token = oauth.token(new URLSearchParams(String(await readBody(request, maxFormBytes))));
+      // It lasts as long as the connection. Some agents take an hour if this gives no time.
+      return token ? json(response, 200, { access_token: token, token_type: "Bearer", expires_in: 365 * 86400 }) : reply(response, 400, "invalid_grant");
+    }
     if (pathname.startsWith(uploadPath)) {
       // The address is the permission: the MCP endpoint hands it out for one import.
       const [key, name = ""] = pathname.slice(uploadPath.length).split("/");
@@ -411,7 +382,7 @@ export function createAppServer(options: {
     const tabUser = request.headers["x-bogwrangler-user"];
     if (user && tabUser && tabUser !== user) return reply(response, 401, "Sign in to continue.");
     if (pathname === "/api/logout") return redirect(response, "/login", auth.signOut(cookie));
-    if (signIn && (pathname === loginPath || pathname === loginCallbackPath)) {
+    if (signIn && (pathname === loginPath || pathname === loginCallbackPath || pathname === oauthPaths.authorize && !user)) {
       const callback = origin(request) + loginCallbackPath;
       try {
         if (pathname === loginCallbackPath) {
@@ -419,9 +390,7 @@ export function createAppServer(options: {
           return redirect(response, page, auth.signIn(await signIn.finish(url.searchParams, pending, callback)));
         }
         const { url: address, pending } = await signIn.start(callback);
-        // Only an agent's question is worth coming back to, and another page could be another site's trap.
-        const query = url.searchParams.get("authorize");
-        return redirect(response, address, startLogin(pending, query === null ? "/" : `${oauthPaths.authorize}?${new URLSearchParams(query)}`));
+        return redirect(response, address, startLogin(pending, pathname === loginPath ? "/" : `${pathname}?${url.searchParams}`));
       } catch (error) {
         console.error("Could not sign in", error);
         return redirect(response, "/login?failed");
@@ -429,16 +398,23 @@ export function createAppServer(options: {
     }
     if (pathname === "/login") {
       if (user) return redirect(response, "/");
-      return page(response, loginPage(url.searchParams.has("failed")));
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": loginPolicy });
+      return response.end(loginPage(url.searchParams.has("failed")));
     }
     if (pathname === callbackPath) {
-      return page(response, returnPage, returnPolicy);
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": returnPolicy });
+      return response.end(returnPage);
     }
-    if (pathname === oauthPaths.authorize) return user ? authorize(request, response, user, url.searchParams, read)
-      : redirect(response, `${loginPath}?${new URLSearchParams({ authorize: url.searchParams.toString() })}`);
     if (!user && !(read && publicFiles.has(pathname))) {
       if (read && !pathname.startsWith("/api/") && request.headers.accept?.includes("text/html")) return redirect(response, "/login");
       return reply(response, 401, "Sign in to continue.");
+    }
+    if (user && pathname === oauthPaths.authorize) {
+      const asked = agentRequest.safeParse(Object.fromEntries(url.searchParams));
+      if (!asked.success) return reply(response, 400, "This agent asks to sign in in a way that bogwrangler doesn't support.");
+      if (!read) return redirect(response, oauth.answer(user, asked.data, String(await readBody(request, maxFormBytes)) === "allow=yes"));
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": loginPolicy });
+      return response.end(allowPage(user, asked.data));
     }
     // Only the public files pass without a session, and none of them is an API path.
     return user && pathname.startsWith("/api/") ? serveApi(request, response, user, pathname, read) : serveFile(request, response, pathname);
@@ -447,13 +423,13 @@ export function createAppServer(options: {
   /** Answers a signed-in user's request, whose method `handle` has checked. */
   async function serveApi(request: IncomingMessage, response: ServerResponse, user: string, pathname: string, read: boolean) {
     response.setHeader("X-Bogwrangler-User", user);
-    if (pathname === "/api/session") return json(response, 200, { user, agents: auth.connections(user) });
+    if (pathname === "/api/session") return json(response, 200, { user, agents: auth.agents(user) });
     if (pathname.startsWith("/api/agents/")) {
-      const id = pathname.slice("/api/agents/".length);
-      if (request.method === "DELETE") auth.disconnect(user, id);
-      else if (isAgent(id)) auth.newAgentToken(user, id);
-      else return reply(response, 404, "Not found.");
-      return json(response, 200, auth.connections(user));
+      const agent = pathname.slice("/api/agents/".length);
+      if (!isAgent(agent)) return reply(response, 404, "Not found.");
+      if (request.method === "POST") return json(response, 200, { token: auth.newAgentToken(user, agent) });
+      auth.disconnect(user, agent);
+      return response.writeHead(204).end();
     }
     // Before the ledger is opened, which a damaged one can't be.
     if (pathname === "/api/backup" && !read) {

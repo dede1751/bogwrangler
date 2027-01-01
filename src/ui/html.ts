@@ -93,8 +93,6 @@ export const share = (value: number, total: number) => {
 const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => entities[character]);
 
-/** A moment to the minute, in the reader's time zone. */
-export const time = (value: string) => new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 export const displayedDate = (transaction: Transaction) => escape(transactionDate(transaction));
 
 export const bookingDateNote = (transaction: Transaction) =>

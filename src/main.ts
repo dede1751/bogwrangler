@@ -7,7 +7,7 @@ import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { withRates } from "./core/fx";
-import type { Agent } from "./core/agents";
+import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
 import { bankAction, disconnectAgent, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
@@ -355,9 +355,10 @@ const undo = (form: HTMLFormElement) => {
   return save((ledger) => undoImport(ledger, added), "Import undone.", form, () => { state.transactionResults = undefined; });
 };
 
-const makeToken = (agent: Agent, form?: HTMLFormElement) => act(async () => {
-  state.agents = await newAgentToken(agent);
-  state.agentToken = true;
+const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
+  const token = await newAgentToken(agent);
+  state.agentCommand = { agent, command: connectCommand(agent, state.agentAddress, token) ?? `Authorization: Bearer ${token}` };
+  state.agents = await loadAgents();
 }, form);
 
 async function importFiles(files: File[]) {
@@ -525,7 +526,7 @@ root.addEventListener("submit", (event) => {
   const { confirmed } = form.dataset;
   if (confirmed === undoLastImport) return void undo(form);
   if (confirmed === restoreLedger) return void restore(form);
-  if (confirmed?.startsWith(replaceToken)) return void makeToken(confirmed.slice(replaceToken.length) as Agent, form);
+  if (confirmed?.startsWith(replaceToken)) return void connectAgent(confirmed.slice(replaceToken.length) as Agent, form);
   const removed = form.dataset.organizeDelete;
   if (removed && state.organize) {
     const { tab } = state.organize;
@@ -630,25 +631,24 @@ root.addEventListener("click", (event) => {
   // The browser handles the menu's own button.
   if (!element?.matches("[popovertarget]")) root.querySelector<HTMLElement>(".actions:popover-open")?.hidePopover();
   if (!element || state.busy || element.hasAttribute("disabled")) return;
-  const { agent, agentMethod, newToken, replaceToken: replaced, disconnect } = element.dataset;
+  const { agent, agentToken, disconnect } = element.dataset as Record<string, Agent | undefined>;
   if (agent) {
-    state.agentItem = agent as Agent;
-    state.agentToken = undefined;
+    state.agentItem = agent;
     return render();
   }
-  if (agentMethod !== undefined) {
-    state.agentToken = (element as HTMLButtonElement).value === "token";
-    return render(`[data-agent-method][value="${(element as HTMLButtonElement).value}"]`);
-  }
-  if (newToken) return void makeToken(newToken as Agent);
-  if (replaced) {
-    state.editing = replaceToken + replaced;
+  if (agentToken) {
+    // Only a token that exists can stop working.
+    if (!state.agents?.includes(agentToken)) return void connectAgent(agentToken);
+    state.editing = replaceToken + agentToken;
     return render();
   }
-  if (disconnect) return void act(async () => {
-    state.agents = await disconnectAgent(disconnect);
-    showToast("Agent disconnected.");
-  });
+  if (disconnect) {
+    return void act(async () => {
+      await disconnectAgent(disconnect);
+      state.agentCommand = undefined;
+      state.agents = await loadAgents();
+    });
+  }
   if (element.dataset.currencies) return void saveCurrencies(element.dataset.currencies);
   const value = (element as HTMLButtonElement).value;
   const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, openTrip, widgetChoice: choice } = element.dataset;
@@ -712,7 +712,7 @@ root.addEventListener("click", (event) => {
     state.transactionResults = undefined;
     state.page = 0;
     state.notice = "";
-    state.agentItem = state.agentToken = undefined;
+    state.agentCommand = undefined;
     render();
     void refreshSharedLedger();
   } else if (organizeTab && organizeTab in organizeTabs) {

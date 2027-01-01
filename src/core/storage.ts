@@ -1,4 +1,4 @@
-import type { Agent, Connection } from "./agents";
+import type { Agent } from "./agents";
 import type { BankStatus } from "./banks";
 import { validateLedger, type ImportDraft } from "./ledger-state";
 import { recordSections, reuseReports } from "./memo";
@@ -108,10 +108,10 @@ export async function restoreBackup(file: Blob): Promise<Ledger> {
   await request({ method: "PUT", body: file }, "/api/backup", 30_000 + file.size / 10); // 10 KB a second
   return loadLedger();
 }
-/** What may use the ledger through the MCP endpoint. Changing it answers with the new list. */
-export const loadAgents = async (): Promise<Connection[]> => (await (await request(undefined, "/api/session")).json()).agents;
-export const newAgentToken = async (agent: Agent): Promise<Connection[]> => (await request({ method: "POST" }, `/api/agents/${agent}`)).json();
-export const disconnectAgent = async (id: string): Promise<Connection[]> => (await request({ method: "DELETE" }, `/api/agents/${id}`)).json();
+/** The agents that have a token. */
+export const loadAgents = async (): Promise<Agent[]> => (await (await request(undefined, "/api/session")).json()).agents;
+export const newAgentToken = async (agent: Agent): Promise<string> => (await (await request({ method: "POST" }, `/api/agents/${agent}`)).json()).token;
+export const disconnectAgent = (agent: Agent) => request({ method: "DELETE" }, `/api/agents/${agent}`);
 /** The bank connections. An action answers with the new status, and `connect` with the bank's address to go to. */
 export const loadBanks = async (): Promise<BankStatus> => (await request(undefined, "/api/banks")).json();
 export const bankAction = async (action: string, body: Record<string, string>): Promise<BankStatus & { url?: string }> =>

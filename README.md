@@ -80,9 +80,9 @@ The files go to `data/maps/` in this checkout. For a container, copy that folder
 
 ## Agents (MCP)
 
-The server has an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an agent can answer questions about your ledger and do most of what the app does, except connect a bank and arrange the dashboard. **Settings**, **Agent access** shows how to connect each agent. It opens Bogwrangler in the browser, where you sign in and choose **Allow**. Agents that run in a terminal can use a token instead.
+The server has an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an agent can answer questions about your ledger and do most of what the app does, except connect a bank and arrange the dashboard. **Settings**, **Agent access** shows how to connect each agent. It opens Bogwrangler in the browser, where you sign in and choose **Allow**. Agents that run in a terminal can use a token instead, which is shown once.
 
-An agent has full access to your ledger until you disconnect it there. All of them stop working 30 days after your last sign-in, and work again once you sign in.
+An agent has full access to your ledger until you disconnect it there, and connecting it again ends its earlier access. All of them stop working 30 days after your last sign-in, and work again once you sign in.
 
 What an agent reads goes to the company that runs its model. Edits apply at once, and only imports can be undone, so agents are told to make a backup before large changes. It stays on the server.
 
@@ -96,7 +96,7 @@ Everything is in one folder: `/data` in the container, and `data/` in a checkout
 | --- | --- | --- |
 | `users/<name>/ledger.sqlite` | a user's ledger, with the statements they imported | restore a backup |
 | `users/<name>/backups/` | copies made before a restore, or by an agent | |
-| `auth.sqlite` | sessions and agent tokens | sign in and connect the agents again |
+| `auth.sqlite` | hashes of the sessions and agent tokens | sign in and connect the agents again |
 | `maps/` | the optional map | download it again |
 
 The app writes nowhere else, so its container can have a read-only root file system. The installed app needs the server to load or save the ledger.
