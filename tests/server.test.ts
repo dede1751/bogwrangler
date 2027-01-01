@@ -43,6 +43,18 @@ async function listen(t: TestContext, server: Server) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+/** Serves `base` like Envoy with compression on: the app never sees Accept-Encoding, and a strong ETag is dropped. */
+const compressingProxy = (t: TestContext, base: string) => listen(t, createServer(async (request, response) => {
+  const body: Buffer[] = [];
+  for await (const chunk of request) body.push(chunk);
+  const headers = Object.fromEntries(["cookie", "content-type", "if-match", "if-none-match"].flatMap((name) => request.headers[name] ? [[name, String(request.headers[name])]] : []));
+  const answer = await realFetch(base + request.url, { method: request.method, headers: { ...headers, "Accept-Encoding": "identity" }, ...(body.length && { body: Buffer.concat(body) }) });
+  const content = Buffer.from(await answer.arrayBuffer()), etag = answer.headers.get("ETag");
+  const compress = content.length > 0 && !answer.headers.has("Content-Encoding");
+  response.writeHead(answer.status, { ...(etag && (!compress || etag.startsWith("W/")) && { ETag: etag }), ...(compress && { "Content-Encoding": "gzip" }) });
+  response.end(compress ? gzipSync(content) : content);
+}));
+
 /** Sends a session cookie with every global fetch, resolving app paths against the test server. */
 function signedIn(t: TestContext, base: string, cookie: string) {
   const send = (input: string | URL | Request, init: RequestInit = {}) =>
@@ -86,7 +98,7 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   assert.equal(initial.headers.get("Vary"), "Accept-Encoding");
   const plain = await fetch(url, { headers: { "Accept-Encoding": "gzip;q=0, *;q=1" } });
   assert.equal(plain.headers.get("Content-Encoding"), null);
-  assert.notEqual(plain.headers.get("ETag"), revision);
+  assert.equal(plain.headers.get("ETag"), revision);
   assert.deepEqual(await plain.json(), emptyLedger());
   assert.equal((await fetch(url, { headers: { "If-None-Match": revision } })).status, 304);
   const save = await patch({ categories: equipment.categories }, revision);
@@ -102,6 +114,15 @@ test("shared ledger validates writes, rejects stale revisions, and persists acro
   assert.deepEqual(await restored.json(), equipment);
 });
 
+test("the ledger loads and saves through a proxy that compresses", async (t) => {
+  const { base, cookieOf } = await fixture(t, { signIn: false });
+  signedIn(t, await compressingProxy(t, base), cookieOf(username));
+  const loaded = await loadLedger();
+  assert.deepEqual(await updateLedger(() => equipment), equipment);
+  assert.notDeepEqual(loaded, equipment);
+  assert.deepEqual(await loadLedger(), equipment);
+});
+
 test("metrics time answered requests, but not health checks", async (t) => {
   const { base, revision } = await fixture(t);
   register.resetMetrics();
@@ -110,7 +131,7 @@ test("metrics time answered requests, but not health checks", async (t) => {
   assert.deepEqual((await register.metrics()).match(/^httpsrv_request_duration_seconds_count.*$/gm), ['httpsrv_request_duration_seconds_count{method="GET",status="200"} 1']);
 });
 
-test("hashed assets and ledger snapshots negotiate compression without mixing revisions", async (t) => {
+test("hashed assets and ledger snapshots negotiate compression", async (t) => {
   const { staticRoot, base, url, patch } = await fixture(t);
   await mkdir(join(staticRoot, "assets"));
   const script = "export default 42";
