@@ -140,10 +140,9 @@ function representations(source: string | Buffer) {
 }
 
 function encodeLedger(json: string) {
-  const digest = hash(json);
-  const revisions = { identity: `"${digest}"`, gzip: `"${digest}-gzip"`, br: `"${digest}-br"` };
-  const headers = (encoding: Encoding) => ({ "Cache-Control": "no-store", Vary: "Accept-Encoding", ETag: revisions[encoding] });
-  return { revisions, headers, body: representations(json) };
+  // Weak, since a proxy that compresses the answer, such as Envoy, removes a strong ETag.
+  const revision = `W/"${hash(json)}"`;
+  return { revision, headers: { "Cache-Control": "no-store", Vary: "Accept-Encoding", ETag: revision }, body: representations(json) };
 }
 
 const json = (response: ServerResponse, status: number, body: unknown) =>
@@ -279,7 +278,7 @@ export function createAppServer(options: {
     if (!body) return reply(response, 413, "Request is too large.");
     // Check after reading the body, since another device may have saved meanwhile.
     const base = current();
-    if (!Object.values(base.data.revisions).includes(request.headers["if-match"]))
+    if (request.headers["if-match"] !== base.data.revision)
       return reply(response, 412, "The shared ledger has changed.");
     let patch: Record<string, unknown>;
     let next: Ledger;
@@ -298,7 +297,7 @@ export function createAppServer(options: {
     const data = commit(base, next);
     if (data === "stale") return reply(response, 412, "The shared ledger has changed.");
     if (!data) return reply(response, 500, saveFailed);
-    response.writeHead(204, data.headers(encodingFor(request.headers["accept-encoding"]))).end();
+    response.writeHead(204, data.headers).end();
   }
 
   /** Passes a request to a user's MCP endpoint, which answers it on its own. */
@@ -458,10 +457,9 @@ export function createAppServer(options: {
     if (!read) return write(request, response, ledger);
     if (pathname === "/api/ledger") {
       const { data } = ledger.current(), encoding = encodingFor(request.headers["accept-encoding"]);
-      const headers = data.headers(encoding);
-      if (request.headers["if-none-match"] === headers.ETag) return response.writeHead(304, headers).end();
+      if (request.headers["if-none-match"] === data.revision) return response.writeHead(304, data.headers).end();
       const body = request.method === "HEAD" ? undefined : await data.body(encoding);
-      response.writeHead(200, { ...headers, "Content-Type": "application/json", ...(encoding !== "identity" && { "Content-Encoding": encoding }) });
+      response.writeHead(200, { ...data.headers, "Content-Type": "application/json", ...(encoding !== "identity" && { "Content-Encoding": encoding }) });
       return response.end(body);
     }
     return reply(response, 404, "Unknown API endpoint.");
