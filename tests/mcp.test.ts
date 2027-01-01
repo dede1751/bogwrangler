@@ -9,6 +9,7 @@ import { register } from "@prometheus-io/client";
 import { openAuth } from "../scripts/auth";
 import { openSqlite } from "../scripts/ledger-store";
 import { createAppServer } from "../scripts/server";
+import { installFiles } from "../scripts/install-files";
 import { runSql } from "../scripts/agent-sql";
 import type { Ledger } from "../src/core/model";
 import { ledger, movement, statement, withPlaces, withRates } from "./fixtures";
@@ -65,6 +66,9 @@ test("the MCP endpoint needs an agent token and keeps users apart", async (t) =>
   assert.equal((await fetch(`${base}/api/ledger`, { headers: { Authorization: `Bearer ${bobToken}` } })).status, 401);
   const { result } = await message(await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
   assert.match(result.instructions, /Start with overview/);
+  // Clients fetch the icons without the token, so they must be files that load without a session.
+  const paths = result.serverInfo.icons.map(({ src }: any) => src.replace(base, ""));
+  assert.ok(paths.length && paths.every((path: string) => installFiles.includes(path)), paths.join());
   const { result: { tools } } = await message(await rpc("tools/list"));
   assert.ok(tools.length > 25 && tools.every(({ description, inputSchema }: any) => description && inputSchema.type === "object"));
   assert.equal(tools.find(({ name }: any) => name === "query").annotations.readOnlyHint, true);

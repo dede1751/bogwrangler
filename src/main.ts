@@ -7,10 +7,10 @@ import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { withRates } from "./core/fx";
-import { connectCommand, type Agent } from "./core/agents";
+import type { Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
-import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
+import { bankAction, disconnectAgent, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
 import { replaceToken, restoreLedger } from "./ui/settings";
 import { undoLastImport } from "./ui/sources";
 import { undoImport } from "./core/ledger-state";
@@ -74,6 +74,7 @@ const state: AppState = {
   importDraft: {},
   files: [],
   importMessages: [],
+  agentAddress: `${location.origin}/mcp`,
 };
 
 // A tab keeps its page and filters when refreshed; a new one starts from the defaults.
@@ -354,10 +355,9 @@ const undo = (form: HTMLFormElement) => {
   return save((ledger) => undoImport(ledger, added), "Import undone.", form, () => { state.transactionResults = undefined; });
 };
 
-const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
-  const command = connectCommand(agent, `${location.origin}/mcp`, await newAgentToken(agent));
-  state.agentCommand = { agent, command };
-  state.agents = await loadAgents();
+const makeToken = (agent: Agent, form?: HTMLFormElement) => act(async () => {
+  state.agents = await newAgentToken(agent);
+  state.agentToken = true;
 }, form);
 
 async function importFiles(files: File[]) {
@@ -407,6 +407,7 @@ root.addEventListener("cancel", (event) => {
   if (dialog.matches(".link-dialog")) closeLink();
   else if (dialog.matches(".organize-dialog")) actions["close-organize"]();
   else if (dialog.matches(".source-dialog")) actions["close-source"]();
+  else if (dialog.matches(".agent-dialog")) actions["close-agent"]();
   else if (dialog.matches(".flow-dialog")) actions["clear-flow"]();
   else cancelEditor();
 }, true);
@@ -422,6 +423,11 @@ const actions: Record<string, () => void> = {
     const item = state.sourceItem;
     state.sourceItem = undefined;
     render(`[data-source-item="${item}"]`);
+  },
+  "close-agent": () => {
+    const item = state.agentItem;
+    state.agentItem = undefined;
+    render(`[data-agent="${item}"]`);
   },
   "dark-mode": () => {
     state.dark = !state.dark;
@@ -519,7 +525,7 @@ root.addEventListener("submit", (event) => {
   const { confirmed } = form.dataset;
   if (confirmed === undoLastImport) return void undo(form);
   if (confirmed === restoreLedger) return void restore(form);
-  if (confirmed?.startsWith(replaceToken)) return void connectAgent(confirmed.slice(replaceToken.length) as Agent, form);
+  if (confirmed?.startsWith(replaceToken)) return void makeToken(confirmed.slice(replaceToken.length) as Agent, form);
   const removed = form.dataset.organizeDelete;
   if (removed && state.organize) {
     const { tab } = state.organize;
@@ -624,13 +630,25 @@ root.addEventListener("click", (event) => {
   // The browser handles the menu's own button.
   if (!element?.matches("[popovertarget]")) root.querySelector<HTMLElement>(".actions:popover-open")?.hidePopover();
   if (!element || state.busy || element.hasAttribute("disabled")) return;
-  const agent = element.dataset.agent as Agent | undefined;
+  const { agent, agentMethod, newToken, replaceToken: replaced, disconnect } = element.dataset;
   if (agent) {
-    // Only a token that exists can stop working.
-    if (!state.agents?.includes(agent)) return void connectAgent(agent);
-    state.editing = replaceToken + agent;
+    state.agentItem = agent as Agent;
+    state.agentToken = undefined;
     return render();
   }
+  if (agentMethod !== undefined) {
+    state.agentToken = (element as HTMLButtonElement).value === "token";
+    return render(`[data-agent-method][value="${(element as HTMLButtonElement).value}"]`);
+  }
+  if (newToken) return void makeToken(newToken as Agent);
+  if (replaced) {
+    state.editing = replaceToken + replaced;
+    return render();
+  }
+  if (disconnect) return void act(async () => {
+    state.agents = await disconnectAgent(disconnect);
+    showToast("Agent disconnected.");
+  });
   if (element.dataset.currencies) return void saveCurrencies(element.dataset.currencies);
   const value = (element as HTMLButtonElement).value;
   const { removeRepayment: repayment, openLink, linkPick, linkTrip: linkedTrip, openEditor, openTrip, widgetChoice: choice } = element.dataset;
@@ -694,7 +712,7 @@ root.addEventListener("click", (event) => {
     state.transactionResults = undefined;
     state.page = 0;
     state.notice = "";
-    state.agentCommand = undefined;
+    state.agentItem = state.agentToken = undefined;
     render();
     void refreshSharedLedger();
   } else if (organizeTab && organizeTab in organizeTabs) {
@@ -817,7 +835,7 @@ fileInput.addEventListener("change", () => {
 });
 compactChart.addEventListener("change", ({ matches }) => {
   state.compactChart = matches;
-  if (state.view === "flow" || state.view === "organize") render();
+  if (state.view !== "activity") render();
 });
 
 let refreshing = false;
@@ -863,11 +881,11 @@ async function refreshSharedLedger() {
   const previous = state.ledger;
   try {
     const ledger = await loadLedger(), shown = state.banks;
-    // The bank connections change with the ledger, or while you look at them.
+    // The bank and agent connections change with the ledger, or while you look at them.
     const [banks, files, agents] = !shown || ledger !== previous ? await loadSources()
-      : [state.view === "statements" ? await loadBanks() : shown, state.files, state.agents];
+      : [state.view === "statements" ? await loadBanks() : shown, state.files, state.view === "settings" ? await loadAgents() : state.agents];
     if (!deferSharedRefresh() && state.ledger === previous && state.banks === shown) {
-      const changed = ledger !== previous || JSON.stringify(banks) !== JSON.stringify(shown);
+      const changed = ledger !== previous || JSON.stringify([banks, agents]) !== JSON.stringify([shown, state.agents]);
       state.banks = banks;
       state.files = files;
       state.agents = agents;

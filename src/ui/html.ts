@@ -93,6 +93,8 @@ export const share = (value: number, total: number) => {
 const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => entities[character]);
 
+/** A moment to the minute, in the reader's time zone. */
+export const time = (value: string) => new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 export const displayedDate = (transaction: Transaction) => escape(transactionDate(transaction));
 
 export const bookingDateNote = (transaction: Transaction) =>
@@ -106,7 +108,7 @@ export const confirmDialog = (attribute: string, title: string, body: string, bu
     <form class="annotation-form" ${attribute} data-close-on-save>${body}
       <div class="dialog-actions"><button type="button" data-close-editor>Cancel</button><button type="submit" class="danger-button" data-focus="confirm">${button}</button></div></form></dialog>`;
 /** What a phone shows for the selected item of a list; a wider screen shows it beside the list. */
-export const detailDialog = (kind: "organize" | "source", name: string, detail: string) => `<dialog class="flow-dialog ${kind}-dialog" aria-labelledby="${kind}-title"><div class="flow-dialog-body" data-scroll="${kind}:${escape(name)}">${detail}</div>
+export const detailDialog = (kind: "organize" | "source" | "agent", name: string, detail: string) => `<dialog class="flow-dialog ${kind}-dialog" aria-labelledby="${kind}-title"><div class="flow-dialog-body" data-scroll="${kind}:${escape(name)}">${detail}</div>
       <div class="dialog-actions"><button type="button" id="close-${kind}" autofocus>Close</button></div></dialog>`;
 /** A page header's filter, whose ID is its label in lower case. */
 export const filterSelect = (label: string, options: string) =>
@@ -116,4 +118,5 @@ export const currencySelector = (currencies: string[], currency: string) =>
 
 export const icon = (shapes: string, size = 20, stroke = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
+export const copyIcon = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/>', 18);
 export const refreshIcon = icon('<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>', 18);

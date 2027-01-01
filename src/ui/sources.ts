@@ -4,14 +4,13 @@ import { daysBetween, today } from "../core/dates";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText, time } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
   "ubs-csv": "UBS account CSV", "ubs-card-csv": "UBS card CSV", "paypal-csv": "PayPal CSV", "wise-csv": "Wise CSV",
   "intesa-api": "Intesa bank connection", "paypal-api": "PayPal bank connection", "revolut-api": "Revolut bank connection",
 };
-const time = (value: string) => new Date(value).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 
 /** The editor key of the dialog that undoes the last import, which is its button's ID. */
 export const undoLastImport = "undo-import";

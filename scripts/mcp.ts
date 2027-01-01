@@ -96,7 +96,13 @@ export function createAgent(access: AgentAccess) {
 
   function build(origin: string) {
     const { currencies } = access.ledger(), currency = z.enum(currencies).default(currencies[0]).describe("Reporting currency");
-    const server = new McpServer({ name: "bogwrangler", version: "1.0.0" }, { instructions });
+    const server = new McpServer({
+      name: "bogwrangler", version: "1.0.0",
+      icons: [
+        { src: `${origin}/icon-192.png`, mimeType: "image/png", sizes: ["192x192"] },
+        { src: `${origin}/icon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+      ],
+    }, { instructions });
     const tool = (kind: "read" | "write" | "delete") => <S extends z.ZodRawShape>(name: string, description: string, input: S, run: (input: z.infer<z.ZodObject<S>>) => unknown) =>
       server.registerTool(name, {
         description, inputSchema: z.strictObject(input),

@@ -1,6 +1,6 @@
 ---
 name: bog-mcp
-description: Use when a bogwrangler agent tool or an SQL table of the query tool is added, changed or answers wrongly, when agents should get a feature of the app, or when a client can't connect ("An agent token is required").
+description: Use when a bogwrangler agent tool or an SQL table of the query tool is added, changed or answers wrongly, when agents should get a feature of the app, or when a client can't connect ("Sign in, or send an agent token").
 ---
 
 # The agent endpoint
@@ -11,7 +11,7 @@ in the app at once. How the user connects a client is in `README.md`, "Agents (M
 
 The tools and the `instructions` each client gets are in `scripts/mcp.ts`, their searches and
 reports in `scripts/agent-data.ts`. `src/core/agents.ts` has the agents that Settings
-connects, with the command for each; a new one also needs a logo in `src/ui/settings.ts`.
+connects, with the page or command for each; a new one also needs a logo in `src/ui/settings.ts`.
 
 List the tools: `grep -oE '\b(read|write|remove)\("[a-z_]+"' scripts/mcp.ts`
 
@@ -113,6 +113,6 @@ change, and an edit there is real. Never test on it.
 
 | A client gets | Cause |
 |---|---|
-| 401 `An agent token is required.` | no token, one that a newer token ended, or over 30 days after the last sign-in. The user signs in, or creates one in Settings |
+| 401 `Sign in, or send an agent token.` | not connected, disconnected in Settings, or over 30 days after the last sign-in. The user signs in, or connects it again |
 | the old tools, after a deploy | it read the list when it connected. Reconnect it |
 | 404 `This upload address has expired.` | over an hour, or the server restarted. Call `start_import` again |
