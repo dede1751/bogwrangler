@@ -22,7 +22,7 @@ import { ledgerFields, openSqlite } from "../scripts/ledger-store";
 import { allTransactions, recentTransactions } from "../src/core/ledger";
 import { previewImport, undoImport } from "../src/core/ledger-state";
 import { blob, ledger, movement, statement, rows, withRates } from "./fixtures";
-import { loadFileIds, loadLedger, readStatement, saveImport, updateLedger } from "../src/core/storage";
+import { loadFileIds, loadLedger, readStatement, restoreBackup, saveImport, updateLedger } from "../src/core/storage";
 import { internalTransactionIds } from "../src/core/transfers";
 import { saveBusiness, savePerson } from "../src/core/people";
 
@@ -272,6 +272,13 @@ test("an import travels compressed, and a broken or oversized body is refused", 
   const headers = { "Content-Type": "application/json", "Content-Encoding": "gzip", "If-Match": await revision() };
   for (const body of ["not gzip", gzipSync(Buffer.alloc(65 * 1024 * 1024))])
     assert.equal((await signed!.send(url, { method: "PATCH", headers, body })).status, 413);
+});
+
+test("a large backup gets more time to upload", async (t) => {
+  await fixture(t);
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  await assert.rejects(restoreBackup(new Blob([new Uint8Array(8_000_000)])), /not a bogwrangler backup/);
+  assert.equal(timeout.mock.calls[0].arguments[0], 830_000);
 });
 
 test("payment edits send only changed records and preserve unrelated labels and links", async (t) => {

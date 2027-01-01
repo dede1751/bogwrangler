@@ -14,7 +14,7 @@ export let signedInUser: string | undefined;
 async function request(init?: RequestInit, url = "/api/ledger", time?: number) {
   // A save can go again when its answer is lost: if it did arrive, If-Match rejects the repeat.
   const save = init?.method === "PATCH";
-  // Backups and compressed saves get time for 10 KB a second.
+  // Compressed saves get time for 10 KB a second.
   const { byteLength = 0 } = (init?.body ?? {}) as { byteLength?: number };
   const headers = new Headers(init?.headers);
   if (signedInUser) headers.set("X-Bogwrangler-User", signedInUser);
@@ -105,7 +105,7 @@ export async function updateLedger(change: (current: Ledger) => Ledger | Promise
 export const signOut = async () => void await request({ method: "POST" }, "/api/logout");
 /** Replaces the ledger with a downloaded backup. */
 export async function restoreBackup(file: Blob): Promise<Ledger> {
-  await request({ method: "PUT", body: file }, "/api/backup");
+  await request({ method: "PUT", body: file }, "/api/backup", 30_000 + file.size / 10); // 10 KB a second
   return loadLedger();
 }
 /** The agents that have a token. */
