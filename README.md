@@ -80,7 +80,7 @@ The files go to `data/maps/` in this checkout. For a container, copy that folder
 
 ## Agents (MCP)
 
-The server has an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an agent can answer questions about your ledger and do most of what the app does, except connect a bank and arrange the dashboard. **Settings**, **Agent access** shows how to connect each agent. It opens Bogwrangler in the browser, where you sign in and choose **Allow**. Agents that run in a terminal can use a token instead, which is shown once.
+The server has an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, so an agent can answer questions about your ledger and do most of what the app does, except connect a bank and arrange the dashboard. **Settings**, **Agent access** shows how to connect each agent. It opens Bogwrangler in the browser, where you sign in and choose **Allow**. An agent that can't do that takes a token from **Other agents**, which is shown once.
 
 An agent has full access to your ledger until you disconnect it there, and connecting it again ends its earlier access. All of them stop working 30 days after your last sign-in, and work again once you sign in.
 

@@ -12,10 +12,9 @@ export const agentNamed = (name: string): Agent =>
 export const connectorPages: Partial<Record<Agent, string>> = { "claude-ai": "https://claude.ai/customize/connectors", chatgpt: "https://chatgpt.com/plugins" };
 
 // Claude Code refuses a name it knows, and Codex stops at one that is in its file twice, so their old entry goes first.
-// Codex's own command can't store a token.
-/** The command that adds the server to an agent for all its projects, and signs in if it has no token. */
-export const connectCommand = (agent: Agent, url: string, token?: string) => ({
-  claude: `claude mcp remove --scope user bogwrangler; claude mcp add --transport http --scope user bogwrangler ${url} ${token ? `--header "Authorization: Bearer ${token}"` : "&& claude mcp login bogwrangler"}`,
-  codex: `codex mcp remove bogwrangler; ${token ? `printf '\\n[mcp_servers.bogwrangler]\\nurl = "${url}"\\nhttp_headers = { Authorization = "Bearer ${token}" }\\n' >> ~/.codex/config.toml` : `codex mcp add bogwrangler --url ${url}`}`,
-  opencode: `opencode mcp add bogwrangler --global --url ${url} ${token ? `--header "Authorization=Bearer ${token}"` : "&& opencode mcp auth bogwrangler"}`,
+/** The command that adds the server to an agent for all its projects, and signs in. */
+export const connectCommand = (agent: Agent, url: string) => ({
+  claude: `claude mcp remove --scope user bogwrangler; claude mcp add --transport http --scope user bogwrangler ${url} && claude mcp login bogwrangler`,
+  codex: `codex mcp remove bogwrangler; codex mcp add bogwrangler --url ${url}`,
+  opencode: `opencode mcp add bogwrangler --global --url ${url} && opencode mcp auth bogwrangler`,
 } as Partial<Record<Agent, string>>)[agent];

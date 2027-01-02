@@ -4,8 +4,8 @@ import { ecbCurrencies } from "../core/fx";
 import { sourceLabels } from "../core/model";
 import { confirmDialog, copyIcon, detailDialog, escape, icon, option, plural } from "./html";
 
-/** The editor keys of the dialogs, which are their buttons' IDs, so that the focus goes back there. */
-export const replaceToken = "settings:token:", restoreLedger = "settings:restore";
+/** The editor key of the dialog, which is its button's ID, so that the focus goes back there. */
+export const restoreLedger = "settings:restore";
 
 // The agents' own logos.
 const logo = (shapes: string) => `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">${shapes}</svg>`;
@@ -37,11 +37,10 @@ function bankSetting({ callback, ready, logins }: BankStatus) {
       <li><p>Add the key file it downloaded</p>${key("Choose key file", "primary-button")}</li></ol>`);
 }
 
-/** Hands over a token just made, which the server can't show again. */
-export interface AgentCommand { agent: Agent; command: string }
-export interface AgentAccess { connected: Agent[]; made?: AgentCommand; address: string; selected?: Agent; compact: boolean }
+/** `token` was just made, and the server can't show it again. */
+export interface AgentAccess { connected: Agent[]; token?: string; address: string; selected?: Agent; compact: boolean }
 
-function agentSetting({ connected, made, address, selected, compact }: AgentAccess) {
+function agentSetting({ connected, token, address, selected, compact }: AgentAccess) {
   const agent = selected ?? (compact ? undefined : agentIds.find((id) => connected.includes(id)) ?? agentIds[0]);
   const list = `<div class="organize-list agent-list"><ul>${agentIds.map((id) => `<li><button type="button" data-agent="${id}" aria-pressed="${id === agent}" ${connected.includes(id) ? "data-connected" : ""}>${agentLogos[id]}
     <span>${agents[id]}<small>${connected.includes(id) ? "Connected" : "Not connected"}</small></span></button></li>`).join("")}</ul></div>`;
@@ -51,8 +50,8 @@ function agentSetting({ connected, made, address, selected, compact }: AgentAcce
         ${connected.includes(id) ? `<button class="danger-outline-button" data-disconnect="${id}">Disconnect</button>` : ""}</div>
       <div class="agent-steps">${signIn ? copyField("Run in a terminal", signIn) : copyField("Server address", address)}
       ${page ? `<p>Add it in <a href="${page}" target="_blank" rel="noreferrer">${agents[id]}</a></p>`
-        : made?.agent === id ? copyField("Or with a token, shown once", made.command)
-        : `<button id="${replaceToken}${id}" data-agent-token="${id}">${connected.includes(id) ? "Replace token…" : "Use a token"}</button>`}</div></div>`;
+        : id !== "other" ? "" : token ? copyField("Header, shown once", `Authorization: Bearer ${token}`)
+        : connected.includes(id) ? "" : '<button id="create-token">Create token</button>'}</div></div>`;
   };
   return setting("Agent access", "", "", `<div class="organize">${list}${!agent ? "" : compact ? detailDialog("agent", agents[agent], detail(agent)) : detail(agent)}</div>`);
 }
@@ -78,10 +77,8 @@ export const settingsPage = (currencies: string[], payments: number | undefined,
   ${currencySetting(currencies)}
   ${setting("Backup", plural(payments, "payment"), `<button id="download-backup">Download</button>${restoreButton}`)}</section>`;
 
-/** Asks before a new agent token ends the one before, or a backup replaces the ledger. */
+/** Asks before a backup replaces the ledger. */
 export function settingsDialog(editing: string | undefined, payments?: number, backup = "") {
-  const agent = agentIds.find((id) => editing === replaceToken + id);
-  if (agent) return confirmDialog(`data-confirmed="${replaceToken}${agent}"`, `Replace the token of ${agents[agent]}?`, "<p>It loses access until you run the new command.</p>", "Replace");
   return editing === restoreLedger ? confirmDialog(`data-confirmed="${restoreLedger}"`, "Replace this ledger?",
     `<p>${escape(backup)} takes the place of ${payments === undefined ? "the ledger on the server" : `${plural(payments, "payment")}, with their labels and bank connections`}.</p>`, "Replace") : "";
 }

@@ -7,11 +7,11 @@ import { dashboardEditing } from "./ui/dashboard-edit";
 import { attachTooltips, showToast } from "./ui/overlays";
 import { ensureBusiness, ensurePerson, rememberName, saveBusiness, savePerson, removeRepayment, setPayee, unlinkedAmount } from "./core/people";
 import { withRates } from "./core/fx";
-import { connectCommand, type Agent } from "./core/agents";
+import type { Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
 import { bankAction, disconnectAgent, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
-import { replaceToken, restoreLedger } from "./ui/settings";
+import { restoreLedger } from "./ui/settings";
 import { undoLastImport } from "./ui/sources";
 import { undoImport } from "./core/ledger-state";
 import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits, sourceIssues, transactionById } from "./core/ledger";
@@ -355,12 +355,6 @@ const undo = (form: HTMLFormElement) => {
   return save((ledger) => undoImport(ledger, added), "Import undone.", form, () => { state.transactionResults = undefined; });
 };
 
-const connectAgent = (agent: Agent, form?: HTMLFormElement) => act(async () => {
-  const token = await newAgentToken(agent);
-  state.agentCommand = { agent, command: connectCommand(agent, state.agentAddress, token) ?? `Authorization: Bearer ${token}` };
-  state.agents = await loadAgents();
-}, form);
-
 async function importFiles(files: File[]) {
   // On a phone the selected bank is a dialog, which would cover the review.
   if (state.compactChart) state.sourceItem = undefined;
@@ -425,6 +419,10 @@ const actions: Record<string, () => void> = {
     state.sourceItem = undefined;
     render(`[data-source-item="${item}"]`);
   },
+  "create-token": () => void act(async () => {
+    state.agentToken = await newAgentToken();
+    state.agents = await loadAgents();
+  }),
   "close-agent": () => {
     const item = state.agentItem;
     state.agentItem = undefined;
@@ -526,7 +524,6 @@ root.addEventListener("submit", (event) => {
   const { confirmed } = form.dataset;
   if (confirmed === undoLastImport) return void undo(form);
   if (confirmed === restoreLedger) return void restore(form);
-  if (confirmed?.startsWith(replaceToken)) return void connectAgent(confirmed.slice(replaceToken.length) as Agent, form);
   const removed = form.dataset.organizeDelete;
   if (removed && state.organize) {
     const { tab } = state.organize;
@@ -631,21 +628,15 @@ root.addEventListener("click", (event) => {
   // The browser handles the menu's own button.
   if (!element?.matches("[popovertarget]")) root.querySelector<HTMLElement>(".actions:popover-open")?.hidePopover();
   if (!element || state.busy || element.hasAttribute("disabled")) return;
-  const { agent, agentToken, disconnect } = element.dataset as Record<string, Agent | undefined>;
+  const { agent, disconnect } = element.dataset as Record<string, Agent | undefined>;
   if (agent) {
     state.agentItem = agent;
-    return render();
-  }
-  if (agentToken) {
-    // Only a token that exists can stop working.
-    if (!state.agents?.includes(agentToken)) return void connectAgent(agentToken);
-    state.editing = replaceToken + agentToken;
     return render();
   }
   if (disconnect) {
     return void act(async () => {
       await disconnectAgent(disconnect);
-      state.agentCommand = undefined;
+      state.agentToken = undefined;
       state.agents = await loadAgents();
     });
   }
@@ -712,7 +703,7 @@ root.addEventListener("click", (event) => {
     state.transactionResults = undefined;
     state.page = 0;
     state.notice = "";
-    state.agentCommand = undefined;
+    state.agentToken = undefined;
     render();
     void refreshSharedLedger();
   } else if (organizeTab && organizeTab in organizeTabs) {

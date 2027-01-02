@@ -110,7 +110,8 @@ export async function restoreBackup(file: Blob): Promise<Ledger> {
 }
 /** The agents that have a token. */
 export const loadAgents = async (): Promise<Agent[]> => (await (await request(undefined, "/api/session")).json()).agents;
-export const newAgentToken = async (agent: Agent): Promise<string> => (await (await request({ method: "POST" }, `/api/agents/${agent}`)).json()).token;
+/** A token for an agent that can't sign in. */
+export const newAgentToken = async (): Promise<string> => (await (await request({ method: "POST" }, "/api/agents/other")).json()).token;
 export const disconnectAgent = (agent: Agent) => request({ method: "DELETE" }, `/api/agents/${agent}`);
 /** The bank connections. An action answers with the new status, and `connect` with the bank's address to go to. */
 export const loadBanks = async (): Promise<BankStatus> => (await request(undefined, "/api/banks")).json();

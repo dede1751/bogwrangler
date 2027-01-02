@@ -1,25 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { agentNamed, connectCommand } from "../src/core/agents";
 
-test("each agent's command carries the address and token, and Codex's writes them to its config file", async (t) => {
-  const url = "https://ledger.example/mcp", token = "SECRET-token_1";
-  for (const agent of ["claude", "codex", "opencode"] as const) {
-    assert.ok(connectCommand(agent, url)!.includes(url), agent);
-    const command = connectCommand(agent, url, token)!;
-    assert.ok(command.includes(url) && command.includes(`Bearer ${token}"`), agent);
-  }
-  const home = await mkdtemp(join(tmpdir(), "bogwrangler-agents-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await mkdir(join(home, ".codex"));
-  // Without Codex on the path, only the shell's own part runs.
-  spawnSync("/bin/sh", ["-c", connectCommand("codex", url, token)!], { env: { HOME: home, PATH: "" } });
-  assert.equal(await readFile(join(home, ".codex", "config.toml"), "utf8"),
-    `\n[mcp_servers.bogwrangler]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }\n`);
+test("each terminal agent's command carries the address", () => {
+  for (const agent of ["claude", "codex", "opencode"] as const) assert.match(connectCommand(agent, "https://ledger.example/mcp")!, / https:\/\/ledger\.example\/mcp/, agent);
 });
 
 test("an agent is known by the name it gives itself", () => {
