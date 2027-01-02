@@ -20,7 +20,7 @@ import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedD
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
 import type { Agent } from "../core/agents";
-import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
+import { settingsDialog, settingsPage } from "./settings";
 import { sourcesPage, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
 import { annotationDialog, transactionDetails, annotationToggle, categoryOptions, editorButton } from "./annotations";
@@ -81,7 +81,11 @@ export interface AppState {
   user?: string;
   /** The agents that have a token. */
   agents?: Agent[];
-  agentCommand?: AgentCommand;
+  /** A new token for another agent, until Settings closes. */
+  agentToken?: string;
+  /** The MCP endpoint, and the entry of agents open in Settings. */
+  agentAddress: string;
+  agentItem?: string;
   /** A backup waiting for a yes to replace the ledger. */
   backup?: File;
 }
@@ -470,7 +474,7 @@ export function renderApp(state: AppState, logo: string): string {
   const statements = () => sourcesPage(ledger, state.banks, state.files,
     transactions.filter((t) => !confirmed.has(t.id) && isNew(ledger, t)).length, state.sourceItem, state.compactChart) + (state.editing === undoLastImport ? undoDialog(ledger) : "");
   const payments = state.loading ? undefined : transactions.length;
-  const settings = () => settingsPage(ledger.currencies, payments, state.banks, state.agents, state.agentCommand) + settingsDialog(state.editing, payments, state.backup?.name);
+  const settings = () => settingsPage(ledger.currencies, payments, state.banks, { connected: state.agents ?? [], token: state.agentToken, address: state.agentAddress, selected: state.agentItem, compact: state.compactChart }) + settingsDialog(state.editing, payments, state.backup?.name);
 
   const currentMonth = today().slice(0, 7);
   const covered = coverage(ledger);

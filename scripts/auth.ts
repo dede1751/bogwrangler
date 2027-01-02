@@ -20,9 +20,9 @@ const cookie = (name: string, value: string, maxAge: number) => `${name}=${value
 const readCookie = (name: string, header = "") =>
   header.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
 
-/** What a sign-in needs again when the provider sends the browser back. */
-export const startLogin = (pending: string) => cookie(loginCookie, pending, 600);
-export const pendingLogin = (header?: string) => readCookie(loginCookie, header);
+/** What a sign-in needs again when the provider sends the browser back, and the page it then opens. */
+export const startLogin = (pending: string, page: string) => cookie(loginCookie, `${pending}~${page}`, 600);
+export const pendingLogin = (header?: string) => readCookie(loginCookie, header).split("~");
 
 export type Auth = ReturnType<typeof openAuth>;
 
@@ -41,6 +41,7 @@ export function openAuth(path: string, devUser?: string) {
   const findAgent = db.prepare("SELECT name FROM users JOIN agents ON user = name WHERE hash = ? AND signed_in > ?");
   const agentsOf = db.prepare("SELECT agent FROM agents WHERE user = ?");
   const setAgent = db.prepare("INSERT OR REPLACE INTO agents VALUES (?, ?, ?)");
+  const dropAgent = db.prepare("DELETE FROM agents WHERE user = ? AND agent = ?");
   const oldest = () => now() - signInSeconds;
   if (devUser) seen.run(devUser, now());
 
@@ -69,6 +70,7 @@ export function openAuth(path: string, devUser?: string) {
       setAgent.run(name, agent, digest(token));
       return token;
     },
+    disconnect: (name: string, agent: Agent) => void dropAgent.run(name, agent),
     close: () => db.close(),
   };
 }

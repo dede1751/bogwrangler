@@ -434,7 +434,7 @@ test("signing in goes through the provider, opens the user's ledger, and signing
   assert.equal(address.pathname, "/authorize");
   assert.deepEqual(["response_type", "client_id", "scope", "code_challenge_method", "redirect_uri"].map((name) => address.searchParams.get(name)),
     ["code", "bogwrangler", "openid profile", "S256", `${base}/api/login/callback`]);
-  assert.match(pending, /^__Host-bogwrangler-login=[\w-]{43}\.[\w-]{43}; Max-Age=600; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  assert.match(pending, /^__Host-bogwrangler-login=[\w-]{43}\.[\w-]{43}~\/; Max-Age=600; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
   const callback = `${base}/api/login/callback?${authorize(address.href)}`;
   const back = (headers: Record<string, string>, to = callback) => fetch(to, { headers, redirect: "manual" });
   // Only the browser that started the sign-in can finish it.
@@ -547,8 +547,44 @@ test("each agent has its own token, a new one ends that agent's before, and it o
   const second = await create("claude");
   assert.equal(await asAgent(first), 401);
   for (const token of [second, codex]) assert.notEqual(await asAgent(token), 401);
-  assert.equal((await fetch(base + "/api/agents/other", { method: "POST" })).status, 404);
+  assert.equal((await fetch(base + "/api/agents/unknown", { method: "POST" })).status, 404);
   for (const [path, method] of [["/api/ledger", "GET"], ["/api/backup", "GET"], ["/api/agents/claude", "POST"]]) assert.equal(await asAgent(second, path, method), 401, path);
+  await fetch(base + "/api/agents/claude", { method: "DELETE" });
+  assert.deepEqual([await asAgent(second), await asAgent(codex) === 401], [401, false]);
+});
+
+test("an agent finds the sign-in, the user allows it, and it gets its token once", async (t) => {
+  const { oidc, authorize } = await provider(t), { base, auth, cookie } = await fixture(t, { provider: oidc });
+  const go = (address: string, options: RequestInit = {}) => realFetch(new URL(address, base), { redirect: "manual", ...options });
+  const refused = await go("/mcp", { method: "POST" });
+  const { resource, authorization_servers: [issuer] } = await (await go(/"(.+)"/.exec(refused.headers.get("WWW-Authenticate")!)![1])).json();
+  assert.deepEqual([refused.status, resource, issuer], [401, `${base}/mcp`, base]);
+  const server = await (await go("/.well-known/oauth-authorization-server")).json();
+  const redirect_uri = "http://127.0.0.1:5555/callback", code_verifier = "v".repeat(43);
+  const { client_id } = await (await go(server.registration_endpoint, { method: "POST", body: JSON.stringify({ client_name: "Codex <b>", redirect_uris: [redirect_uri] }) })).json();
+  const question = (change = {}) => `${server.authorization_endpoint}?${new URLSearchParams({
+    response_type: "code", client_id, redirect_uri, state: "a;b~c", code_challenge: createHash("sha256").update(code_verifier).digest("base64url"), code_challenge_method: "S256", ...change,
+  })}`;
+
+  // Without a session, the sign-in comes first and returns to the question.
+  const start = await go(question()), login = { headers: { cookie: start.headers.get("Set-Cookie")!.split(";")[0] } };
+  const back = (await go(`/api/login/callback?${authorize(start.headers.get("Location")!)}`, login)).headers.get("Location")!;
+  assert.equal(new URL(back, base).searchParams.get("state"), "a;b~c");
+  assert.match(await (await go(back, { headers: { cookie } })).text(), /<strong>Codex &lt;b&gt;<\/strong> wants[\s\S]*<strong>alice<[\s\S]*The answer goes to 127\.0\.0\.1:5555/);
+
+  const answer = async (body: string, headers = {}) => go(question(), { method: "POST", body, headers: { cookie, ...headers } });
+  const code = async () => new URL((await answer("allow=yes")).headers.get("Location")!).searchParams.get("code")!;
+  const exchange = async (form: Record<string, string>) => (await go(server.token_endpoint, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", ...form }) })).json();
+  assert.equal((await answer("allow=yes", { Origin: "https://evil.example" })).status, 403);
+  assert.equal((await answer("allow=no")).headers.get("Location"), `${redirect_uri}?error=access_denied&state=a%3Bb%7Ec`);
+  assert.deepEqual(auth.agents(username), []);
+  assert.deepEqual(await exchange({ code: await code(), code_verifier: "w".repeat(43) }), { error: "invalid_grant" });
+  const used = await code(), { access_token } = await exchange({ code: used, code_verifier });
+  assert.deepEqual([auth.agents(username), auth.agent(`Bearer ${access_token}`)], [["codex"], username]);
+  assert.deepEqual(await exchange({ code: used, code_verifier }), { error: "invalid_grant" });
+
+  for (const change of [{ redirect_uri: "http://evil.example/" }, { redirect_uri: "javascript:alert(1)" }, { code_challenge: "" }, { code_challenge_method: "plain" }, { response_type: "token" }])
+    assert.equal((await go(question(change), { headers: { cookie } })).status, 400, JSON.stringify(change));
 });
 
 test("a development server belongs to one user without a sign-in, and still refuses other sites", async (t) => {

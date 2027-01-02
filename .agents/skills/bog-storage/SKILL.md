@@ -104,6 +104,8 @@ server writes goes there, since the rest of its container can be read-only.
 - `scripts/auth.ts` keeps sessions and agent tokens in `auth.sqlite`, as
   hashes. Both end 30 days after a sign-in, since only a sign-in tells that the account
   still exists. A session isn't renewed; an agent token works again after the next sign-in.
+- `scripts/oauth.ts` gives an agent a token after the user allows it from their session, so the
+  provider isn't involved. Any agent can claim any name: keep the address on that page.
 - The tab echoes `X-Bogwrangler-User` from the first API response. A different
   login in another tab gives 401 before a pending save can reach that ledger.
 - Cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, so the provider's redirect opens

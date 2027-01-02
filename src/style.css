@@ -558,12 +558,18 @@ a.file-link { color: var(--accent); }
 .setting > div:first-child { flex: 1 1 88px; }
 .setting h2 { margin: 0; }
 .setting-body { flex-basis: 100%; min-width: 0; }
-.agents { margin: 0; padding: 0; list-style: none; }
-.agents li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding-block: 6px; }
-.currencies li { grid-template-columns: minmax(0, 1fr) auto; }
+.currencies { margin: 0; padding: 0; list-style: none; }
+.currencies li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding-block: 6px; }
 .currencies small { display: block; }
 .currencies + .select-control { width: max-content; margin-top: 6px; }
-.agents .copy-field { grid-column: 1 / -1; padding-bottom: 6px; }
+/* Agent access reuses Organize's list and detail, with each agent's logo. */
+.organize-list.agent-list li button { flex-direction: row; align-items: center; gap: 12px; }
+.agent-list svg { flex: none; }
+.agent-list button:not([data-connected]) svg { opacity: 0.45; filter: grayscale(1); }
+.organize-detail.agent-detail { padding-block: 4px; }
+.agent-detail h2 { display: flex; align-items: center; gap: 10px; }
+.agent-steps { display: grid; justify-items: start; gap: 14px; }
+.agent-steps > :not(button) { justify-self: stretch; margin: 0; }
 .copy-field { display: flex; align-items: end; gap: 8px; }
 .copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
 .copy-field input { font-family: ui-monospace, monospace; font-size: 14px; }
@@ -1064,7 +1070,7 @@ button.danger-button {
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
 }
-:is(.organize-dialog, .source-dialog) .organize-detail { padding: 0; border: 0; }
+:is(.organize-dialog, .source-dialog, .agent-dialog) .organize-detail { padding: 0; border: 0; }
 .organize-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
 .organize-form { display: grid; gap: 14px; margin: 0 0 12px; }
 /* The button that saves sits beside the last row of fields. */

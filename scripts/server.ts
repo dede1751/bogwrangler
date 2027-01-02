@@ -22,7 +22,9 @@ import { bankAction, BankError, callbackPath, createBanks } from "./banks";
 import { openAuth, pendingLogin, startLogin, usernamePattern, type Auth } from "./auth";
 import { installFiles } from "./install-files";
 import { createOidc, type Oidc } from "./oidc";
+import { agentRequest, createOAuth, oauthPaths, serverMetadata, type AgentRequest } from "./oauth";
 import { parse } from "../src/sources";
+import { escape } from "../src/ui/html";
 import { requests } from "./metrics";
 import { agentPath, createAgent, uploadPath, type Statement } from "./mcp";
 
@@ -32,8 +34,9 @@ const contentTypes: Record<string, string> = {
   ".png": "image/png", ".webmanifest": "application/manifest+json", ".pmtiles": "application/vnd.pmtiles", ".pbf": "application/x-protobuf",
 };
 
-const maxBodyBytes = 64 * 1024 * 1024;
+const maxBodyBytes = 64 * 1024 * 1024, maxFormBytes = 16 * 1024;
 const loginPath = "/api/login", loginCallbackPath = "/api/login/callback";
+const resourcePath = `/.well-known/oauth-protected-resource${agentPath}`;
 /** A file under `root` for a URL path, or undefined when the path leaves it or cannot be decoded. */
 function fileIn(root: string, pathname: string) {
   try {
@@ -70,24 +73,34 @@ const appPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
   `connect-src 'self' ${ratesOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 const loginPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-const loginPage = (failed: boolean) => `<!doctype html>
+/** A page from before the app opens, with its parts below the name. */
+const signInPage = (title: string, body: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#31695b"><title>Sign in · bogwrangler</title><link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#31695b"><title>${title} · bogwrangler</title><link rel="icon" href="/icon.svg">
 <style>
   /* The app's colours, controls and radii, following the system's theme. */
   :root { color-scheme: light dark; --accent: light-dark(#31695b, #abc99c); --surface: light-dark(#f6f5ef, #1f2a22); font: 15px system-ui, sans-serif; background: light-dark(#e3e8e4, #161e18); color: light-dark(#34413e, #e4eadb); }
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
   main { width: min(340px, 100%); display: grid; gap: 14px; padding: 24px; border-radius: 12px; background: var(--surface); border: 1px solid light-dark(#cdd5cf, #405043); box-sizing: border-box; }
   h1 { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 22px; font-weight: 600; }
-  a { min-height: 44px; display: grid; place-items: center; border-radius: 8px; font-size: 16px; font-weight: 600; text-decoration: none; background: var(--accent); color: light-dark(var(--surface), #182112); }
+  form { display: grid; gap: 8px; }
+  a, button { min-height: 44px; display: grid; place-items: center; border: 1px solid var(--accent); border-radius: 8px; font: 600 16px system-ui, sans-serif; text-decoration: none; background: var(--accent); color: light-dark(var(--surface), #182112); cursor: pointer; }
+  button + button { background: none; border-color: light-dark(#78857e, #758872); color: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  p { margin: 0; color: light-dark(#a1473d, #efaa93); font-size: 14px; }
+  p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+  small { color: light-dark(#54645f, #b4c1a9); font-size: 13px; }
+  [role="alert"] { color: light-dark(#a1473d, #efaa93); font-size: 14px; }
 </style></head>
 <body><main>
   <h1><img src="/icon.svg" alt="" width="36" height="36">bogwrangler</h1>
-  ${failed ? '<p role="alert">That sign-in didn’t work. Try again.</p>' : ""}
-  <a href="${loginPath}">Sign in</a>
+  ${body}
 </main></body></html>`;
+const loginPage = (failed: boolean) => signInPage("Sign in", `${failed ? '<p role="alert">That sign-in didn’t work. Try again.</p>' : ""}
+  <a href="${loginPath}">Sign in</a>`);
+/** Asks the user whether an agent may use the ledger. Any program can call itself Claude, so it says where the answer goes. */
+const allowPage = (user: string, { client_id: name, redirect_uri: { host } }: AgentRequest) => signInPage("Connect an agent", `<p><strong>${escape(name)}</strong> wants to read and change the ledger of <strong>${escape(user)}</strong>.</p>
+  <small>The answer goes to ${escape(host)}.</small>
+  <form method="post"><button name="allow" value="yes">Allow</button><button name="allow" value="no">Cancel</button></form>`);
 
 // A bank's redirect opens this page, which keeps the bank's answer in the tab and opens the app, or the sign-in page first;
 // the app then finishes the login.
@@ -248,7 +261,7 @@ export function createAppServer(options: {
   /** Loads exchange rates; tests stay offline. */
   loadRates?: typeof withRates;
 }) {
-  const { auth, signIn } = options;
+  const { auth, signIn } = options, oauth = createOAuth(auth);
   const ledgers = new Map<string, UserLedger>();
   function ledgerOf(user: string) {
     let ledger = ledgers.get(user);
@@ -329,13 +342,27 @@ export function createAppServer(options: {
     const host = URL.canParse(`http://${request.headers.host}`) && new URL(`http://${request.headers.host}`).hostname;
     if (!host || !hosts.has(host)) return reply(response, 403, "Host is not allowed.");
     const read = request.method === "GET" || request.method === "HEAD";
-    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], "/api/backup": ["GET", "PUT"], "/api/import": ["POST"], "/api/import/review": ["POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
-      (pathname.startsWith("/api/agents/") || pathname.startsWith("/api/banks/") && pathname !== callbackPath ? ["POST"] : pathname.startsWith(uploadPath) ? ["PUT"] : ["GET", "HEAD"]);
+    const methods = { [agentPath]: ["POST"], "/api/logout": ["POST"], [oauthPaths.authorize]: ["GET", "POST"], [oauthPaths.token]: ["POST"], [oauthPaths.register]: ["POST"], "/api/backup": ["GET", "PUT"], "/api/import": ["POST"], "/api/import/review": ["POST"], "/api/ledger": ["GET", "HEAD", "PATCH"] }[pathname] ??
+      (pathname.startsWith("/api/agents/") ? ["POST", "DELETE"] : pathname.startsWith("/api/banks/") && pathname !== callbackPath ? ["POST"] : pathname.startsWith(uploadPath) ? ["PUT"] : ["GET", "HEAD"]);
     if (!methods.includes(request.method ?? "")) return reply(response, 405, "Method is not allowed.");
     if (!read && !sameOrigin(request)) return reply(response, 403, "Cross-origin requests are not allowed.");
     if (pathname === agentPath) {
       const user = auth.agent(request.headers.authorization);
-      return user ? serveAgent(request, response, ledgerOf(user)) : reply(response, 401, "An agent token is required.");
+      if (user) return serveAgent(request, response, ledgerOf(user));
+      // From here an agent finds its way to the sign-in.
+      response.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin(request)}${resourcePath}"`);
+      return reply(response, 401, "Sign in, or send an agent token.");
+    }
+    if (pathname === resourcePath) return json(response, 200, { resource: origin(request) + agentPath, authorization_servers: [origin(request)] });
+    if (pathname === "/.well-known/oauth-authorization-server") return json(response, 200, serverMetadata(origin(request)));
+    if (pathname === oauthPaths.register) {
+      const agent = JSON.parse(String(await readBody(request, maxFormBytes)));
+      return json(response, 201, { ...agent, client_id: agent.client_name ?? "Unnamed agent", token_endpoint_auth_method: "none" });
+    }
+    if (pathname === oauthPaths.token) {
+      const token = oauth.token(new URLSearchParams(String(await readBody(request, maxFormBytes))));
+      // It lasts as long as the connection. Some agents take an hour if this gives no time.
+      return token ? json(response, 200, { access_token: token, token_type: "Bearer", expires_in: 365 * 86400 }) : reply(response, 400, "invalid_grant");
     }
     if (pathname.startsWith(uploadPath)) {
       // The address is the permission: the MCP endpoint hands it out for one import.
@@ -355,12 +382,15 @@ export function createAppServer(options: {
     const tabUser = request.headers["x-bogwrangler-user"];
     if (user && tabUser && tabUser !== user) return reply(response, 401, "Sign in to continue.");
     if (pathname === "/api/logout") return redirect(response, "/login", auth.signOut(cookie));
-    if (signIn && (pathname === loginPath || pathname === loginCallbackPath)) {
+    if (signIn && (pathname === loginPath || pathname === loginCallbackPath || pathname === oauthPaths.authorize && !user)) {
       const callback = origin(request) + loginCallbackPath;
       try {
-        if (pathname === loginCallbackPath) return redirect(response, "/", auth.signIn(await signIn.finish(url.searchParams, pendingLogin(cookie), callback)));
+        if (pathname === loginCallbackPath) {
+          const [pending, page] = pendingLogin(cookie);
+          return redirect(response, page, auth.signIn(await signIn.finish(url.searchParams, pending, callback)));
+        }
         const { url: address, pending } = await signIn.start(callback);
-        return redirect(response, address, startLogin(pending));
+        return redirect(response, address, startLogin(pending, pathname === loginPath ? "/" : `${pathname}?${url.searchParams}`));
       } catch (error) {
         console.error("Could not sign in", error);
         return redirect(response, "/login?failed");
@@ -379,6 +409,13 @@ export function createAppServer(options: {
       if (read && !pathname.startsWith("/api/") && request.headers.accept?.includes("text/html")) return redirect(response, "/login");
       return reply(response, 401, "Sign in to continue.");
     }
+    if (user && pathname === oauthPaths.authorize) {
+      const asked = agentRequest.safeParse(Object.fromEntries(url.searchParams));
+      if (!asked.success) return reply(response, 400, "This agent asks to sign in in a way that bogwrangler doesn't support.");
+      if (!read) return redirect(response, oauth.answer(user, asked.data, String(await readBody(request, maxFormBytes)) === "allow=yes"));
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": loginPolicy });
+      return response.end(allowPage(user, asked.data));
+    }
     // Only the public files pass without a session, and none of them is an API path.
     return user && pathname.startsWith("/api/") ? serveApi(request, response, user, pathname, read) : serveFile(request, response, pathname);
   }
@@ -389,7 +426,10 @@ export function createAppServer(options: {
     if (pathname === "/api/session") return json(response, 200, { user, agents: auth.agents(user) });
     if (pathname.startsWith("/api/agents/")) {
       const agent = pathname.slice("/api/agents/".length);
-      return isAgent(agent) ? json(response, 200, { token: auth.newAgentToken(user, agent) }) : reply(response, 404, "Not found.");
+      if (!isAgent(agent)) return reply(response, 404, "Not found.");
+      if (request.method === "POST") return json(response, 200, { token: auth.newAgentToken(user, agent) });
+      auth.disconnect(user, agent);
+      return response.writeHead(204).end();
     }
     // Before the ledger is opened, which a damaged one can't be.
     if (pathname === "/api/backup" && !read) {

@@ -106,7 +106,7 @@ export const confirmDialog = (attribute: string, title: string, body: string, bu
     <form class="annotation-form" ${attribute} data-close-on-save>${body}
       <div class="dialog-actions"><button type="button" data-close-editor>Cancel</button><button type="submit" class="danger-button" data-focus="confirm">${button}</button></div></form></dialog>`;
 /** What a phone shows for the selected item of a list; a wider screen shows it beside the list. */
-export const detailDialog = (kind: "organize" | "source", name: string, detail: string) => `<dialog class="flow-dialog ${kind}-dialog" aria-labelledby="${kind}-title"><div class="flow-dialog-body" data-scroll="${kind}:${escape(name)}">${detail}</div>
+export const detailDialog = (kind: "organize" | "source" | "agent", name: string, detail: string) => `<dialog class="flow-dialog ${kind}-dialog" aria-labelledby="${kind}-title"><div class="flow-dialog-body" data-scroll="${kind}:${escape(name)}">${detail}</div>
       <div class="dialog-actions"><button type="button" id="close-${kind}" autofocus>Close</button></div></dialog>`;
 /** A page header's filter, whose ID is its label in lower case. */
 export const filterSelect = (label: string, options: string) =>

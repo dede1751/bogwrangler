@@ -34,6 +34,7 @@ const state: AppState = {
   pendingFiles: [],
   importDraft: {},
   files: [],
+  agentAddress: "https://ledger.example/mcp",
   importMessages: [],
 };
 test("Sankey shows cash flow without the hidden transfers", () => {
@@ -546,21 +547,24 @@ test("reporting a whole year doesn't offer its months before the first statement
     assert.match(renderApp({ ...state, ledger, view: "activity", period }), /data-first="2025-03"/);
 });
 
-test("the menu holds the display choices, Settings and the sign-out, and Settings asks before a token or a ledger is replaced", () => {
+test("the menu holds the display choices, Settings and the sign-out, and Settings asks before a ledger is replaced", () => {
   const ledger = makeLedger([statement("a", [movement("coffee", "account", -350)])]);
   const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, view: "settings", user: "<alice>", ledger, ...extra });
   assert.match(page({ view: "flow" }), /id="menu"[\s\S]*&lt;alice&gt;[\s\S]*Hide amounts[\s\S]*(?:Light|Dark) mode[\s\S]*data-view="settings"[\s\S]*id="sign-out"/);
-  assert.match(page(), /Claude Code<[\s\S]*Connect<[\s\S]*Codex<[\s\S]*Connect<[\s\S]*OpenCode<[\s\S]*Connect<[\s\S]*1 payment/);
+  assert.match(page(), /id="agent-title"[^>]*>Anthropic<[\s\S]*>Claude<[\s\S]*value="https:\/\/ledger\.example\/mcp"[\s\S]*href="https:\/\/claude\.ai\/[\s\S]*1 payment/);
   assert.doesNotMatch(page(), /shown once|<dialog/);
   // Closing a dialog focuses the button whose ID is its editor key.
-  for (const id of ["settings:token:codex", "settings:restore"]) assert.ok(page().includes(`<button id="${id}"`), id);
-  assert.match(page({ agents: ["codex"] }), /data-agent="claude"[^>]*>Connect<[\s\S]*data-agent="codex"[^>]*>Replace token…</);
-  assert.match(page({ editing: "settings:token:codex" }), /<dialog[\s\S]*Replace the token of Codex\?/);
+  assert.match(page(), /<button id="settings:restore"/);
+  assert.match(page({ agentItem: "OpenAI", agents: ["codex"] }), />OpenAI<[\s\S]*ChatGPT<[\s\S]*Not connected[\s\S]*Codex<[\s\S]*data-disconnect="codex"[\s\S]*codex mcp add bogwrangler --url https:\/\/ledger\.example\/mcp"/);
+  // Only an agent that Settings doesn't know can have a token, and a new one only after the old one is gone.
+  for (const [extra, offered] of [[{ agentItem: "OpenAI" }, false], [{ agentItem: "Other agents" }, true], [{ agentItem: "Other agents", agents: ["other"] }, false]] as const)
+    assert.equal(page(extra as Partial<AppState>).includes(">Create token<"), offered);
+  assert.match(page({ agentItem: "OpenAI", compactChart: true }), /<dialog[\s\S]*id="agent-title"[^>]*>OpenAI</);
   // Each control of the main currencies holds the list it would save, the default first.
   assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
   assert.match(page(), />Remove<[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
-  assert.match(page({ agentCommand: { agent: "claude", command: 'claude --header "Bearer SECRET"' } }), /shown once[\s\S]*value="claude --header &quot;Bearer SECRET&quot;"/);
+  assert.match(page({ agentItem: "Other agents", agents: ["other"], agentToken: "SECRET" }), /shown once[\s\S]*value="Authorization: Bearer SECRET"/);
 });
 test("a page that the bar names keeps its title for screen readers only, and only the dashboard offers its layout and how to count", () => {
   const page = (view: AppState["view"], extra: Partial<AppState> = {}) => renderApp({ ...state, view, ledger: makeLedger([statement("a", [movement("coffee", "account", -350)])]), ...extra });

@@ -56,8 +56,8 @@ the ledger of whoever is signed in. Everything saved since is gone: say what tha
 ask. The server checks the file first, and moves the ledger it replaces to
 `backups/` beside it. This also works while the stored ledger is damaged or can't be read.
 
-After a move, stop the old server. Agents need a token
-from the new one. If the address changed, the user adds the new
+After a move, stop the old server. The user connects
+the agents to the new one. If the address changed, the user adds the new
 `<PUBLIC_URL>/api/banks/callback` to their Enable Banking app.
 
 ## Edit many payments
