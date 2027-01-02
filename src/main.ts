@@ -628,7 +628,7 @@ root.addEventListener("click", (event) => {
   // The browser handles the menu's own button.
   if (!element?.matches("[popovertarget]")) root.querySelector<HTMLElement>(".actions:popover-open")?.hidePopover();
   if (!element || state.busy || element.hasAttribute("disabled")) return;
-  const { agent, disconnect } = element.dataset as Record<string, Agent | undefined>;
+  const { agent } = element.dataset, disconnect = element.dataset.disconnect as Agent | undefined;
   if (agent) {
     state.agentItem = agent;
     return render();

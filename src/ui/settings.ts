@@ -1,8 +1,8 @@
-import { agentIds, agents, connectCommand, connectorPages, type Agent } from "../core/agents";
+import { agents, connectCommand, connectorPages, type Agent } from "../core/agents";
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { ecbCurrencies } from "../core/fx";
 import { sourceLabels } from "../core/model";
-import { confirmDialog, copyIcon, detailDialog, escape, icon, option, plural } from "./html";
+import { confirmDialog, detailDialog, escape, icon, option, plural } from "./html";
 
 /** The editor key of the dialog, which is its button's ID, so that the focus goes back there. */
 export const restoreLedger = "settings:restore";
@@ -17,9 +17,14 @@ const agentLogos: Record<Agent, string> = {
   opencode: logo('<path d="M16 6H8v12h8Zm4 16H4V2h16Z"/><path fill="var(--muted)" d="M8 10h8v8H8Z"/>'),
   other: icon('<path d="M9 2v5m6-5v5M6 7h12v4a6 6 0 0 1-12 0ZM12 17v5"/>', 22),
 };
+/** What the list shows: a company's agents share an entry. */
+const agentEntries: { name: string; logo: string; ids: Agent[] }[] = [
+  { name: "Anthropic", logo: logo('<path d="M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"/>'), ids: ["claude-ai", "claude"] },
+  { name: "OpenAI", logo: agentLogos.chatgpt, ids: ["chatgpt", "codex"] },
+  ...(["opencode", "other"] as const).map((id) => ({ name: agents[id], logo: agentLogos[id], ids: [id] })),
+];
 
-const copyField = (label: string, text: string) => `<div class="copy-field"><label for="copy:${label}">${label}</label>
-  <div class="refresh-control"><input id="copy:${label}" readonly value="${escape(text)}"><button data-copy="${escape(text)}" data-focus="copy-button:${label}" aria-label="Copy" title="Copy">${copyIcon}</button></div></div>`;
+const copyField = (label: string, text: string) => `<div class="copy-field"><label>${label}<input readonly value="${escape(text)}" data-focus="copy-field:${label}"></label><button data-copy="${escape(text)}" data-focus="copy:${label}">Copy</button></div>`;
 
 /** One subject: its name and state, its buttons, and below them what needs more room. */
 const setting = (title: string, note: string, buttons: string, body = "") =>
@@ -37,23 +42,24 @@ function bankSetting({ callback, ready, logins }: BankStatus) {
       <li><p>Add the key file it downloaded</p>${key("Choose key file", "primary-button")}</li></ol>`);
 }
 
-/** `token` was just made, and the server can't show it again. */
-export interface AgentAccess { connected: Agent[]; token?: string; address: string; selected?: Agent; compact: boolean }
+/** `token` was just made, and the server can't show it again. `selected` is the name of an entry. */
+export interface AgentAccess { connected: Agent[]; token?: string; address: string; selected?: string; compact: boolean }
 
 function agentSetting({ connected, token, address, selected, compact }: AgentAccess) {
-  const agent = selected ?? (compact ? undefined : agentIds.find((id) => connected.includes(id)) ?? agentIds[0]);
-  const list = `<div class="organize-list agent-list"><ul>${agentIds.map((id) => `<li><button type="button" data-agent="${id}" aria-pressed="${id === agent}" ${connected.includes(id) ? "data-connected" : ""}>${agentLogos[id]}
-    <span>${agents[id]}<small>${connected.includes(id) ? "Connected" : "Not connected"}</small></span></button></li>`).join("")}</ul></div>`;
-  const detail = (id: Agent) => {
+  const isConnected = (id: Agent) => connected.includes(id), state = (on: boolean) => on ? "Connected" : "Not connected";
+  const entry = agentEntries.find(({ name }) => name === selected) ?? (compact ? undefined : agentEntries[0]);
+  const list = `<div class="organize-list agent-list"><ul>${agentEntries.map(({ name, logo, ids }) => `<li><button type="button" data-agent="${name}" aria-pressed="${name === entry?.name}" ${ids.some(isConnected) ? "data-connected" : ""}>${logo}
+    <span>${name}<small>${state(ids.some(isConnected))}</small></span></button></li>`).join("")}</ul></div>`;
+  const section = (id: Agent) => {
     const page = connectorPages[id], signIn = connectCommand(id, address);
-    return `<div class="organize-detail"><div class="editor-heading organize-heading"><h2 id="agent-title">${agents[id]}</h2>
-        ${connected.includes(id) ? `<button class="danger-outline-button" data-disconnect="${id}">Disconnect</button>` : ""}</div>
-      <div class="agent-steps">${signIn ? copyField("Run in a terminal", signIn) : copyField("Server address", address)}
+    return setting(agentLogos[id] + agents[id], state(isConnected(id)), isConnected(id) ? `<button class="danger-outline-button" data-disconnect="${id}">Disconnect</button>` : "",
+      `<div class="agent-steps">${signIn ? copyField("Run in a terminal", signIn) : copyField("Server address", address)}
       ${page ? `<p>Add it in <a href="${page}" target="_blank" rel="noreferrer">${agents[id]}</a></p>`
         : id !== "other" ? "" : token ? copyField("Header, shown once", `Authorization: Bearer ${token}`)
-        : connected.includes(id) ? "" : '<button id="create-token">Create token</button>'}</div></div>`;
+        : isConnected(id) ? "" : '<button id="create-token">Create token</button>'}</div>`);
   };
-  return setting("Agent access", "", "", `<div class="organize">${list}${!agent ? "" : compact ? detailDialog("agent", agents[agent], detail(agent)) : detail(agent)}</div>`);
+  const detail = entry && `<div class="organize-detail agent-detail"><h2 id="agent-title" class="visually-hidden">${entry.name}</h2>${entry.ids.map(section).join("")}</div>`;
+  return setting("Agent access", "", "", `<div class="organize">${list}${!detail ? "" : compact ? detailDialog("agent", entry.name, detail) : detail}</div>`);
 }
 
 const restoreButton = `<button id="${restoreLedger}" class="danger-outline-button">Restore…</button>`;

@@ -566,9 +566,12 @@ a.file-link { color: var(--accent); }
 .organize-list.agent-list li button { flex-direction: row; align-items: center; gap: 12px; }
 .agent-list svg { flex: none; }
 .agent-list button:not([data-connected]) svg { opacity: 0.45; filter: grayscale(1); }
-.agent-steps { display: grid; justify-items: start; gap: 14px; margin-bottom: 16px; }
-.agent-steps > :not(button) { justify-self: stretch; }
-.copy-field { display: grid; gap: 6px; min-width: 0; }
+.organize-detail.agent-detail { padding-block: 4px; }
+.agent-detail h2 { display: flex; align-items: center; gap: 10px; }
+.agent-steps { display: grid; justify-items: start; gap: 14px; }
+.agent-steps > :not(button) { justify-self: stretch; margin: 0; }
+.copy-field { display: flex; align-items: end; gap: 8px; }
+.copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
 .copy-field input { font-family: ui-monospace, monospace; font-size: 14px; }
 /* A message like .notice, for something to do. Its link's height is its padding. */
 .bank-reminder { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; margin: 0 0 12px; padding: 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); }

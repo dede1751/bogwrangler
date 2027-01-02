@@ -551,20 +551,20 @@ test("the menu holds the display choices, Settings and the sign-out, and Setting
   const ledger = makeLedger([statement("a", [movement("coffee", "account", -350)])]);
   const page = (extra: Partial<AppState> = {}) => renderApp({ ...state, view: "settings", user: "<alice>", ledger, ...extra });
   assert.match(page({ view: "flow" }), /id="menu"[\s\S]*&lt;alice&gt;[\s\S]*Hide amounts[\s\S]*(?:Light|Dark) mode[\s\S]*data-view="settings"[\s\S]*id="sign-out"/);
-  assert.match(page(), /id="agent-title">Claude<[\s\S]*value="https:\/\/ledger\.example\/mcp"[\s\S]*href="https:\/\/claude\.ai\/[\s\S]*1 payment/);
+  assert.match(page(), /id="agent-title"[^>]*>Anthropic<[\s\S]*>Claude<[\s\S]*value="https:\/\/ledger\.example\/mcp"[\s\S]*href="https:\/\/claude\.ai\/[\s\S]*1 payment/);
   assert.doesNotMatch(page(), /shown once|<dialog/);
   // Closing a dialog focuses the button whose ID is its editor key.
   assert.match(page(), /<button id="settings:restore"/);
-  assert.match(page({ agents: ["codex"] }), /id="agent-title">Codex<[\s\S]*>Disconnect<[\s\S]*codex mcp add bogwrangler --url https:\/\/ledger\.example\/mcp"/);
+  assert.match(page({ agentItem: "OpenAI", agents: ["codex"] }), />OpenAI<[\s\S]*ChatGPT<[\s\S]*Not connected[\s\S]*Codex<[\s\S]*data-disconnect="codex"[\s\S]*codex mcp add bogwrangler --url https:\/\/ledger\.example\/mcp"/);
   // Only an agent that Settings doesn't know can have a token, and a new one only after the old one is gone.
-  for (const [extra, offered] of [[{ agentItem: "codex" }, false], [{ agentItem: "other" }, true], [{ agentItem: "other", agents: ["other"] }, false]] as const)
+  for (const [extra, offered] of [[{ agentItem: "OpenAI" }, false], [{ agentItem: "Other agents" }, true], [{ agentItem: "Other agents", agents: ["other"] }, false]] as const)
     assert.equal(page(extra as Partial<AppState>).includes(">Create token<"), offered);
-  assert.match(page({ agentItem: "codex", compactChart: true }), /<dialog[\s\S]*id="agent-title">Codex</);
+  assert.match(page({ agentItem: "OpenAI", compactChart: true }), /<dialog[\s\S]*id="agent-title"[^>]*>OpenAI</);
   // Each control of the main currencies holds the list it would save, the default first.
   assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
   assert.match(page(), />Remove<[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
-  assert.match(page({ agentItem: "other", agents: ["other"], agentToken: "SECRET" }), /shown once[\s\S]*value="Authorization: Bearer SECRET"/);
+  assert.match(page({ agentItem: "Other agents", agents: ["other"], agentToken: "SECRET" }), /shown once[\s\S]*value="Authorization: Bearer SECRET"/);
 });
 test("a page that the bar names keeps its title for screen readers only, and only the dashboard offers its layout and how to count", () => {
   const page = (view: AppState["view"], extra: Partial<AppState> = {}) => renderApp({ ...state, view, ledger: makeLedger([statement("a", [movement("coffee", "account", -350)])]), ...extra });

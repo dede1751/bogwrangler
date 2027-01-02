@@ -11,7 +11,7 @@ in the app at once. How the user connects a client is in `README.md`, "Agents (M
 
 The tools and the `instructions` each client gets are in `scripts/mcp.ts`, their searches and
 reports in `scripts/agent-data.ts`. `src/core/agents.ts` has the agents that Settings
-connects, with the page or command for each; a new one also needs a logo in `src/ui/settings.ts`.
+connects, with the page or command for each; a new one also needs a logo and an entry in `src/ui/settings.ts`.
 
 List the tools: `grep -oE '\b(read|write|remove)\("[a-z_]+"' scripts/mcp.ts`
 

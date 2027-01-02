@@ -83,9 +83,9 @@ export interface AppState {
   agents?: Agent[];
   /** A new token for another agent, until Settings closes. */
   agentToken?: string;
-  /** The MCP endpoint, and the agent open in Settings. */
+  /** The MCP endpoint, and the entry of agents open in Settings. */
   agentAddress: string;
-  agentItem?: Agent;
+  agentItem?: string;
   /** A backup waiting for a yes to replace the ledger. */
   backup?: File;
 }
