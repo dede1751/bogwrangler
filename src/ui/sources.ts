@@ -4,7 +4,7 @@ import { daysBetween, today } from "../core/dates";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
 import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
+import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText, unlinkIcon } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -96,7 +96,7 @@ export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files
       button("refresh", refreshIcon, "", "Refresh")}</div>`;
     const buttons = !isBank(source) || !banks ? "" : !banks.ready ? banks.callback ? '<button class="link-button" data-view="settings">Connect in Settings <span aria-hidden="true">›</span></button>' : ""
       : !login ? button("connect", "Connect", "primary-button")
-      : `${left ? refresh() : ""}${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${button("disconnect", "Disconnect", "danger-outline-button")}`;
+      : `${left ? refresh() : ""}${left <= 21 ? button("connect", "Log in again", left ? "" : "primary-button") : ""}${button("disconnect", unlinkIcon, "icon-button danger-outline-button", "Disconnect")}`;
     const note = !login ? "" : left ? `Login until ${login.validUntil.slice(0, 10)}` : updated;
     return `<div class="organize-detail"><div class="editor-heading organize-heading"><div><h2 id="source-title">${name}</h2>${note && `<small>${note}</small>`}</div>
       ${buttons && `<div class="source-actions">${buttons}</div>`}</div>
