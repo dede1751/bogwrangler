@@ -1,11 +1,11 @@
 import { isRecord, isSourceId, isTransactionKey, type Annotation, type Ledger, type PayeeDefault } from "./model";
 import { isDashboardLayouts, isWidgetOptions } from "./dashboard";
-import { isDate } from "./dates";
+import { isDate, transactionDate } from "./dates";
 import { accountIndex, allTransactions, editedKeys, transactionById } from "./ledger";
-import { addStatements, changes, collisions, isFormat, removeLastImport, type Blob, type RawAccount } from "./sources";
-import { isBusinessLocation, isNamed, validateRepayments } from "./people";
+import { addStatements, collisions, isFormat, removeLastImport, updates, type Blob, type RawAccount } from "./sources";
+import { isBusinessLocation, isNamed, transactionLabel, validateRepayments } from "./people";
 import { internalTransactionIds, isTransferRule } from "./transfers";
-import { annotationValidator, directions, isCategoryIcon, isDirection, isPerson, isSpendingGroup, permanentCategories, transactionDescriptionLimit } from "./categories";
+import { annotationValidator, assignedCategory, directions, isCategoryIcon, isDirection, isPerson, isSpendingGroup, permanentCategories, transactionDescriptionLimit } from "./categories";
 import { ecbCurrencies } from "./fx";
 import { recordSections } from "./memo";
 
@@ -96,10 +96,23 @@ export function previewImport(ledger: Ledger, blobs: Blob[]) {
   return { ledger: next, newTransactions: allTransactions(next).filter(({ id }) => !transactionById(ledger, id)) };
 }
 
-/** What imported blobs add and change, to look at before they are saved. */
+/**
+ * What imported blobs add and change, to look at before they are saved. Of the known payments they update, `changed`
+ * lists those whose category changes, or whose name or date a file contradicts, but no internal transfers.
+ */
 export function reviewImport(ledger: Ledger, blobs: Blob[]) {
-  const preview = previewImport(ledger, blobs), { sources } = preview.ledger;
-  return { ...preview, ...changes(ledger.sources, sources), twins: collisions(sources).length - collisions(ledger.sources).length };
+  const preview = previewImport(ledger, blobs), next = preview.ledger, { sources } = next;
+  const updated = updates(ledger.sources, sources), internal = internalTransactionIds(next);
+  const shown = (of: Ledger, id: string) => {
+    const transaction = transactionById(of, id)!;
+    return { name: transactionLabel(of, transaction), date: transactionDate(transaction), category: assignedCategory(of, transaction)?.name ?? "Uncategorized" };
+  };
+  const changed = updated.filter(({ id }) => !internal.has(id)).map(({ id, sameFormats }) => {
+    const was = shown(ledger, id), now = shown(next, id);
+    return { id, values: (["name", "date", "category"] as const).filter((field) => was[field] !== now[field] && (sameFormats || field === "category"))
+      .map((field) => ({ field, from: was[field], to: now[field] })) };
+  }).filter(({ values }) => values.length);
+  return { ...preview, updated: updated.length, changed, twins: collisions(sources).length - collisions(ledger.sources).length };
 }
 
 /** The ledger without its last import, which must still be the one that added the files in `shown`. Labels stay. */

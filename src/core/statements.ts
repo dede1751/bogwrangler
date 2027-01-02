@@ -40,19 +40,19 @@ export function statementPlan(ledger: Pick<Ledger, "sources">, source: SourceId,
   const current = quarterStart(today), end = shift(current, -1);
   const used = (from: string, to: string) => new Set(allTransactions(ledger).filter((t) => t.bookedOn >= from && t.bookedOn <= to).map((t) => t.accountId));
   const active = used(quarterStart(end), end), known = accounts.filter((id) => active.has(id));
-  // An export that prints no period ends at its last movement, so it is complete unless the bank reported a later one.
+  // Files are complete if nothing moved after them until the quarter's end, as they, a later file or the bank connection
+  // show. A PayPal export needs no such proof: it prints no period and ends at its last movement.
   const complete = (format: Format, account?: string) => {
-    const to = last(format, account);
-    return to >= end || format === "paypal-csv" && to >= quarterStart(end) && !allTransactions(ledger).some((t) => accounts.includes(t.accountId) && t.bookedOn > to && t.bookedOn <= end);
+    const to = last(format, account), of = account ? [account] : accounts, later = used(to && shift(to, 1), end);
+    return !of.some((id) => later.has(id)) &&
+      (format === "paypal-csv" && to >= quarterStart(end) || documents.some((d) => d.coverage.some((c) => of.includes(c.account) && c.to >= end)));
   };
-  // Nothing moved in a quarter that the statements or the bank connection cover, so there is nothing to import.
-  const quiet = !known.length && documents.some((d) => d.coverage.some((c) => accounts.includes(c.account) && c.to >= end));
-  const lacking = quiet ? [] : routine.perCurrency && known.length ? known.flatMap((id) => files.map(({ format }) => ({ format, id })))
+  const lacking = routine.perCurrency && known.length ? known.flatMap((id) => files.map(({ format }) => ({ format, id })))
     : files.map(({ format }) => ({ format, id: undefined }));
   const missing = lacking.filter(({ format, id }) => !complete(format, id));
   const oldest = missing.map(({ format, id }) => last(format, id)).sort()[0];
   const from = !missing.length ? current : oldest ? quarterStart(shift(oldest, 1)) : "", to = missing.length ? end : shift(advanceMonths(current, 3), -1);
-  const currencies = routine.perCurrency ? accounts.filter((id) => used(from, to).has(id)).map((id) => accountIndex(ledger).get(id)!.currency).sort() : [];
+  const currencies = routine.perCurrency ? accounts.filter((id) => used(from, to).has(id) && (!missing.length || files.some(({ format }) => !complete(format, id)))).map((id) => accountIndex(ledger).get(id)!.currency).sort() : [];
   return { every, from, to, due: missing.length > 0,
     files: routine.perCurrency ? [`${names.join(" and ")} for ${currencies.length ? currencies.join(" and ") : "each currency you used"}`] : names };
 }

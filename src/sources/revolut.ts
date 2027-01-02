@@ -70,7 +70,7 @@ export function revolutPdf(input: Input, lines: PdfLine[]) {
         balances.length = 1;
         if (to < generated) balances.push({ account: owner.id, date: to, amount: summary[3] });
       }
-    } else if (line.cells[0]?.text === "Account (Current Account)") summary = line.cells.slice(1).map((c) => minor(c.text));
+    } else if (/^Account \((Current Account|E-Money)\)$/.test(line.cells[0]?.text ?? "")) summary = line.cells.slice(1).map((c) => minor(c.text));
     // Page furniture: footers sit left of the description column, headers between it and the amounts.
     else if (x > 60 && x < 120 || x > 180 && x < 330 || /^(Date|Start date) Description|^[A-Z]{3} Statement$|^Generated on|^Revolut Bank UAB$|^©/.test(line.text)) open = undefined;
     else if (completed && x < 60 && /^[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(line.cells[0].text)) movements.push(open = { line, details: [] });

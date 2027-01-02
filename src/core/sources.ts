@@ -16,7 +16,7 @@ export interface RawAccount {
   kind: "current" | "card" | "wallet";
   identifiers: string[]; // the IBANs, account and card numbers a document prints
 }
-interface RawDocument {
+export interface RawDocument {
   id: string; // SHA-256 of the file
   format: Format;
   filename: string; // what the parser names it: source, kind of statement and period
@@ -30,6 +30,8 @@ interface RawDocument {
 export type DocumentHeader = Omit<RawDocument, "accounts" | "observations" | "balances">;
 /** Whether a document holds what a bank connection fetched instead of a file. It has no end: each fetch adds to it. */
 export const isFeed = ({ format }: { format: Format }) => format.endsWith("-api");
+/** The error for a file without movements, which is fine to skip. */
+export const noMovements = "This file lists no movements, so there is nothing to import";
 export interface Seen { document: string; position: string }
 
 /**
@@ -120,7 +122,7 @@ const nested = new Set(["dates", "merchant", "counterparty", "ids", "extra"]);
 const union = <T>(a: T[] = [], b: T[] = []) =>
   [...new Map([...a, ...b].map((item) => [JSON.stringify(item), item]))].sort(([x], [y]) => x.localeCompare(y)).map(([, item]) => item);
 
-export type FieldValue = string | number | Money | string[];
+type FieldValue = string | number | Money | string[];
 
 function* fields(report: Movement): IterableIterator<[string, FieldValue]> {
   for (const [field, value] of Object.entries(report)) {
@@ -297,23 +299,17 @@ export function balances(blob: Blob) {
   return result;
 }
 
-/** Fields gained or changed on movements the ledger already knew. */
-export function changes(before: Blob, after: Blob) {
-  const old = new Map(entries(before).map((e) => [e.entry, new Map(fields(e))]));
-  const enriched: { entry: Entry; fields: string[] }[] = [], changed: { entry: Entry; field: string; from: FieldValue; to: FieldValue }[] = [];
-  for (const entry of entries(after)) {
-    const was = old.get(entry.entry);
-    if (!was) continue;
-    const gained: string[] = [];
-    for (const [field, to] of fields(entry)) {
-      const from = was.get(field);
-      if (from === to || typeof to === "object" && JSON.stringify(from) === JSON.stringify(to)) continue;
-      if (from === undefined || field.startsWith("dates.") && String(to).startsWith(String(from))) gained.push(field);
-      else changed.push({ entry, field, from, to });
-    }
-    if (gained.length) enriched.push({ entry, fields: gained });
-  }
-  return { enriched, changed };
+/**
+ * Movements the ledger already knew that files say something new about, and whether only formats that listed them
+ * before do. Another format words the same movement differently, so its words contradict nothing.
+ */
+export function updates(before: Blob, after: Blob) {
+  const old = new Map(entries(before).map((e) => [e.entry, e]));
+  return entries(after).flatMap((entry) => {
+    const was = old.get(entry.entry), values = new Map(was && fields(was));
+    if (!was || [...fields(entry)].every(([field, value]) => JSON.stringify(values.get(field)) === JSON.stringify(value))) return [];
+    return [{ id: entry.entry, sameFormats: entry.formats.every((format) => was.formats.includes(format)) }];
+  });
 }
 
 // The same movement in two documents of one format is expected only where their periods overlap.

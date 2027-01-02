@@ -9,7 +9,7 @@ import { saveCategory } from "../src/core/categories";
 import { widgetTitles } from "../src/core/dashboard";
 import { periodPicker, yearMenu } from "../src/ui/period";
 import { linkDialog } from "../src/ui/links";
-import { savePerson } from "../src/core/people";
+import { saveBusiness, savePerson } from "../src/core/people";
 import { monthPeriod } from "../src/core/period";
 import { activityTransactions, renderApp as renderView, type AppState } from "../src/ui/view";
 import { blob, ledger as makeLedger, movement, rows, statement, town, withPlaces } from "./fixtures";
@@ -35,6 +35,7 @@ const state: AppState = {
   importDraft: {},
   files: [],
   importMessages: [],
+  emptyFiles: [],
 };
 test("Sankey shows cash flow without the hidden transfers", () => {
   const receipt = { ...movement("receipt", "bank", 1500, "CHF", "payment"), counterparty: '<Employer & "Co">' };
@@ -370,20 +371,36 @@ test("import review shows on every page with only the new transactions, and a fi
   assert.match(asking, /<dialog[\s\S]*Undo last import\?[\s\S]*this file and the payments only it has[\s\S]*&lt;new&gt;\.csv[\s\S]*old\.csv[\s\S]*Undo import</);
 });
 
-test("import review shows changed amounts in their own currencies and masks statement lines", () => {
+test("import review keeps skipped files apart from errors", () => {
   const failed = renderApp({ ...state, importMessages: ["Unrecognized statement"] });
   assert.match(failed, /Unrecognized statement/);
-  assert.doesNotMatch(failed, /Save import|0 new transactions/);
-  const file = (month: string, currency: string, minor: number) => statement(month, [{
-    ...movement("shop", "account", -100), originalAmount: { currency, minor }, description: `Store\nBill <${minor}>\nPaid`,
-  }], { month });
-  const app = { ...state, ledger: makeLedger([file("2026-01", "EUR", -321)]), pending: [blob(file("2026-02", "CHF", -412))] };
-  const review = renderApp(app);
-  assert.match(review, /−€3\.21 → −CHF\s4\.12/);
-  assert.match(review, /Bill &lt;-321&gt;, Paid → Bill &lt;-412&gt;, Paid/);
-  const hidden = renderApp({ ...app, hideAmounts: true });
-  assert.match(hidden, /Bill &lt;-•••&gt;, Paid/);
-  assert.doesNotMatch(hidden, /3\.21|4\.12|NaN/);
+  assert.doesNotMatch(failed, /Save import|No new transactions/);
+  const skipped = renderApp({ ...state, emptyFiles: ["empty.csv"] });
+  assert.match(skipped, /empty\.csv<small>No movements, so it is skipped<\/small>/);
+  assert.doesNotMatch(skipped, /class="error"|Save import/);
+});
+
+test("import review lists a known payment only if its category changes, or a file contradicts its name or date", () => {
+  const file = (month: string, counterparty: string, more = {}) => statement(month, [{ ...movement("shop", "account", -100, "CHF", "payment"), counterparty, ...more }], { month });
+  const data = makeLedger([file("2026-01", "Corner Shop")]);
+  const review = (file: Parameters<typeof blob>[0], ledger = data, format?: "revolut-pdf", hideAmounts = false) => {
+    const pending = blob(file);
+    if (format) pending.documents[file.id].format = format;
+    return renderApp({ ...state, ledger, pending: [pending], hideAmounts }).split("Import review")[1].split("save-import")[0];
+  };
+  const renamed = file("2026-02", "Shop <4.12>", { paidOn: "2026-01-03" });
+  assert.match(review(renamed), /1 transaction you already have gets updated details\.[\s\S]*Changes/);
+  assert.match(review(renamed), /Name: Corner Shop → Shop &lt;4\.12&gt;<\/small><small>Date: 2026-01-05 → 2026-01-03/);
+  assert.doesNotMatch(review(renamed, data, undefined, true), /4\.12/);
+  // The bank's own fields change, but nothing that the user sees.
+  assert.doesNotMatch(review(file("2026-02", "Corner Shop", { balanceAfter: { minor: 900, currency: "CHF" } })), /Changes/);
+  // Another format names the shop its own way. That counts only if the shop's category no longer applies.
+  assert.doesNotMatch(review(renamed, data, "revolut-pdf"), /Changes/);
+  const [{ payees }, shop] = saveBusiness(data, "Corner Shop");
+  const saved = { ...data, payees: { [shop]: { ...payees[shop], expense: { category: "expense:groceries", cadence: "once" as const } } } };
+  const moved = review(file("2026-02", "Another Shop"), saved, "revolut-pdf");
+  assert.match(moved, /Category: Groceries \/ supermarket → Uncategorized/);
+  assert.doesNotMatch(moved, /Name: /);
 });
 
 test("unconfirmed PayPal funding says no bank payment was found, and keeps its details open across renders", () => {
@@ -397,8 +414,7 @@ test("import review reports details known movements gain, and Sources offers to 
   const later = blob(statement("later", [{ ...movement("shop", "account", -100, "CHF", "payment"), bookedOn: "2026-01-15", paidOn: "2026-01-14" }]));
   later.documents.later.generated = "2026-02-15";
   const review = renderApp({ ...state, view: "activity", ledger: makeLedger([live]), pending: [later] });
-  assert.match(review, /0 new transactions\./);
-  assert.match(review, /1 known movement: time paid \(1\)\./);
+  assert.match(review, /No new transactions\. 1 transaction you already have gets updated details\./);
 
   const other = blob(statement("other", [{ ...movement("shop-2", "account", -100, "CHF", "payment"), bookedOn: "2026-01-16" }]));
   other.documents.other.format = "revolut-pdf";

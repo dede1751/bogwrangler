@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addStatements, changes, collisions, coverageGaps, documentBlob, entries, matchFeed, merge, removeLastImport, type Format, type Observation } from "../src/core/sources";
+import { addStatements, collisions, coverageGaps, documentBlob, entries, matchFeed, merge, removeLastImport, updates, type Format, type Observation } from "../src/core/sources";
 import { allTransactions, balanceOn, joinMovements, removeOrphanedEdits, sourceIssues } from "../src/core/ledger";
 import { emptyLedger, type Ledger } from "../src/core/model";
 
@@ -32,14 +32,13 @@ test("a later export and a quarterly give one payment, field by field and in any
   assert.deepEqual([live.category, live.description, live.merchant?.town], ["Altre uscite", "Bar Centrale Roma Pagamento", "Roma"]);
   assert.deepEqual(live.seen.map((s) => s.document), ["february", "january"]);
 
-  const update = changes(merge(january), merge(january, february));
-  assert.deepEqual(update.enriched.map((e) => e.fields), [["merchant.name", "merchant.town"]]);
-  assert.deepEqual(update.changed.map(({ field, from, to }) => [field, from, to]), [["description", "Bar Centrale Roma", "Bar Centrale Roma Pagamento"]]);
+  assert.deepEqual(updates(merge(january), merge(january, february)), [{ id: "a", sameFormats: true }]);
+  assert.deepEqual(updates(merge(january), merge(january)), []);
 
   const payment = entries(merged).find((e) => e.entry === "a")!;
   assert.deepEqual(payment.formats, ["intesa-pdf", "intesa-xlsx"]);
   assert.deepEqual([payment.description, payment.dates.started, payment.merchant?.town], ["Pagamento effettuato con carta", "2026-01-03T15:45", "Roma"]);
-  assert.deepEqual(changes(merge(january, february), merged).enriched[0].fields, ["dates.booked", "dates.started"]);
+  assert.deepEqual(updates(merge(january, february), merged), [{ id: "a", sameFormats: false }]);
 });
 
 test("a field the newest report lacks comes from the newer of the older reports", () => {

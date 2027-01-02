@@ -123,7 +123,9 @@ from the least to the most preferred (`ranked`), and the last value of each fiel
 | two formats give one movement different IDs | both stay and are reported as a gap; the user can join them, which adds an alias | `joinMovements` |
 
 Before anything is saved, the import review shows what the files add. It lists new
-payments, details that known payments gained, and values a newer file replaces (`changes`). Labels the user drafts there give way to labels saved meanwhile
+payments, how many known ones get updated details (`updates`), and the known ones that look different after it
+(`reviewImport`). A new category is always listed. A new name or date is listed only if all the payment's formats
+listed it before: each format words a payment its own way, and hundreds of rows would say so. Labels the user drafts there give way to labels saved meanwhile
 (`applyImportDraft`).
 
 **Undo.** `sources.imports` lists the last five imports: the files each added, and the files and feed
@@ -153,6 +155,8 @@ are imported; `statementPlan` works out the next days to export.
 
 - A quarter is complete when **every** file reaches its last day; for Revolut, in
   each currency that was used.
+- A file that ends earlier is also complete if nothing moved after it, and a later file or
+  the bank feed covers the rest of the quarter. So a currency you stopped using is never due.
 - PayPal's CSV prints no period and ends at its last payment. It counts as
   complete unless the bank feed has a later one.
 - UBS is due a month after the last day of its account CSV.

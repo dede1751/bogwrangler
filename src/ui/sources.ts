@@ -1,10 +1,10 @@
 import { daysLeft, isBank, type BankStatus } from "../core/banks";
-import { accountIndex, allTransactions, latestBalances, sourceIssues } from "../core/ledger";
+import { accountIndex, latestBalances, sourceIssues } from "../core/ledger";
 import { daysBetween, today } from "../core/dates";
 import { sourceLabels, type Ledger, type SourceId } from "../core/model";
-import { isFeed, reportDate, type Entry, type Format } from "../core/sources";
+import { bookedDate, isFeed, reportDate, type Entry, type Format, type RawDocument } from "../core/sources";
 import { statementPlan } from "../core/statements";
-import { amountLabel, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
+import { amountLabel, capitalized, confirmDialog, detailDialog, empty, escape, icon, moneyLabel, plural, refreshIcon, sectionHeading, statementText } from "./html";
 
 const formatLabels: Record<Format, string> = {
   "revolut-csv": "Revolut CSV", "revolut-pdf": "Revolut PDF", "intesa-xlsx": "Intesa running export", "intesa-pdf": "Intesa quarterly statement",
@@ -43,39 +43,39 @@ function attention(ledger: Ledger) {
 }
 
 /**
- * A bank's imported files, newest first; formats of the same statement share a row. A Revolut PDF leaves out the part of
- * its period without movements, so a file also joins one of another format that covers more days, if nothing moved on those.
+ * Files as list rows, newest first; formats of the same statement share a row. A Revolut PDF leaves out the part of its
+ * period without movements, so a file also joins one of another format that covers more days, if that lists nothing on those.
  */
-function statementRows(ledger: Ledger, source: SourceId, stored: Set<string>) {
-  type Row = { title: string; from: string; to: string; files: Map<string, string> };
-  const rows: Row[] = [], files: (Omit<Row, "files"> & { account: string; extension: string; link: string })[] = [];
-  for (const document of Object.values(ledger.sources.documents)) {
-    const [first] = document.coverage;
-    if (isFeed(document) || !first || accountIndex(ledger).get(first.account)!.source !== source) continue;
-    // The name reads "Revolut CHF 2026-01-01 to 2026-03-31.csv", and the page already says which bank.
-    const [, title, from, to, extension] = /^\S+ (.+) (\S+) to (\S+)\.(\w+)$/.exec(document.filename) ?? ["", document.filename, first.from, first.to, "file"];
-    files.push({ title: title[0].toUpperCase() + title.slice(1), from, to, account: first.account, extension, link: stored.has(document.id)
-      ? `<a class="file-link" href="/api/files/${escape(document.id)}" download="${escape(document.filename)}" aria-label="Download ${escape(document.filename)}">${extension.toUpperCase()}</a>`
-      : `<span class="file-link" title="Original file not saved">${extension.toUpperCase()}</span>` });
-  }
+export function statementRows(documents: RawDocument[], fileLink: (document: RawDocument, extension: string) => string, name = (title: string) => title) {
+  type Row = { title: string; from: string; to: string; days: string[]; files: Map<string, string> };
+  const rows: Row[] = [], files = documents.map((document) => {
+    // The name reads "Revolut CHF 2026-01-01 to 2026-03-31.csv".
+    const [, title, extension] = /^(.+?)(?: \S+ to \S+)?\.(\w+)$/.exec(document.filename) ?? ["", document.filename, "file"];
+    return { title, extension, link: fileLink(document, extension.toUpperCase()), days: document.observations.map(bookedDate),
+      from: document.coverage.map(({ from }) => from).sort()[0], to: document.coverage.map(({ to }) => to).sort().at(-1)! };
+  });
   // The longest periods first, so the row added last that fits a file is the closest one.
   files.sort((a, b) => daysBetween(b.from, b.to) - daysBetween(a.from, a.to) || a.extension.localeCompare(b.extension));
-  for (const { title, from, to, account, extension, link } of files) {
-    const quiet = (row: Row) => !allTransactions(ledger).some((t) => t.accountId === account &&
-      (t.bookedOn >= row.from && t.bookedOn < from || t.bookedOn > to && t.bookedOn <= row.to));
-    let row = rows.find((row) => row.title === title && !row.files.has(extension) && row.from <= from && row.to >= to && quiet(row));
-    if (!row) rows.unshift(row = { title, from, to, files: new Map() });
+  for (const { title, from, to, days, extension, link } of files) {
+    let row = rows.find((row) => row.title === title && !row.files.has(extension) && row.from <= from && row.to >= to && row.days.every((day) => day >= from && day <= to));
+    if (!row) rows.unshift(row = { title, from, to, days, files: new Map() });
     row.files.set(extension, link);
   }
   return rows.sort((a, b) => b.to.localeCompare(a.to) || a.title.localeCompare(b.title))
-    .map(({ title, from, to, files }) => `<li><div>${escape(title)}<small>${from} to ${to}</small></div><span class="file-links">${[...files].sort().map(([, link]) => link).join("")}</span></li>`);
+    .map(({ title, from, to, files }) => `<li><div>${escape(name(title))}<small>${from} to ${to}</small></div><span class="file-links">${[...files].sort().map(([, link]) => link).join("")}</span></li>`);
 }
 
 /** Where the ledger's payments come from: a list of banks beside the selected one's connection and statements. */
 export function sourcesPage(ledger: Ledger, banks: BankStatus | undefined, files: string[], unlabelled: number, selection = "", compact = false, day = today()) {
   const stored = new Set(files), problems = attention(ledger);
+  const download = ({ id, filename }: RawDocument, extension: string) => stored.has(id)
+    ? `<a class="file-link" href="/api/files/${escape(id)}" download="${escape(filename)}" aria-label="Download ${escape(filename)}">${extension}</a>`
+    : `<span class="file-link" title="Original file not saved">${extension}</span>`;
+  // The page already says which bank.
+  const withoutBank = (title: string) => capitalized(title.replace(/^\S+ /, ""));
   const items = (Object.keys(sourceLabels) as SourceId[]).map((source) => {
-    const plan = statementPlan(ledger, source, day), rows = statementRows(ledger, source, stored);
+    const plan = statementPlan(ledger, source, day), rows = statementRows(Object.values(ledger.sources.documents).filter((document) => !isFeed(document) &&
+      document.coverage.length && accountIndex(ledger).get(document.coverage[0].account)!.source === source), download, withoutBank);
     const login = isBank(source) ? banks?.logins[source] : undefined, left = login ? daysLeft(login) : 0;
     const balances = latestBalances(ledger).filter(({ accountId }) => accountIndex(ledger).get(accountId)!.source === source);
     const nonzero = balances.filter(({ amount }) => amount.minor);
