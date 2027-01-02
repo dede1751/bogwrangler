@@ -27,7 +27,10 @@ What isn't obvious from the parsers. Rows shown here are invented.
   position (`text(line, 330, 410)` is money out, `410, 500` money in). If Revolut
   moves its columns, expect `Unread line at <page>:<row>` or `Unexpected currency at`.
 - The sections Reverted and Pending are skipped; `Account transactions` repeats
-  when Revolut moved the user between countries.
+  when Revolut moved the user between countries. The balance summary then names the new account
+  `Account (E-Money)` instead of `Account (Current Account)`.
+- **After a move, an export starts at the move.** Older payments are only in the files from before it.
+- A CSV without movements doesn't say its currency, so the import review skips it.
 - **The closing balance trap.** A PDF made on its last day closes at that moment,
   not at midnight. The parser doesn't store that balance. Storing it would make
   every later payment of that day show up as a balance mismatch.

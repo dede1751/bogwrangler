@@ -420,7 +420,7 @@ td {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
-tr:last-child td, :is(.import-row, .connection-row, .organize-payments > li):last-child { border-bottom: 0; }
+tr:last-child td, :is(.connection-row, .organize-payments > li):last-child { border-bottom: 0; }
 th {
   background: var(--surface-soft);
   color: var(--muted);
@@ -575,11 +575,6 @@ main a { color: var(--accent); }
 .source-issues li > button { display: block; margin-top: 6px; }
 .transfer-rules { margin-top: 24px; }
 .transfer-rules .organize-form { margin-top: 14px; }
-.import-row {
-  border-bottom: 1px solid var(--border);
-  padding: 12px 0;
-  overflow-wrap: anywhere;
-}
 .notice {
   margin: 0 0 12px;
   padding: 10px 12px;

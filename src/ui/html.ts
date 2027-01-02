@@ -3,6 +3,7 @@ import { transactionDate } from "../core/dates";
 import { format } from "../core/money";
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+export const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 /** A bar length from 0 to 1 by square root, so one large amount does not shrink every other bar to nothing. */
 export const rootShare = (minor: number, max: number) => max > 0 ? Math.sqrt(Math.abs(minor) / max) : 0;
 let hidden = false;

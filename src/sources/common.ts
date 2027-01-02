@@ -1,5 +1,5 @@
 import { unzipSync, strFromU8 } from "fflate";
-import type { DocumentHeader, Format, Observation, RawAccount } from "../core/sources";
+import { noMovements, type DocumentHeader, type Format, type Observation, type RawAccount } from "../core/sources";
 
 /** A file to parse. */
 export interface Input { filename: string; bytes: Uint8Array<ArrayBuffer>; id: string }
@@ -56,7 +56,7 @@ export const rawAccount = (institution: RawAccount["institution"], product: stri
 
 /** A document named after its bank, kind and the days it covers, such as "UBS card 2026-09-01 to 2026-09-30.csv". */
 export function document(input: Input, format: Format, title: string, generated: string, coverage: DocumentHeader["coverage"]): DocumentHeader {
-  if (!coverage.length) throw new Error("This file lists no movements, so there is nothing to import");
+  if (!coverage.length) throw new Error(noMovements);
   const from = coverage.map((c) => c.from).sort()[0], to = coverage.map((c) => c.to).sort().at(-1);
   return { id: input.id, format, filename: `${title} ${from} to ${to}.${/pdf|xlsx|csv/.exec(format)![0]}`, generated, coverage };
 }

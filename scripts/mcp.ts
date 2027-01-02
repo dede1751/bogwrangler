@@ -14,9 +14,9 @@ import { sourceLabels, type Ledger, type SourceId } from "../src/core/model";
 import { ensureTrip, labelPayment, removePayee, removePlace, removeTrip, renameTrip, savePayeeDefaults, savePlace } from "../src/core/organize";
 import { removeRepayment, saveBusiness, savePerson, setPayee } from "../src/core/people";
 import { placeLevels, type PlaceLevel } from "../src/core/places";
-import type { Blob, FieldValue } from "../src/core/sources";
+import type { Blob } from "../src/core/sources";
 import { addTransferRule, decideTransfer, removeTransferRule } from "../src/core/transfers";
-import { breakdownGroups, itemKinds, items, major, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
+import { breakdownGroups, itemKinds, items, overview, paymentDetails, paymentOf, payments, report, reports, searchPayments, shown, sourcesStatus, sqlSchema, sqlTables, transfers } from "./agent-data";
 import { runSql } from "./agent-sql";
 import type { Banks } from "./banks";
 import { agentCalls } from "./metrics";
@@ -318,15 +318,14 @@ payments holds one row per payment. amount_minor and linked_minor are in the row
       return { import: id, upload: `curl --fail-with-body -T "<file>" "${origin}${uploadPath}${id}/"`, next: "Upload each file, then call review_import. The address works for an hour." };
     });
     const importId = z.string().describe("The ID start_import returned");
-    read("review_import", "Shows what the uploaded files add before saving: new payments, values that differ from earlier files, and possible duplicates.",
+    read("review_import", "Shows what the uploaded files add before saving: new payments, how many known ones get updated details, those whose name, date or category changes, and possible duplicates.",
       { import: importId, currency, limit: z.int().min(1).max(500).default(100), offset: z.int().min(0).default(0) }, async ({ import: key, currency, limit, offset }) => {
         const blobs = pending(key).statements.map(({ blob }) => blob), preview = reviewImport(access.ledger(), blobs);
         const next = await access.loadRates(labelImport(preview.ledger)), added = new Set(preview.newTransactions.map(({ id }) => id));
-        const { enriched, changed, twins } = preview, rows = payments(next).filter(({ id }) => added.has(id));
-        const value = (v: FieldValue) => typeof v === "number" ? major(v) : v;
+        const { updated, changed, twins } = preview, rows = payments(next).filter(({ id }) => added.has(id));
         return {
-          files: blobs.flatMap(({ documents }) => Object.values(documents).map(({ filename }) => filename)), new_payments: rows.length, payments_with_added_details: enriched.length,
-          changed_values: changed.map(({ entry, field, from, to }) => ({ payment: entry.entry, field, from: value(from), to: value(to) })),
+          files: blobs.flatMap(({ documents }) => Object.values(documents).map(({ filename }) => filename)), new_payments: rows.length, updated_payments: updated,
+          changed_payments: changed.map(({ id, values }) => ({ payment: id, values })),
           possible_duplicates: twins, payments: rows.slice(offset, offset + limit).map((p) => shown(p, currency)),
         };
       });

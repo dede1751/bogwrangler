@@ -1,7 +1,7 @@
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { sourceLabels, type Direction, type Ledger, type SourceId, type Transaction } from "../core/model";
-import { isFeed, reportDate, type Blob, type FieldValue } from "../core/sources";
-import { accountIndex, accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
+import { isFeed, type Blob } from "../core/sources";
+import { accountName, allTransactions, recentTransactions, coverage, inSource, isPayPalFunding, latestDate, transactionById } from "../core/ledger";
 import { confirmedTransactionIds, internalTransactionIds, ledgerTransfers, ruleTransfers } from "../core/transfers";
 import { applyImportDraft, reviewImport, type ImportDraft } from "../core/ledger-state";
 import { cashFlows, groupSmallParties, topPayees, type FlowLink } from "../core/flows";
@@ -16,12 +16,12 @@ import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
 import { monthRange, today, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
-import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
+import { amountLabel, bookingDateNote, capitalized, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
 import { periodPicker } from "./period";
 import { sankey } from "./sankey";
 import type { Agent } from "../core/agents";
 import { settingsDialog, settingsPage, type AgentCommand } from "./settings";
-import { sourcesPage, undoDialog, undoLastImport } from "./sources";
+import { sourcesPage, statementRows, undoDialog, undoLastImport } from "./sources";
 import { allCategories, categoryIndex, categories, assignedCategory, directionOf, hasHolidayLabel, payeeFor, reportedOn, resolveAnnotation } from "../core/categories";
 import { annotationDialog, transactionDetails, annotationToggle, categoryOptions, editorButton } from "./annotations";
 import { organizeDelete, organizePage, type OrganizeSelection } from "./organize";
@@ -68,6 +68,7 @@ export interface AppState {
   /** The bank selected on the Sources page. */
   sourceItem?: string;
   importMessages: string[];
+  emptyFiles: string[]; // picked files without movements
   importDraft: ImportDraft;
   importPage?: number;
   importQuery?: string;
@@ -159,9 +160,12 @@ export function renderApp(state: AppState, logo: string): string {
   }
 
   function imports() {
-    if (!state.pending.length && !state.importMessages.length) return "";
+    const files = [...statementRows(state.pending.flatMap(({ documents }) => Object.values(documents)), (_, extension) => `<span class="file-link">${extension}</span>`),
+      ...state.emptyFiles.map((name) => `<li><div>${escape(name)}<small>No movements, so it is skipped</small></div></li>`)];
+    if (!files.length && !state.importMessages.length) return "";
     const heading = `${sectionHeading("Import review", '<button id="dismiss">Discard import</button>')}
-      ${state.importMessages.map((message) => `<p class="error">${escape(message)}</p>`).join("")}`;
+      ${state.importMessages.map((message) => `<p class="error">${escape(message)}</p>`).join("")}
+      ${files.length ? `<ul class="organize-payments statement-list">${files.join("")}</ul>` : ""}`;
     if (!state.pending.length) return `<section>${heading}</section>`;
     let preview: ReturnType<typeof importEntries>;
     let importInternal: Set<string>;
@@ -172,25 +176,23 @@ export function renderApp(state: AppState, logo: string): string {
       return `<section>${heading}<p class="error">${escape(errorMessage(error))}</p>
         <button id="save-import" class="primary-button" disabled>Save import</button></section>`;
     }
-    const { ledger: merged, newTransactions, enriched, changed, twins } = preview;
-    const gained = new Map<string, number>();
-    for (const { fields } of enriched) for (const field of fields) gained.set(field, (gained.get(field) ?? 0) + 1);
+    const { ledger: merged, newTransactions, updated, changed, twins } = preview;
     const { ledger: draft } = applyImportDraft(merged, state.importDraft);
     const query = fold((state.importQuery ?? "").trim());
     const rows = !query ? newTransactions : newTransactions.filter((transaction) =>
       matchesQuery(transaction, query, transactionLabel(draft, transaction)),
     );
     const { shown, buttons } = paginate(rows, state.importPage, "importPage", 25);
-    const changedValue = (account: string, value: FieldValue) => typeof value === "number" ? moneyLabel(value, accountIndex(merged).get(account)!.currency)
-      : typeof value === "string" ? statementText(value) : Array.isArray(value) ? statementText(value.join(", ")) : amountLabel(value);
     const editing = state.linking ? undefined : newTransactions.find(({ id }) => id === state.editing);
     return `<section>${heading}
-      ${state.pending.flatMap((blob) => Object.values(blob.documents)).map((document) => `<div class="import-row"><strong>${escape(document.filename)}</strong>
-        <small>${span(document.coverage)}</small></div>`).join("")}
-      <p>${plural(newTransactions.length, "new transaction")}.</p>
-      ${enriched.length ? `<p>Details added to ${plural(enriched.length, "known movement")}: ${[...gained].map(([field, count]) => `${fieldName(field)} (${count})`).join(", ")}.</p>` : ""}
-      ${changed.length ? `<p>${plural(changed.length, "value")} changed since earlier files. The newer file is kept:</p>
-        <ul>${changed.slice(0, 5).map(({ entry, field, from, to }) => `<li>${reportDate(entry)} ${statementText(entry.description)}: ${fieldName(field)} ${changedValue(entry.account, from)} → ${changedValue(entry.account, to)}</li>`).join("")}</ul>
+      <p>${newTransactions.length ? plural(newTransactions.length, "new transaction") : "No new transactions"}.${
+        updated ? ` ${plural(updated, "transaction")} you already have ${updated === 1 ? "gets" : "get"} updated details.` : ""}</p>
+      ${changed.length ? `<h3 class="section-label">Changes</h3>
+        <ul class="organize-payments statement-list">${changed.slice(0, 5).map(({ id, values }) => {
+          const transaction = transactionById(merged, id)!;
+          return `<li><div>${statementText(transactionLabel(draft, transaction))}<small>${displayedDate(transaction)}</small>${values.map(({ field, from, to }) =>
+            `<small>${capitalized(field)}: ${statementText(from)} → ${statementText(to)}</small>`).join("")}</div><span>${amountLabel(transaction.amount)}</span></li>`;
+        }).join("")}</ul>
         ${changed.length > 5 ? `<p>and ${changed.length - 5} more.</p>` : ""}` : ""}
       ${twins ? `<p class="error">After saving, check ${plural(twins, "movement")} on the Sources page: found in two files of one format that cover different days.</p>` : ""}
       <button id="save-import" class="primary-button">Save import</button>
@@ -566,15 +568,6 @@ function paginate<T>(rows: T[], selected = 0, list: "page" | "importPage" | "flo
   return { shown: rows.slice(page * size, (page + 1) * size), buttons: pages <= 1 ? ""
     : `<div class="pagination">${button("Previous", page - 1)}<span>Page ${page + 1} of ${pages}</span>${button("Next", page + 1)}</div>` };
 }
-
-/** The days coverage ranges span, which can differ by account within one file. */
-const span = (ranges: { from: string; to: string }[]) => ranges.length
-  ? `${ranges.map(({ from }) => from).sort()[0]} to ${ranges.map(({ to }) => to).sort().at(-1)}` : "No movements";
-const fieldNames: Record<string, string> = { booked: "booking date", started: "time paid", value: "value date", completed: "completion time", balanceAfter: "balance" };
-const fieldName = (field: string) => {
-  const name = field.split(".").at(-1)!;
-  return escape(fieldNames[name] ?? name.replace(/([A-Z])/g, " $1").toLowerCase());
-};
 
 const previews = new WeakMap<Ledger, WeakMap<Blob[], ReturnType<typeof reviewImport>>>();
 export function importEntries({ ledger, pending }: AppState) {

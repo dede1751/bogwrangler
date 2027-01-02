@@ -32,6 +32,16 @@ test("Revolut needs both files for each currency used in the quarter that ended"
   assert.deepEqual([due, from], [false, "2027-01-01"]);
 });
 
+test("a currency without movements since its last files needs no new ones, once something covers the rest of the quarter", () => {
+  const files = [file("revolut-csv", chf, "2026-07-01", "2026-12-20", ["2026-11-02"]), file("revolut-pdf", chf, "2026-07-01", "2026-12-20", [])];
+  const due = (...more: Blob[]) => statementPlan(withFiles(...files, ...more), "revolut", "2027-01-05")!.due;
+  assert.equal(due(), true);
+  assert.equal(due(file("revolut-api", chf, "2026-12-21", "2027-01-04", [])), false);
+  const euro = file("revolut-api", "revolut:current:EUR", "2026-10-01", "2027-01-04", ["2026-12-28"]);
+  assert.deepEqual(statementPlan(withFiles(...files, euro, file("revolut-api", chf, "2026-12-21", "2027-01-04", [])), "revolut", "2027-01-05")!.files, ["CSV and PDF for EUR"]);
+  assert.equal(due(file("revolut-api", usd, "2026-12-21", "2027-01-04", [])), true, "another currency says nothing about this one");
+});
+
 test("a PayPal export ends at its last payment, so it is complete unless the bank connection has a later one", () => {
   const csv = file("paypal-csv", wallet, "2026-10-05", "2026-12-15", ["2026-12-15"]);
   assert.equal(statementPlan(withFiles(csv), "paypal", "2027-01-05")!.due, false);
@@ -48,8 +58,8 @@ test("UBS is due a month after its last account export, and a bank without a rou
 
 test("a Revolut PDF shares its CSV's row though it leaves out the days without movements", () => {
   const sek = "revolut:current:SEK";
-  const page = (from: string, to: string) => {
-    const data = withFiles(file("revolut-csv", sek, "2024-01-01", "2026-11-30", ["2026-05-10"]), file("revolut-pdf", sek, from, to, []),
+  const page = (from: string, to: string, ...more: Blob[]) => {
+    const data = withFiles(...more, file("revolut-csv", sek, "2024-01-01", "2026-11-30", ["2026-05-10"]), file("revolut-pdf", sek, from, to, []),
       file("revolut-csv", chf, "2026-01-01", "2026-12-20", []), file("revolut-pdf", chf, "2026-01-01", "2026-12-20", []));
     for (const document of Object.values(data.sources.documents)) {
       const [{ account, from, to }] = document.coverage;
@@ -63,6 +73,9 @@ test("a Revolut PDF shares its CSV's row though it leaves out the days without m
   assert.deepEqual(page("2026-01-31", "2026-11-30"), [both, ["SEK", "2024-01-01 to 2026-11-30", "CSV PDF"]]);
   // A PDF that misses a day with a payment is another statement.
   assert.deepEqual(page("2026-08-01", "2026-11-30").length, 3);
+  // A payment that only an older file lists doesn't keep a CSV and its PDF apart.
+  const older = file("revolut-csv", sek, "2024-01-01", "2024-02-20", ["2024-02-10"]);
+  assert.deepEqual(page("2026-01-31", "2026-11-30", older).slice(0, 2), [both, ["SEK", "2024-01-01 to 2026-11-30", "CSV PDF"]]);
 });
 
 test("the Sources page marks what is due, and offers the files it kept for download", () => {

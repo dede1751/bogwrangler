@@ -10,6 +10,7 @@ import { withRates } from "./core/fx";
 import { connectCommand, type Agent } from "./core/agents";
 import { bankReturn } from "./core/banks";
 import { emptyLedger, isSourceId, type Ledger, type Transaction } from "./core/model";
+import { noMovements } from "./core/sources";
 import { bankAction, loadAgents, loadBanks, loadFileIds, loadLedger, newAgentToken, readStatement, restoreBackup, saveImport, signedInUser, signOut, updateLedger } from "./core/storage";
 import { replaceToken, restoreLedger } from "./ui/settings";
 import { undoLastImport } from "./ui/sources";
@@ -18,7 +19,7 @@ import { allTransactions, recentTransactions, joinMovements, removeOrphanedEdits
 import { addTransferRule, decideTransfer, removeTransferRule } from "./core/transfers";
 import { isLinkType, linkPayments, linkTrip, suggestedLinkType } from "./core/links";
 import { typeNames } from "./ui/links";
-import { plural } from "./ui/html";
+import { capitalized, plural } from "./ui/html";
 import { mountSunburst } from "./ui/insights";
 import { attachMap, mountMap } from "./ui/places";
 import { today, transactionDate } from "./core/dates";
@@ -74,6 +75,7 @@ const state: AppState = {
   importDraft: {},
   files: [],
   importMessages: [],
+  emptyFiles: [],
 };
 
 // A tab keeps its page and filters when refreshed; a new one starts from the defaults.
@@ -315,6 +317,7 @@ function clearImport() {
   state.pending = [];
   state.pendingFiles = [];
   state.importMessages = [];
+  state.emptyFiles = [];
   state.importDraft = {};
   state.importPage = 0;
   state.importQuery = "";
@@ -375,7 +378,9 @@ async function importFiles(files: File[]) {
     state.pending = [...state.pending, blob];
     state.pendingFiles.push(file);
   } catch (error) {
-    state.importMessages.push(`${picked.name}: ${errorMessage(error)}`);
+    const message = errorMessage(error);
+    if (message === noMovements) state.emptyFiles.push(picked.name);
+    else state.importMessages.push(`${picked.name}: ${message}`);
   }
 }
 
@@ -530,7 +535,7 @@ root.addEventListener("submit", (event) => {
       people: () => removePayee(current, removed, into),
       businesses: () => removePayee(current, removed, into),
       places: () => removePlace(current, removed),
-    })[tab](), removed === "holiday" ? "Payments moved." : `${singular[tab][0].toUpperCase()}${singular[tab].slice(1)} deleted.`, form, () => {
+    })[tab](), removed === "holiday" ? "Payments moved." : `${capitalized(singular[tab])} deleted.`, form, () => {
       const move = tab === "categories" ? moveCategory : tab === "trips" ? moveTrip : undefined;
       if (move && state.importDraft.annotations) state.importDraft.annotations = move(state.importDraft.annotations, removed, into);
       return organizeSaved(into || undefined);

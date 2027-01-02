@@ -157,6 +157,15 @@ test("statements are named after their bank, kind and period, and a renamed Revo
   assert.equal(named(paypalCsv(input("x.csv", paypalText([paypalRow("Pagamento Express Checkout", "EUR", "-5,00", "PAY1")])))), "PayPal activity 2026-11-30 to 2026-11-30.csv");
 });
 
+test("a Revolut PDF gives the closing balance of the E-Money account it continues in after a move", () => {
+  const rows = [...revolutPdfRows(), ...pdf([["Account (E-Money)|86.00 CHF|6.00 CHF|0.00 CHF|80.00 CHF", [43, 200, 300, 400, 500]],
+    ["Account transactions from January 31, 2026 to January 31, 2026", [43]],
+    ["Jan 31, 2026|Example Shop|6.00 CHF|80.00 CHF", [43, 125, 335, 517]]])];
+  const blob = revolutPdf(input("revolut.pdf", ""), rows);
+  assert.equal(balances(blob).get("revolut:current:CHF|2026-01-31")?.amount, 8000);
+  assert.deepEqual(reconcile(blob).problems, []);
+});
+
 test("a Revolut PDF made on its last day keeps no closing balance, since later movements that day are missing", () => {
   const made = (generated: string, more: Parameters<typeof pdf>[0] = []) => {
     const rows = [...revolutPdfRows(), ...pdf(more)];
