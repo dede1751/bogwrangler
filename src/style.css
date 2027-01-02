@@ -494,11 +494,7 @@ details[open] > summary::after {
 /* Notes share a line and wrap between notes, not inside one. */
 .annotation-notes > span { display: inline-block; }
 @media (hover: hover) { .annotation-toggle:hover { background: var(--accent-soft); border-color: var(--accent-border); border-inline-start-color: var(--category-color); } }
-.edit-label {
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 600;
-}
+.edit-label { display: grid; color: var(--accent); }
 pre {
   font:
     12px/1.6 system-ui,
@@ -539,7 +535,7 @@ pre {
 .source-dialog .organize-heading { flex-wrap: wrap; }
 .source-dialog .organize-heading > div:first-child:not(:only-child):has(small) { flex-basis: 100%; }
 .source-dialog .organize-heading > div:has(small) + .source-actions { flex: 1; }
-.source-dialog .source-actions > * { flex: 1 0 auto; }
+.source-dialog .source-actions > :not(.icon-button) { flex: 1 0 auto; }
 .source-dialog .refresh-control { flex-basis: 100%; }
 .organize-payments.statement-list { grid-template-columns: minmax(0, 1fr) auto; }
 .statement-list > li { min-height: 56px; }
@@ -570,8 +566,7 @@ a.file-link { color: var(--accent); }
 .agent-detail h2 { display: flex; align-items: center; gap: 10px; }
 .agent-steps { display: grid; justify-items: start; gap: 14px; }
 .agent-steps > :not(button) { justify-self: stretch; margin: 0; }
-.copy-field { display: flex; align-items: end; gap: 8px; }
-.copy-field label { flex: 1; grid-template-columns: minmax(0, 1fr); min-width: 0; white-space: nowrap; }
+.copy-field { display: grid; gap: 6px; min-width: 0; }
 .copy-field input { font-family: ui-monospace, monospace; font-size: 14px; }
 /* A message like .notice, for something to do. Its link's height is its padding. */
 .bank-reminder { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; margin: 0 0 12px; padding: 0 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--panel-radius); }

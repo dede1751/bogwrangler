@@ -2,8 +2,8 @@ import { addMonths } from "../core/dates";
 import { escape, icon, monthName, monthTitle } from "./html";
 import { anchorMenu } from "./select";
 
-const previousIcon = icon('<path d="m15 6-6 6 6 6"/>', 18);
-const nextIcon = icon('<path d="m9 6 6 6-6 6"/>', 18);
+export const previousIcon = icon('<path d="m15 6-6 6 6 6"/>', 18);
+export const nextIcon = icon('<path d="m9 6 6 6-6 6"/>', 18);
 const longMonth = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
 const periodTitle = (period: string) => !period ? "All time" : period.length === 4 ? period : longMonth.format(new Date(period));
 

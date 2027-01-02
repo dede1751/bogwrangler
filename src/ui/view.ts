@@ -16,8 +16,8 @@ import { spendingPace, yearlyPace } from "../core/spending-pace";
 import { inPeriod, reportingPeriod } from "../core/period";
 import { monthRange, today, transactionDate } from "../core/dates";
 import { transactionValueIn } from "../core/fx";
-import { amountLabel, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
-import { periodPicker } from "./period";
+import { amountLabel, binIcon, bookingDateNote, hideAmounts, currencySelector, displayedDate, empty, escape, filterSelect, icon, iconButton, moneyLabel, option, plural, refreshIcon, sectionHeading, segmented, statementText, tip, totals } from "./html";
+import { nextIcon, periodPicker, previousIcon } from "./period";
 import { sankey } from "./sankey";
 import type { Agent } from "../core/agents";
 import { settingsDialog, settingsPage } from "./settings";
@@ -151,7 +151,7 @@ export function renderApp(state: AppState, logo: string): string {
         const converted = moneyLabel(value, currency);
         const paired = internal.has(transaction.id);
         const category = !paired ? annotationToggle(data, transaction, Boolean(draft))
-          : draft ? "Internal transfer" : editorButton(transaction, "Internal transfer", [], undefined, "Open");
+          : draft ? "Internal transfer" : editorButton(transaction, "Internal transfer");
         return `<tr><td>${displayedDate(transaction)}<small>${escape(accountName(data, transaction.accountId))}</small></td>
           <td class="description-cell">${transactionDetails(data, transaction, draft ? "import" : "saved")}</td>
           <td class="category-cell">${category}</td>
@@ -427,18 +427,18 @@ export function renderApp(state: AppState, logo: string): string {
       const debit = transactionById(ledger, candidate.debitId)!, credit = transactionById(ledger, candidate.creditId)!;
       const { decision, linked } = candidate;
       const status = decision === "confirmed"
-        ? editorButton(debit, linked ? "Linked manually" : "Automatically merged", [], undefined, "Open")
+        ? editorButton(debit, linked ? "Linked manually" : "Automatically merged")
         : `<div class="transfer-review"><span>${decision ? "Separate" : "Needs review"}</span>${decision ? "" : `<button type="button" data-separate="${escape(candidate.id)}">Ignore</button>`}
           <button type="button" class="${decision ? "" : "primary-button"}" data-confirm="${escape(candidate.id)}">Merge</button></div>`;
       return row([debit, credit], `${accountLabel(debit.accountId)} → ${accountLabel(credit.accountId)}`, status, candidate.reasons);
     });
     const funding = unmatched.map((transaction) => row([transaction], `Bank / card → ${accountLabel(transaction.accountId)}`,
-      editorButton(transaction, "PayPal funding", ["No bank payment found"], undefined, "Open")));
+      editorButton(transaction, "PayPal funding", ["No bank payment found"])));
     const ruled = transactions.flatMap((transaction) => {
       const rule = ruleTransfers(ledger).get(transaction.id);
       return rule && showTransfers && selected(transaction) && matchesQuery(transaction, query)
         ? [row([transaction], `${accountLabel(transaction.accountId)} → ${sourceLabels[rule.to]}`,
-          editorButton(transaction, "Always a transfer", ["No receipt found"], undefined, "Open"))] : [];
+          editorButton(transaction, "Always a transfer", ["No receipt found"]))] : [];
     });
     return [...matches, ...funding, ...ruled].sort((a, b) => b.date.localeCompare(a.date)).map(({ html }) => html);
   }
@@ -453,7 +453,7 @@ export function renderApp(state: AppState, logo: string): string {
     return `<div class="transfer-rules">${sectionHeading("Always transfers")}
       <p class="panel-note">Payments out that count as transfers even when the other account doesn't list them. Fees still count as spending.</p>
       ${rules.map((rule) => { const { from, to, text, since } = rule; return `<div class="connection-row"><span><strong>${sourceLabels[from]} → ${sourceLabels[to]}</strong>
-        <small>Statement text contains “${escape(text)}”, from ${since}</small></span><button type="button" class="danger-outline-button" data-remove-transfer-rule="${escape(JSON.stringify(rule))}">Remove</button></div>`; }).join("")}
+        <small>Statement text contains “${escape(text)}”, from ${since}</small></span>${iconButton("Remove", binIcon, `data-remove-transfer-rule="${escape(JSON.stringify(rule))}"`)}</div>`; }).join("")}
       <form class="organize-form" data-transfer-rule>
         <div class="field-grid">${source("from", "From", sources[0].id)}${source("to", "To", sources[1].id)}
           <label>Statement text<input name="text" required minlength="3" maxlength="100" placeholder="PayPal" data-focus="transfer-rule:text"></label>
@@ -566,9 +566,9 @@ function paginate<T>(rows: T[], selected = 0, list: "page" | "importPage" | "flo
   const pages = Math.ceil(rows.length / size);
   // A list that shrank after an edit stays on its last page.
   const page = Math.max(0, Math.min(selected, pages - 1));
-  const button = (label: string, next: number) => `<button data-page="${next}" data-list="${list}" data-focus="${list}:${label}" ${next < 0 || next >= pages ? "disabled" : ""}>${label}</button>`;
+  const button = (label: string, shapes: string, next: number) => iconButton(label, shapes, `data-page="${next}" data-list="${list}" data-focus="${list}:${label}" ${next < 0 || next >= pages ? "disabled" : ""}`, "");
   return { shown: rows.slice(page * size, (page + 1) * size), buttons: pages <= 1 ? ""
-    : `<div class="pagination">${button("Previous", page - 1)}<span>Page ${page + 1} of ${pages}</span>${button("Next", page + 1)}</div>` };
+    : `<div class="pagination">${button("Previous page", previousIcon, page - 1)}<span>Page ${page + 1} of ${pages}</span>${button("Next page", nextIcon, page + 1)}</div>` };
 }
 
 /** The days coverage ranges span, which can differ by account within one file. */

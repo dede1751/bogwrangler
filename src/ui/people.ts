@@ -4,7 +4,7 @@ import { categoryOptions, repeatsField } from "./annotations";
 import { businessLocations, transactionLabel, unlinkedAmount } from "../core/people";
 import { accountName, linksOf, transactionById } from "../core/ledger";
 import { confirmedTransfers } from "../core/transfers";
-import { amountLabel, displayedDate, escape, moneyLabel, option } from "./html";
+import { amountLabel, displayedDate, escape, iconButton, moneyLabel, option, unlinkIcon } from "./html";
 import { fold } from "../core/identity";
 
 /** People and businesses in one alphabetical list; a name used by both says which is which. */
@@ -26,7 +26,7 @@ export function linkSection(ledger: Ledger, transaction: Transaction) {
   };
   const opens = (linked: Transaction) => `data-open-editor="${escape(linked.id)}" data-focus="linked:${escape(linked.id)}"`;
   const about = (linked: Transaction) => `${displayedDate(linked)} · ${amountLabel(linked.amount)}`;
-  const unlink = (link: string) => `<button type="button" data-remove-repayment="${escape(link)}" class="danger-outline-button">Unlink</button>`;
+  const unlink = (link: string) => iconButton("Unlink", unlinkIcon, `data-remove-repayment="${escape(link)}"`);
   const kind = ({ type }: Repayment) => type === "repayment" ? "Repayment" : "Refund";
   const links = linksOf(ledger, id);
   const section = (rows: string[], add = "") => rows.length || add
@@ -37,7 +37,7 @@ export function linkSection(ledger: Ledger, transaction: Transaction) {
   if (pair) {
     const other = transactionById(ledger, outgoing ? pair.creditId : pair.debitId)!;
     return section([row("Transfer", `${outgoing ? "To" : "From"} ${accountName(ledger, other.accountId)}`, "", about(other), opens(other),
-      `<button type="button" data-separate="${escape(pair.id)}" class="danger-outline-button">${pair.linked ? "Unlink" : "Separate"}</button>`)]);
+      iconButton(pair.linked ? "Unlink" : "Separate", unlinkIcon, `data-separate="${escape(pair.id)}"`))]);
   }
   const link = "Link a transfer, repayment or refund";
   if (outgoing) {

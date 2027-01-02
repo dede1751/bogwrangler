@@ -2,7 +2,7 @@ import { agents, connectCommand, connectorPages, type Agent } from "../core/agen
 import { banks as bankIds, daysLeft, type BankStatus } from "../core/banks";
 import { ecbCurrencies } from "../core/fx";
 import { sourceLabels } from "../core/model";
-import { confirmDialog, detailDialog, escape, icon, option, plural } from "./html";
+import { binIcon, confirmDialog, copyIcon, detailDialog, escape, icon, iconButton, option, plural, unlinkIcon } from "./html";
 
 /** The editor key of the dialog, which is its button's ID, so that the focus goes back there. */
 export const restoreLedger = "settings:restore";
@@ -24,7 +24,8 @@ const agentEntries: { name: string; logo: string; ids: Agent[] }[] = [
   ...(["opencode", "other"] as const).map((id) => ({ name: agents[id], logo: agentLogos[id], ids: [id] })),
 ];
 
-const copyField = (label: string, text: string) => `<div class="copy-field"><label>${label}<input readonly value="${escape(text)}" data-focus="copy-field:${label}"></label><button data-copy="${escape(text)}" data-focus="copy:${label}">Copy</button></div>`;
+const copyField = (label: string, text: string) => `<div class="copy-field"><label for="copy:${label}">${label}</label>
+  <div class="refresh-control"><input id="copy:${label}" readonly value="${escape(text)}"><button data-copy="${escape(text)}" data-focus="copy-button:${label}" aria-label="Copy" title="Copy">${copyIcon}</button></div></div>`;
 
 /** One subject: its name and state, its buttons, and below them what needs more room. */
 const setting = (title: string, note: string, buttons: string, body = "") =>
@@ -52,7 +53,7 @@ function agentSetting({ connected, token, address, selected, compact }: AgentAcc
     <span>${name}<small>${state(ids.some(isConnected))}</small></span></button></li>`).join("")}</ul></div>`;
   const section = (id: Agent) => {
     const page = connectorPages[id], signIn = connectCommand(id, address);
-    return setting(agentLogos[id] + agents[id], state(isConnected(id)), isConnected(id) ? `<button class="danger-outline-button" data-disconnect="${id}">Disconnect</button>` : "",
+    return setting(agentLogos[id] + agents[id], state(isConnected(id)), isConnected(id) ? iconButton(`Disconnect ${agents[id]}`, unlinkIcon, `data-disconnect="${id}"`) : "",
       `<div class="agent-steps">${signIn ? copyField("Run in a terminal", signIn) : copyField("Server address", address)}
       ${page ? `<p>Add it in <a href="${page}" target="_blank" rel="noreferrer">${agents[id]}</a></p>`
         : id !== "other" ? "" : token ? copyField("Header, shown once", `Authorization: Bearer ${token}`)
@@ -68,11 +69,9 @@ const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
 /** The main currencies, the default first. Each control holds the codes it would save. */
 function currencySetting(currencies: string[]) {
   const others = (code: string) => currencies.filter((other) => other !== code);
-  const button = (label: string, code: string, codes: string[]) =>
-    `<button data-currencies="${codes.join(" ")}" data-focus="${label}:${code}" aria-label="${label}: ${code}">${label}</button>`;
   const add = ecbCurrencies.filter((code) => !currencies.includes(code)).map((code) => option([...currencies, code].join(" "), `${code} · ${currencyNames.of(code)}`));
   return setting("Main currencies", "", "", `<ul class="currencies">${currencies.map((code, index) => `<li><span>${code}<small>${currencyNames.of(code)}${index ? "" : " · default"}</small></span>
-      <div class="source-actions">${index ? button("Make default", code, [code, ...others(code)]) : ""}${currencies.length > 1 ? button("Remove", code, others(code)) : ""}</div></li>`).join("")}</ul>
+      <div class="source-actions">${index ? `<button data-currencies="${[code, ...others(code)].join(" ")}" data-focus="default:${code}" aria-label="Make default: ${code}">Make default</button>` : ""}${currencies.length > 1 ? iconButton(`Remove ${code}`, binIcon, `data-currencies="${others(code).join(" ")}" data-focus="remove:${code}"`) : ""}</div></li>`).join("")}</ul>
     <select id="add-currency" class="add-button" aria-label="Add currency" data-searchable><option value="" hidden>+ Add currency</option>${add.join("")}</select>`);
 }
 
@@ -81,7 +80,7 @@ export const settingsPage = (currencies: string[], payments: number | undefined,
   ${banks ? bankSetting(banks) : ""}
   ${agentSetting(access)}
   ${currencySetting(currencies)}
-  ${setting("Backup", plural(payments, "payment"), `<button id="download-backup">Download</button>${restoreButton}`)}</section>`;
+  ${setting("Backup", plural(payments, "payment"), iconButton("Download", icon('<path d="M12 13v8l-4-4M12 21l4-4M4.4 15.3A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.4 8.3"/>'), 'id="download-backup"', "") + restoreButton)}</section>`;
 
 /** Asks before a backup replaces the ledger. */
 export function settingsDialog(editing: string | undefined, payments?: number, backup = "") {

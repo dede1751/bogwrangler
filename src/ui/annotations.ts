@@ -3,7 +3,7 @@ import {
   type Category,
 } from "../core/categories";
 import type { Cadence, Ledger, Transaction } from "../core/model";
-import { amountLabel, bookingDateNote, displayedDate, escape, monthName, monthTitle, option, statementText } from "./html";
+import { amountLabel, bookingDateNote, displayedDate, escape, icon, monthName, monthTitle, option, statementText } from "./html";
 import { linkSection, payeeOptions } from "./people";
 import { transactionLabel } from "../core/people";
 import { addMonths, monthRange, transactionDate } from "../core/dates";
@@ -70,14 +70,14 @@ export function annotationToggle(ledger: Ledger, transaction: Transaction, draft
     !trip && annotation?.holiday && direction === "expense" && "Holiday"].filter(Boolean).join(" · ");
   const month = reportedOn(ledger, transaction).slice(0, 7);
   const notes = [!transactionDate(transaction).startsWith(month) && `For ${monthTitle(month)}`, trip, automatic && "Payee default", payeeName !== transactionLabel(ledger, transaction) && payeeName, repaid && "Shared expense", link && (link.type === "refund" ? "Refund linked" : "Repayment linked")].filter(Boolean);
-  return editorButton(transaction, title, notes.filter((note) => typeof note === "string"), category?.color, "Edit", draft);
+  return editorButton(transaction, title, notes.filter((note) => typeof note === "string"), category?.color, draft);
 }
 
 /** The button in a payment's row that opens its editor; on a phone it covers the whole card. */
-export const editorButton = (transaction: Transaction, title: string, notes: string[] = [], color = "#7a886b", action = "Edit", draft = false) =>
+export const editorButton = (transaction: Transaction, title: string, notes: string[] = [], color = "#7a886b", draft = false) =>
   `<div class="annotation" style="--category-color:${escape(color)}">
     <button type="button" class="annotation-toggle" data-open-editor="${escape(transaction.id)}" data-focus="${editorFocus(transaction, draft)}:toggle" aria-haspopup="dialog">
-      <span>${escape(title)}${notes.length ? ` <small class="annotation-notes">${notes.map((note, index) => `<span>${escape(note)}${index < notes.length - 1 ? " ·" : ""}</span>`).join(" ")}</small>` : ""}</span><span class="edit-label">${action}</span></button>
+      <span>${escape(title)}${notes.length ? ` <small class="annotation-notes">${notes.map((note, index) => `<span>${escape(note)}${index < notes.length - 1 ? " ·" : ""}</span>`).join(" ")}</small>` : ""}</span><span class="edit-label" title="Edit">${icon('<path d="M21.2 6.8a1 1 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2 21.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5ZM15 5l4 4"/>', 16)}</span></button>
   </div>`;
 
 /**

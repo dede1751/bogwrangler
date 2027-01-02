@@ -65,6 +65,7 @@ Use the helpers of `src/ui/html.ts`:
 | an amount | `moneyLabel(minor, currency, base)`, or `amountLabel(transaction.amount)` |
 | an amount in a tooltip or `aria-label` | `plain(minor, currency, base)` |
 | a select | `<select>` with `option(value, label, selected)`; add `data-searchable` for a long list |
+| a button for a usual action (delete, unlink, copy, download) | `iconButton(label, icon, attributes)`. Other actions keep their text |
 | one of a few choices | `segmented(label, attribute, options, current)` |
 | a hover card | `tip({ title, rows, total, note })`. It adds what the chart can't show; it doesn't repeat it |
 | a list of rows that open their payments | `ranking(label, selected, rows)`, with `meter(fraction)` |

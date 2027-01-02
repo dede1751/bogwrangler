@@ -11,7 +11,7 @@ import { derived, getOrAdd } from "../core/memo";
 import { fold } from "../core/identity";
 import { annotationToggle, transactionDetails, categoryForm } from "./annotations";
 import { namesFields, payeeForm } from "./people";
-import { amountLabel, amountsHidden, confirmDialog, currencySelector, detailDialog, empty, escape, icon, moneyLabel, option, plain, plural, totals } from "./html";
+import { amountLabel, amountsHidden, binIcon, confirmDialog, currencySelector, detailDialog, empty, escape, icon, iconButton, moneyLabel, option, plain, plural, totals } from "./html";
 
 export const organizeTabs = { trips: "Trips", categories: "Categories", people: "People", businesses: "Businesses", places: "Places" };
 export type OrganizeTab = keyof typeof organizeTabs;
@@ -181,7 +181,7 @@ export function organizePage(ledger: Ledger, currency: string, selection: Organi
   const filter = tab === "categories" ? "category" : tab === "people" || tab === "businesses" ? "person" : "";
   const detail = `<div class="organize-detail">
     <div class="editor-heading organize-heading"><div><h2 id="organize-title">${escape(item.name)}</h2>${item.note ? `<small>${escape(item.note)}</small>` : ""}</div>
-      ${removable ? `<button type="button" class="${holiday ? "" : "danger-outline-button"}" data-open-editor="${organizeDelete}" aria-haspopup="dialog">${holiday ? "Move all…" : "Delete…"}</button>` : ""}</div>
+      ${!removable ? "" : holiday ? `<button type="button" data-open-editor="${organizeDelete}" aria-haspopup="dialog">Move all…</button>` : iconButton("Delete", binIcon, `data-open-editor="${organizeDelete}" aria-haspopup="dialog"`)}</div>
     ${editors[tab]()}
     ${shown.length ? `<h3 class="section-label">Payments</h3><ul class="organize-payments" aria-label="Payments">${shown.map((transaction) => `<li>
         ${transactionDetails(ledger, transaction, "organize")}

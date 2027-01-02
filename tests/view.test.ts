@@ -561,8 +561,8 @@ test("the menu holds the display choices, Settings and the sign-out, and Setting
     assert.equal(page(extra as Partial<AppState>).includes(">Create token<"), offered);
   assert.match(page({ agentItem: "OpenAI", compactChart: true }), /<dialog[\s\S]*id="agent-title"[^>]*>OpenAI</);
   // Each control of the main currencies holds the list it would save, the default first.
-  assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*>Remove</);
-  assert.match(page(), />Remove<[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
+  assert.match(page(), /CHF<small>Swiss Franc · default<\/small>[\s\S]*data-currencies="EUR CHF"[^>]*>Make default<[\s\S]*data-currencies="CHF"[^>]*aria-label="Remove EUR"/);
+  assert.match(page(), /aria-label="Remove CHF"[\s\S]*\+ Add currency<[\s\S]*<option value="CHF EUR USD">USD · US Dollar</);
   assert.match(page({ editing: "settings:restore", backup: new File([], "<old>.sqlite") }), /&lt;old&gt;\.sqlite takes the place of 1 payment,/);
   assert.match(page({ agentItem: "Other agents", agents: ["other"], agentToken: "SECRET" }), /shown once[\s\S]*value="Authorization: Bearer SECRET"/);
 });

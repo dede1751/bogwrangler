@@ -117,3 +117,9 @@ export const currencySelector = (currencies: string[], currency: string) =>
 export const icon = (shapes: string, size = 20, stroke = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
 export const refreshIcon = icon('<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8"/><path d="M21 3v5h-5"/>', 18);
+export const copyIcon = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/>', 18);
+export const binIcon = icon('<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/>', 18);
+export const unlinkIcon = icon('<path d="m9 15 3-3m2-2 1-1M11 6l.5-.5a5 5 0 0 1 7 7l-.5.5M13 18l-.4.5a5 5 0 0 1-7.1 0 5 5 0 0 1 0-7l.5-.5M5 5l14 14"/>', 22);
+/** A button whose icon says enough; `label` is its name and its tooltip. */
+export const iconButton = (label: string, shapes: string, attributes: string, style = "danger-outline-button") =>
+  `<button type="button" class="icon-button ${style}" ${attributes} aria-label="${escape(label)}" title="${escape(label)}">${shapes}</button>`;
